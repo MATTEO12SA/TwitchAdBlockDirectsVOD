@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 39.2.3 — 13 décembre 2026
+
+- Lors du retour depuis le 360p, seules les sources avec une meilleure qualité compatible participent à la rotation. Un ancien secours ne peut plus retarder la vérification suivante.
+- L’en-tête garde les crédits et un lien vers la licence MIT complète dans [LICENSE](../LICENSE). Le corps du script ne contient plus le texte de la licence.
+
 ## 39.2.2 — 13 décembre 2026
 
 - Le dépôt s’appelle désormais `TwitchAdBlockDirectsVOD`. Les liens d’installation, d’assistance et de mise à jour ont été actualisés. Le script conserve son identité dans Violentmonkey et inclut la licence MIT complète.

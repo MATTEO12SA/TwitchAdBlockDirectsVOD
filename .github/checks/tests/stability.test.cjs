@@ -193,6 +193,42 @@ function autoplayFixture() {
     return { ...context, low };
 }
 
+// 39.2.3: rotate playable upgrades, not every open session.
+test('an incompatible first source does not cost another turn in 360p', async () => {
+    for (const invalid of [variant('640x360', 60, 'same'), variant('1920x1080', 60, 'hevc').replace('avc1', 'hvc1')]) {
+        const { scope, stream, lane, low } = autoplayFixture();
+        scope.BackupPlayerTypes.push('popout');
+        stream.BackupEncodingsM3U8Cache.mobile_feed = '#EXTM3U\n' + invalid;
+        stream.BackupEncodingsM3U8Cache.popout = '#EXTM3U\n' + variant('1920x1080', 60, 'popout');
+        stream.BackupSessionStartedAt.popout = stream.BackupSessionAdSince.popout = scope.Date.now();
+        const reads = [];
+        const read = async url => {
+            reads.push(url);
+            return new Response(playlist(41) + (url === 'site' ? commercial : ''));
+        };
+        await scope.tableCheckQuality(stream, lane, low, read);
+        scope.advance(3999);
+        await scope.tableCheckQuality(stream, lane, low, read);
+        assert.deepEqual(reads, ['site']);
+        assert.equal(lane.backup, low);
+        scope.advance(1);
+        await scope.tableCheckQuality(stream, lane, low, read);
+        assert.deepEqual(reads, ['site', 'popout']);
+        assert.equal(lane.backup.resolution, '1920x1080');
+    }
+});
+
+test('a replaced backup cannot delay the active quality check', async () => {
+    const { scope, stream, lane, low } = autoplayFixture();
+    const reads = [];
+    const read = async url => { reads.push(url); return new Response(playlist(41)); };
+    await scope.tableCheckQuality(stream, lane, { ...low }, read);
+    assert.deepEqual(reads, []);
+    await scope.tableCheckQuality(stream, lane, low, read);
+    assert.deepEqual(reads, ['mobile_feed']);
+    assert.equal(lane.backup.resolution, '1920x1080');
+});
+
 // 39.2.2: an optional upgrade must be playable from the very next number.
 test('an oversized variant cannot hide an intermediate upgrade within the selected quality', async () => {
     const { scope, stream, lane, low } = autoplayFixture();

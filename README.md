@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les publicités sur les directs et les rediffusions Twitch. Pendant une coupure, il cherche un flux sans publicité aussi proche que possible de la qualité choisie.
 
-**Version 39.2.2** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 39.2.3** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 **[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](.github/CHANGELOG.md) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
@@ -35,7 +35,11 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 Le script essaie aussi de garder la qualité choisie dans un onglet masqué et de préserver le mode « Auto » et le son coupé après une pub.
 
-## Nouveau dans la 39.2.2
+## Nouveau dans la 39.2.3
+
+Quand la première source ne propose rien de mieux que le 360p ou utilise un format incompatible, le lecteur alterne entre les autres sources utilisables. Il garde au moins quatre secondes entre deux vérifications.
+
+### Depuis la 39.2.2
 
 Pendant une pub, si tu regardais en 720p et que le lecteur est passé en 360p, le script peut maintenant choisir un secours en 480p même si Twitch propose aussi une qualité au-dessus de 720p. Il garde le flux en cours si la nouvelle liste saute un morceau de vidéo.
 
@@ -100,7 +104,7 @@ Les lignes du script commencent par **MATTEO12SA**, en violet. Par défaut, seul
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 39.2.2 chargé` | Le script est actif. |
+| `Twitch Ad Block 39.2.3 chargé` | Le script est actif. |
 | `Pub détectée sur … (mid-roll)` | Twitch envoie une pub. |
 | `Pub bloquée, flux de secours : mobile_feed` | La pub est remplacée par un flux sans pub. |
 | `Fin de la pub (37 s de blocage)` | Le direct normal reprend. |
@@ -150,6 +154,6 @@ Projet indépendant, fondé sur le script vaft de [pixeltris/TwitchAdSolutions](
 
 Chaque reprise est signalée dans le [journal des versions](.github/CHANGELOG.md). [Crédits d'origine](https://github.com/cleanlock/VideoAdBlockForTwitch#credits) · [Licence MIT](LICENSE)
 
-Tu peux utiliser, modifier et redistribuer le script en conservant [la licence MIT et les mentions de copyright](LICENSE). Elles sont aussi incluses dans le fichier installé.
+Tu peux utiliser, modifier et redistribuer le script en conservant [la licence MIT et les mentions de copyright](LICENSE). L’en-tête du script indique les crédits et le lien vers la licence. Si tu redistribues le fichier, joins aussi le fichier `LICENSE`.
 
 Projet indépendant de Twitch, fourni sans garantie.

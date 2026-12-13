@@ -156,10 +156,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      holes or repeated numbers in the new part of a candidate before updating the table.
 //      Keep the MIT notice with the installed copy. Inspect foreign Worker prototypes once, stop on a cycle,
 //      and ignore late pause/play events from detached elements or a pause at the end of playback.
+//  28. 39.2.3: rotate only compatible quality upgrades and ignore obsolete checks before starting
+//      the shared delay. Point to LICENSE and retain contributor credits in the metadata.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'a0db0064db9aeba77482d8a477e303be0f236124c4a686195a5f45ebd29a02f5');
+        '8ae0315789ddab2039d938c58170afd6fa6eb85751c4afa4fae8f2c614998a36');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

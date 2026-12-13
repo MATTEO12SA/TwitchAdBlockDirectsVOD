@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      39.2.2
+// @version      39.2.3
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -12,32 +12,9 @@
 // @run-at       document-start
 // @inject-into  page
 // @grant        none
-// @license      MIT
+// @license      MIT; https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/blob/main/LICENSE
+// @copyright    2020-present TwitchAdSolutions Contributors, 2026 MATTEO12SA (modifications)
 // ==/UserScript==
-/*
-MIT License
-
-Copyright (c) 2020-present TwitchAdSolutions Contributors
-Copyright (c) 2026 MATTEO12SA (modifications to Twitch Ad Block Directs & VOD)
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-*/
 (function() {
     // Skip injection in nested frames that aren't legitimate Twitch embed contexts.
     // Twitch's main channel page has 5+ hidden cross-origin iframes (auth, analytics,
@@ -80,7 +57,7 @@ SOFTWARE.
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '39.2.2';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '39.2.3';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -2972,54 +2949,55 @@ SOFTWARE.
         const want = streamInfo.Urls[lane.url];
         if (!FullQualityFirst || !want || low.playerType !== 'autoplay' || low.resolution === want.Resolution ||
             !lane.breakActive || streamInfo.QualityCheck || now < (streamInfo.NextQualityCheck || 0)) return;
-        streamInfo.NextQualityCheck = now + 4000;
         const height = resolution => Number(String(resolution).split('x')[1]);
-        if (!(height(want.Resolution) > height(low.resolution))) return;
+        const lowHeight = height(low.resolution);
+        if (!(height(want.Resolution) > lowHeight)) return;
         const generation = lane.generation;
         const current = () => lane.backup === low && lane.breakActive && lane.generation === generation &&
             !streamInfo.Retired && !streamInfo.TableDisabled && tableWantsBackup(lane, Date.now());
         if (!current()) return;
+        streamInfo.NextQualityCheck = now + 4000;
         streamInfo.QualityCheck = true;
         try {
-            // Give the first source every other turn. Rotate the rest so a persistent
-            // ad on mobile_feed cannot prevent the other sessions from recovering.
-            const candidates = BackupPlayerTypes.filter(type => streamInfo.BackupSessionAdSince[type] &&
-                streamInfo.BackupEncodingsM3U8Cache[type] && now - streamInfo.BackupSessionStartedAt[type] < WarmBackupMaxAgeMs);
+            // 39.2.3: rotate only playable upgrades. On a priority turn stop at the first one.
             const turn = lane.qualityTurn || 0;
-            if (turn % 2 && candidates.length > 1) {
-                const index = 1 + (Math.floor(turn / 2) % (candidates.length - 1));
-                candidates.unshift(candidates.splice(index, 1)[0]);
-            }
-            lane.qualityTurn = turn + 1;
-            for (const playerType of candidates) {
+            const candidates = [];
+            for (const playerType of BackupPlayerTypes) {
                 const master = streamInfo.BackupEncodingsM3U8Cache[playerType];
-                const choice = tablePickVariant(master, want, height(low.resolution));
+                if (!master || !streamInfo.BackupSessionAdSince[playerType] ||
+                    !(now - streamInfo.BackupSessionStartedAt[playerType] < WarmBackupMaxAgeMs)) continue;
+                const choice = tablePickVariant(master, want, lowHeight);
                 if (!choice) continue;
-                const response = await fetchPlaylistWithin(realFetch, choice.url, 2500);
-                if (response.status !== 200 || !current()) return;
-                const parsed = tableParse(response.body);
-                if (!current() || streamInfo.BackupEncodingsM3U8Cache[playerType] !== master ||
-                    !parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive || tableBackupHasAd(parsed) ||
-                    parsed.lastLive.n < low.lastLive) return;
-                // The two ends may overlap even when a discontinuity skips a number in between.
-                // Validate the new part before adding anything to the table. Hints cannot fill a gap.
-                let through = low.lastLive;
-                for (const item of parsed.items) {
-                    if (item.hint || item.n === null || (through === low.lastLive && item.n <= through)) continue;
-                    if (item.n !== through + 1) return;
-                    through = item.n;
-                }
-                // Keep all previously listed numbers and hints. New ones carry the new source tag.
-                tableAbsorb(lane, parsed, 'backup', 'backup ' + playerType + ' ' + choice.url);
-                lane.backup = { playerType, url: choice.url, resolution: choice.resolution, index: BackupPlayerTypes.indexOf(playerType),
-                    lastLive: parsed.lastLive.n, advancedAt: Date.now() };
-                lane.backupFirst = parsed.firstLive.n;
-                lane.backupTried.delete('autoplay');
-                delete streamInfo.BackupSessionAdSince[playerType];
-                streamInfo.ActiveBackupPlayerType = playerType;
-                vaftLog('Secours de meilleure qualité disponible (' + height(choice.resolution) + 'p, ' + playerType + ')', 'ok');
-                return;
+                candidates.push({ playerType, master, choice });
+                if (turn % 2 === 0) break;
             }
+            if (!candidates.length) return;
+            const index = candidates.length > 1 ? 1 + Math.floor(turn / 2) % (candidates.length - 1) : 0;
+            const { playerType, master, choice } = candidates[index];
+            lane.qualityTurn = turn + 1;
+            const response = await fetchPlaylistWithin(realFetch, choice.url, 2500);
+            if (response.status !== 200 || !current()) return;
+            const parsed = tableParse(response.body);
+            if (!current() || streamInfo.BackupEncodingsM3U8Cache[playerType] !== master ||
+                !parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive || tableBackupHasAd(parsed) ||
+                parsed.lastLive.n < low.lastLive) return;
+            // The two ends may overlap even when a discontinuity skips a number in between.
+            // Validate the new part before adding anything to the table. Hints cannot fill a gap.
+            let through = low.lastLive;
+            for (const item of parsed.items) {
+                if (item.hint || item.n === null || (through === low.lastLive && item.n <= through)) continue;
+                if (item.n !== through + 1) return;
+                through = item.n;
+            }
+            // Keep all previously listed numbers and hints. New ones carry the new source tag.
+            tableAbsorb(lane, parsed, 'backup', 'backup ' + playerType + ' ' + choice.url);
+            lane.backup = { playerType, url: choice.url, resolution: choice.resolution, index: BackupPlayerTypes.indexOf(playerType),
+                lastLive: parsed.lastLive.n, advancedAt: Date.now() };
+            lane.backupFirst = parsed.firstLive.n;
+            lane.backupTried.delete('autoplay');
+            delete streamInfo.BackupSessionAdSince[playerType];
+            streamInfo.ActiveBackupPlayerType = playerType;
+            vaftLog('Secours de meilleure qualité disponible (' + height(choice.resolution) + 'p, ' + playerType + ')', 'ok');
         } catch {
             vaftLog('[AD DEBUG] Higher-quality backup unavailable — keeping autoplay');
         } finally {
