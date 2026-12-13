@@ -152,15 +152,58 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      the working stream. Ignore stale or disjoint replies. Controlled by the existing FullQualityFirst option.
 //  26. 39.2.1: drop unused opening-ad reads in both engines, skip expensive debug formatting when disabled,
 //      and preserve the missed-ad alarm for unprotected media instead of already filtered addresses.
+//  27. 39.2.2: return already-decoded internal playlist text, rank eligible upgrades only, and reject
+//      holes or repeated numbers in the new part of a candidate before updating the table.
+//      Keep the MIT notice with the installed copy. Inspect foreign Worker prototypes once, stop on a cycle,
+//      and ignore late pause/play events from detached elements or a pause at the end of playback.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'f02858a89d1aa5220a2d0a1ea3e7ca42b111049294367d94c18b611e57e08920');
+        'a0db0064db9aeba77482d8a477e303be0f236124c4a686195a5f45ebd29a02f5');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
     // with any edit, and each documented change is checked at work, here and in the browser tests (live-engine,
     // live-faults, page-player); mutants.cjs shows that each of those checks fails when its fix is undone.
+});
+
+test('worker inspection handles throwing wrappers and cycles without changing their prototypes', () => {
+    const scope = vm.createContext({ workerStringConflicts:['unwanted'], workerStringReinsert:[] });
+    vm.runInContext(['inspectWorkerChain','getCleanWorker','isValidWorker'].map(grab).join('\n'),scope);
+    class Original {}
+    class unwanted extends Original {}
+    assert.equal(scope.getCleanWorker(scope.inspectWorkerChain(unwanted)),Original);
+    const bad = new Proxy(Original,{ getPrototypeOf(){ throw Error('unreadable'); } });
+    const cycle = new Proxy(Original,{ getPrototypeOf(){ return cycle; } });
+    const noText = new Proxy(Original,{ get(target,key){ if (key === 'toString') throw Error('no text'); return target[key]; } });
+    for (const wrapper of [bad,cycle,noText]) assert.equal(scope.inspectWorkerChain(wrapper),null);
+    assert.equal(scope.isValidWorker(noText),false);
+    assert.equal(Object.getPrototypeOf(unwanted),Original);
+});
+
+test('obsolete videos cannot pause or resume the active player', () => {
+    const listeners = {};
+    const video = { isConnected:true, ended:false, addEventListener:(name,fn)=>{listeners[name]=fn;} };
+    const state = { userPauseIntent:false, lastUserInputAt:Date.now() };
+    const hook = grab('monitorPlayerBuffering').match(/if \(video && !video\.__tasIntentHooked\) \{[\s\S]*?\n                \}/)[0];
+    vm.runInNewContext(hook, {video, playerBufferState:state, UserInputWindowMs:5000});
+    video.ended = true;
+    listeners.pause();
+    assert.equal(state.userPauseIntent,false);
+    video.ended = false;
+    video.isConnected = false;
+    listeners.pause();
+    assert.equal(state.userPauseIntent,false);
+    video.isConnected = true;
+    listeners.pause();
+    assert.equal(state.userPauseIntent,true);
+    assert.equal(state.userPausedByInput,true);
+    video.isConnected = false;
+    listeners.play();
+    assert.equal(state.userPauseIntent,true);
+    video.isConnected = true;
+    listeners.play();
+    assert.equal(state.userPauseIntent,false);
 });
 
 test('engine logger: tag on every line, detailed journal hidden until it is switched on', () => {

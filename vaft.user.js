@@ -1,18 +1,43 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      39.2.1
+// @version      39.2.2
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
-// @updateURL    https://raw.githubusercontent.com/MATTEO12SA/Twitch-Ad-Block-Directs-VOD/main/vaft.user.js
-// @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/Twitch-Ad-Block-Directs-VOD/main/vaft.user.js
-// @homepageURL  https://github.com/MATTEO12SA/Twitch-Ad-Block-Directs-VOD
-// @supportURL   https://github.com/MATTEO12SA/Twitch-Ad-Block-Directs-VOD/issues
+// @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
+// @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
+// @homepageURL  https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD
+// @supportURL   https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues
 // @author       https://github.com/cleanlock/VideoAdBlockForTwitch#credits
 // @match        *://*.twitch.tv/*
 // @run-at       document-start
 // @inject-into  page
 // @grant        none
+// @license      MIT
 // ==/UserScript==
+/*
+MIT License
+
+Copyright (c) 2020-present TwitchAdSolutions Contributors
+Copyright (c) 2026 MATTEO12SA (modifications to Twitch Ad Block Directs & VOD)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
 (function() {
     // Skip injection in nested frames that aren't legitimate Twitch embed contexts.
     // Twitch's main channel page has 5+ hidden cross-origin iframes (auth, analytics,
@@ -55,9 +80,9 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '39.2.1';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '39.2.2';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
-    if (window.top === window.self) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
+    if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
     if (typeof window.twitchAdSolutionsVersion !== 'undefined') {// MATTEO12SA 38.1.1: any vaft, see above
         vaftLog('[AD DEBUG] CONFLICT: vaft v' + ourTwitchAdSolutionsVersion + ' skipped — another script already active (v' + window.twitchAdSolutionsVersion + '). Remove duplicate scripts.');
@@ -348,41 +373,38 @@
         'besuper/',// TwitchNoSub (0.9)
         '${patch_url}'// TwitchNoSub (0.9.1)
     ];
-    // Walk the Worker prototype chain and remove conflicting overrides
-    function getCleanWorker(worker) {
+    // MATTEO12SA 39.2.2: inspect once before modifying anything. An extension can throw
+    // while describing a Worker, or expose a cycle through a proxy.
+    function inspectWorkerChain(worker) {
+        const chain = [];
+        const seen = new Set();
+        try {
+            for (let proto = worker; proto; ) {
+                if (seen.has(proto) || chain.length >= 64) return null;
+                seen.add(proto);
+                const text = proto.toString();
+                if (typeof text !== 'string') return null;
+                const next = Object.getPrototypeOf(proto);
+                chain.push({ proto, text, next });
+                proto = next;
+            }
+        } catch { return null; }
+        return chain;
+    }
+    function getCleanWorker(chain) {
         let root = null;
         let parent = null;
-        let proto = worker;
-        while (proto) {
-            const workerString = proto.toString();
-            if (workerStringConflicts.some((x) => workerString.includes(x))) {
-                if (parent !== null) {
-                    // Another extension may have frozen Worker.prototype or set non-configurable
-                    // [[Prototype]]; setPrototypeOf throws TypeError in that case. Catch per-link
-                    // so a single foreign-frozen ring doesn't abort the whole chain walk.
-                    try { Object.setPrototypeOf(parent, Object.getPrototypeOf(proto)); } catch {}
+        for (const { proto, text, next } of chain) {
+            if (workerStringConflicts.some(x => text.includes(x))) {
+                if (parent) {
+                    try { Object.setPrototypeOf(parent, next); } catch {}
                 }
             } else {
-                if (root === null) {
-                    root = proto;
-                }
+                if (root === null) root = proto;
                 parent = proto;
             }
-            proto = Object.getPrototypeOf(proto);
         }
         return root;
-    }
-    function getWorkersForReinsert(worker) {
-        const result = [];
-        let proto = worker;
-        while (proto) {
-            const workerString = proto.toString();
-            if (workerStringReinsert.some((x) => workerString.includes(x))) {
-                result.push(proto);
-            }
-            proto = Object.getPrototypeOf(proto);
-        }
-        return result;
     }
     function reinsertWorkers(worker, reinsert) {
         let parent = worker;
@@ -395,7 +417,9 @@
         return parent;
     }
     function isValidWorker(worker) {
-        const workerString = worker.toString();
+        let workerString;
+        try { workerString = worker.toString(); } catch { return false; }
+        if (typeof workerString !== 'string') return false;
         const hasConflict = workerStringConflicts.some((x) => workerString.includes(x));
         const hasReinsert = workerStringReinsert.some((x) => workerString.includes(x));
         if (hasConflict && !hasReinsert) {
@@ -416,8 +440,10 @@
             }, 'revokeObjectURL');
             URL.revokeObjectURL.__tasMasked = true;
         }
-        const reinsert = getWorkersForReinsert(window.Worker);
-        const cleanWorker = getCleanWorker(window.Worker) || window.Worker;
+        const originalWorker = window.Worker;
+        const chain = inspectWorkerChain(originalWorker) || [];
+        const reinsert = chain.filter(({ text }) => workerStringReinsert.some(x => text.includes(x))).map(({ proto }) => proto);
+        const cleanWorker = getCleanWorker(chain) || originalWorker;
         const newWorker = class Worker extends cleanWorker {
             constructor(twitchBlobUrl, options) {
                 let isTwitchWorker = false;
@@ -992,13 +1018,12 @@
         try {
             const response = await realFetch(url, { signal: controller.signal });
             const body = await response.text();
-            return new Response(body || null, { status: response.status, statusText: response.statusText });// no body for 204, 304...
+            // Internal reads only. The caller needs the decoded text, not a second encoded stream.
+            return { status: response.status, body };
         } catch (err) {
             if (!err || err.name !== 'AbortError') throw err;
             vaftLog('[AD DEBUG] No answer in ' + (ms / 1000) + ' s, request given up: ' + String(url).split('?')[0]);
-            const noAnswer = new Response('', { status: 504, statusText: 'No answer (MATTEO12SA)' });
-            noAnswer.timedOut = true;// no answer at all, unlike a 504 from Twitch
-            return noAnswer;
+            return { status: 504, body: '', timedOut: true };// distinguish an abort from an HTTP 504
         } finally {
             clearTimeout(timer);
         }
@@ -1903,7 +1928,7 @@
                                 }
                                 const encodingsM3u8Response = await fetchPlaylistWithin(realFetch, backupMasterUrl(streamInfo, spat));// MATTEO12SA 38.2.0: 8 s at most
                                 if (encodingsM3u8Response.status === 200) {
-                                    encodingsM3u8 = streamInfo.BackupEncodingsM3U8Cache[playerType] = await encodingsM3u8Response.text();
+                                    encodingsM3u8 = streamInfo.BackupEncodingsM3U8Cache[playerType] = encodingsM3u8Response.body;
                                     streamInfo.BackupSessionStartedAt[playerType] = Date.now();// MATTEO12SA: a new session
                                     delete streamInfo.BackupSessionAdSince[playerType];
                                     // Reset detection diagnostic counter on success — token fetched, m3u8 fetched.
@@ -1938,7 +1963,7 @@
                             const streamM3u8Url = getStreamUrlForResolution(encodingsM3u8, currentResolution);
                             const streamM3u8Response = await fetchPlaylistWithin(realFetch, streamM3u8Url);// MATTEO12SA 38.2.0: 8 s at most
                             if (streamM3u8Response.status == 200) {
-                                const m3u8Text = await streamM3u8Response.text();
+                                const m3u8Text = streamM3u8Response.body;
                                 if (m3u8Text) {
                                     const backupHasAds = hasAdTags(m3u8Text);// MATTEO12SA: read once per probe
                                     // MATTEO12SA: an ad-laden last type is no longer committed here: see the last resort after the loop.
@@ -2801,7 +2826,7 @@
     }
     // The variant of a backup master for the player's quality: the same codec family only (a segment of another codec stops
     // the decoder), then the same resolution and frame rate, then the closest resolution.
-    function tablePickVariant(master, want) {
+    function tablePickVariant(master, want, upgradeFrom = null) {
         const lines = master.split(/\r?\n/);
         const family = videoCodecFamily(want.Codecs);
         const [width, height] = String(want.Resolution).split('x').map(Number);
@@ -2815,6 +2840,8 @@
             if (family !== 'unknown' && videoCodecFamily(attributes['CODECS']) !== family) continue;
             const [w, h] = String(resolution).split('x').map(Number);
             if (!(w > 0 && h > 0)) continue;
+            // Filter before ranking: an oversized variant can be closer than a usable intermediate one.
+            if (upgradeFrom !== null && !(h > upgradeFrom && h <= height)) continue;
             const score = attributes['FRAME-RATE'] == want.FrameRate ? 0 : 1;
             const delta = Math.abs(w * h - width * height);
             // Prefer a nearby resolution over matching fps at the cost of a much smaller picture.
@@ -2837,7 +2864,7 @@
             if (streamInfo.Retired || streamInfo.TableDisabled || opening.get(playerType) !== request) return null;
             const masterResponse = await fetchPlaylistWithin(realFetch, backupMasterUrl(streamInfo, spat), 5000);
             if (masterResponse.status !== 200) return null;
-            const master = await masterResponse.text();
+            const master = masterResponse.body;
             if (streamInfo.Retired || opening.get(playerType) !== request || !master.includes('#EXT-X-STREAM-INF:')) return null;
             delete streamInfo.BackupSessionAdSince[playerType];
             streamInfo.BackupEncodingsM3U8Cache[playerType] = master;
@@ -2966,14 +2993,22 @@
             lane.qualityTurn = turn + 1;
             for (const playerType of candidates) {
                 const master = streamInfo.BackupEncodingsM3U8Cache[playerType];
-                const choice = tablePickVariant(master, want);
-                if (!choice || height(choice.resolution) <= height(low.resolution) || height(choice.resolution) > height(want.Resolution)) continue;
+                const choice = tablePickVariant(master, want, height(low.resolution));
+                if (!choice) continue;
                 const response = await fetchPlaylistWithin(realFetch, choice.url, 2500);
                 if (response.status !== 200 || !current()) return;
-                const parsed = tableParse(await response.text());
+                const parsed = tableParse(response.body);
                 if (!current() || streamInfo.BackupEncodingsM3U8Cache[playerType] !== master ||
                     !parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive || tableBackupHasAd(parsed) ||
-                    parsed.lastLive.n < low.lastLive || parsed.firstLive.n > low.lastLive + 1) return;
+                    parsed.lastLive.n < low.lastLive) return;
+                // The two ends may overlap even when a discontinuity skips a number in between.
+                // Validate the new part before adding anything to the table. Hints cannot fill a gap.
+                let through = low.lastLive;
+                for (const item of parsed.items) {
+                    if (item.hint || item.n === null || (through === low.lastLive && item.n <= through)) continue;
+                    if (item.n !== through + 1) return;
+                    through = item.n;
+                }
                 // Keep all previously listed numbers and hints. New ones carry the new source tag.
                 tableAbsorb(lane, parsed, 'backup', 'backup ' + playerType + ' ' + choice.url);
                 lane.backup = { playerType, url: choice.url, resolution: choice.resolution, index: BackupPlayerTypes.indexOf(playerType),
@@ -3036,7 +3071,7 @@
                 let parsed = null;
                 try {
                     const response = await fetchPlaylistWithin(realFetch, backup.url, 4000);
-                    if (response.status === 200) parsed = tableParse(await response.text());
+                    if (response.status === 200) parsed = tableParse(response.body);
                 } catch (err) {
                     vaftLog('[AD DEBUG] Backup network failure: ' + backup.playerType + ' (' + err.name + ')');
                 }
@@ -3453,7 +3488,7 @@
                 if (!spat) { report.push(playerType + ' no token'); continue; }
                 const masterResponse = await fetchPlaylistWithin(realFetch, backupMasterUrl(streamInfo, spat));
                 if (masterResponse.status !== 200) { report.push(playerType + ' usher HTTP ' + masterResponse.status); continue; }
-                const masterText = await masterResponse.text();
+                const masterText = masterResponse.body;
                 if (streamInfo.IsShowingAd) break;
                 streamInfo.BackupEncodingsM3U8Cache[playerType] = masterText;
                 streamInfo.BackupSessionStartedAt[playerType] = Date.now();
@@ -3767,6 +3802,8 @@
                 if (video && !video.__tasIntentHooked) {
                     video.__tasIntentHooked = true;
                     video.addEventListener('pause', () => {
+                        // A detached element can still dispatch a queued event after a player swap.
+                        if (video.isConnected === false || video.ended) return;
                         const notOurPause = !playerBufferState.weJustPaused || (Date.now() - playerBufferState.weJustPaused) > 2000;
                         if (notOurPause) {
                             playerBufferState.userPauseIntent = true;
@@ -3775,6 +3812,7 @@
                         playerBufferState.userPausedByInput = notOurPause && Date.now() - playerBufferState.lastUserInputAt <= UserInputWindowMs;
                     });
                     video.addEventListener('play', () => {
+                        if (video.isConnected === false) return;
                         playerBufferState.userPauseIntent = false;
                         playerBufferState.userPausedByInput = false;// MATTEO12SA
                         playerBufferState.loggedPauseIntent = false;
@@ -5125,7 +5163,7 @@
     // Keep the scope of the validated companion's @match rules.
     if (window.location.origin !== 'https://www.twitch.tv' && window.location.origin !== 'https://twitch.tv') return;
 
-    if (window.top !== window.self) return;
+    try { if (window.top !== window.self) return; } catch { return; }
     const installedKey = Symbol.for('MATTEO12SA.vaft.vodVastTest');
     if (window[installedKey]) return;
 
@@ -5201,7 +5239,7 @@
 
     // Same scope as the VOD module: Twitch's own pages, top frame only.
     if (window.location.origin !== 'https://www.twitch.tv' && window.location.origin !== 'https://twitch.tv') return;
-    if (window.top !== window.self) return;
+    try { if (window.top !== window.self) return; } catch { return; }
     const installedKey = Symbol.for('MATTEO12SA.vaft.clientAds');
     if (window[installedKey]) return;
     window[installedKey] = true;
@@ -5303,9 +5341,11 @@
         if (name === null) return id;
         if (!name) return null;
         // Module numbers only; the minifier writes round ones in e-notation (381e3 is module 381000).
-        const calls = new RegExp('(?:^|[^\\w$.])' + name.replace(/\$/g, '\\$') + '\\(\\s*(\\d+(?:e\\d+)?)\\s*\\)', 'g');
+        // Match a literal identifier, then compare it as data. No parameter is inserted into a regexp.
+        const calls = /(?:^|[^\w$.])([\w$]+)\(\s*(\d+(?:e\d+)?)\s*\)/g;
         for (const call of source.matchAll(calls)) {
-            const missing = missingDependency(req, String(Number(call[1])), seen);
+            if (call[1] !== name) continue;
+            const missing = missingDependency(req, String(Number(call[2])), seen);
             if (missing !== null) return missing;
         }
         return null;
@@ -5405,7 +5445,7 @@
 
     // Same scope as the other modules: Twitch's own pages, top frame only. Read only: nothing is hidden or reloaded.
     if (window.location.origin !== 'https://www.twitch.tv' && window.location.origin !== 'https://twitch.tv') return;
-    if (window.top !== window.self) return;
+    try { if (window.top !== window.self) return; } catch { return; }
     const installedKey = Symbol.for('MATTEO12SA.vaft.missedAdAlarm');
     if (window[installedKey]) return;
     window[installedKey] = true;

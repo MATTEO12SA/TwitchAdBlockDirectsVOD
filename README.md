@@ -1,18 +1,18 @@
-# Twitch Ad Block — Directs & VOD
+# Twitch Ad Block Directs & VOD
 
-Un script pour bloquer les pubs de Twitch, en direct et en rediffusion, et garder la meilleure qualité disponible.
+Ce script pour Violentmonkey filtre les publicités sur les directs et les rediffusions Twitch. Pendant une coupure, il cherche un flux sans publicité aussi proche que possible de la qualité choisie.
 
-**Version 39.2.1** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 39.2.2** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
-**[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/Twitch-Ad-Block-Directs-VOD/main/vaft.user.js)** · [Nouveautés](.github/CHANGELOG.md) · [Signaler un problème](https://github.com/MATTEO12SA/Twitch-Ad-Block-Directs-VOD/issues)
+**[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](.github/CHANGELOG.md) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
 ## Installation
 
-1. Installer l'extension [Violentmonkey](https://violentmonkey.github.io/get-it/) dans le navigateur.
-2. Cliquer sur **[Installer le script](https://raw.githubusercontent.com/MATTEO12SA/Twitch-Ad-Block-Directs-VOD/main/vaft.user.js)**, puis confirmer dans Violentmonkey.
-3. Recharger Twitch.
+1. Installe [Violentmonkey](https://violentmonkey.github.io/get-it/) dans ton navigateur.
+2. Ouvre **[vaft.user.js](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** et confirme l’installation dans Violentmonkey.
+3. Recharge [Twitch](https://www.twitch.tv/). Ouvre le menu de Violentmonkey et vérifie que **TwitchAD VAFT MATTEO12SA** est activé.
 
-C'est tout : les mises à jour arrivent seules.
+Aucun compte GitHub ni téléchargement du dépôt complet n’est nécessaire. Si le script est déjà installé, utilise la recherche de mises à jour de Violentmonkey. Le nom du dépôt a changé, mais le nom du script installé reste le même.
 
 > [!IMPORTANT]
 > **Un seul bloqueur fait pour Twitch à la fois.** Désactive les autres scripts vaft ou TwitchAdSolutions, l'ancien complément « VOD VAST - test », et les extensions comme TTV-AB ou Purple AdBlock : ils se gênent entre eux. uBlock Origin, BetterTTV et TwitchNoSub peuvent rester actifs.
@@ -20,7 +20,7 @@ C'est tout : les mises à jour arrivent seules.
 <details>
 <summary>Le lien affiche seulement du code ?</summary>
 
-Dans Violentmonkey, ouvrir le script **TwitchAD VAFT MATTEO12SA**, remplacer tout son code par celui du lien, enregistrer, puis recharger Twitch.
+Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exécuter des scripts utilisateur. Puis ouvre à nouveau le lien d’installation. Si le navigateur affiche encore le code, copie tout le fichier. Dans le tableau de bord de Violentmonkey, ouvre le script existant ou crée un nouveau script si tu ne l’as jamais installé. Remplace le contenu de l’éditeur, enregistre et recharge Twitch.
 
 </details>
 
@@ -35,7 +35,13 @@ Dans Violentmonkey, ouvrir le script **TwitchAD VAFT MATTEO12SA**, remplacer tou
 
 Le script essaie aussi de garder la qualité choisie dans un onglet masqué et de préserver le mode « Auto » et le son coupé après une pub.
 
-## Nouveau dans la 39.2.1
+## Nouveau dans la 39.2.2
+
+Pendant une pub, si tu regardais en 720p et que le lecteur est passé en 360p, le script peut maintenant choisir un secours en 480p même si Twitch propose aussi une qualité au-dessus de 720p. Il garde le flux en cours si la nouvelle liste saute un morceau de vidéo.
+
+La détection des modules publicitaires compare maintenant les noms directement. Le script gère aussi certains conflits d’extensions et ignore les événements tardifs d’un lecteur retiré de la page.
+
+### Depuis la 39.2.1
 
 Le script évite une demande inutile au démarrage et prépare moins de messages quand le diagnostic est désactivé. Un morceau de pub déjà bloqué ne masque plus l’alerte pour une pub qui passerait juste après.
 
@@ -94,7 +100,7 @@ Les lignes du script commencent par **MATTEO12SA**, en violet. Par défaut, seul
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 39.2.1 chargé` | Le script est actif. |
+| `Twitch Ad Block 39.2.2 chargé` | Le script est actif. |
 | `Pub détectée sur … (mid-roll)` | Twitch envoie une pub. |
 | `Pub bloquée, flux de secours : mobile_feed` | La pub est remplacée par un flux sans pub. |
 | `Fin de la pub (37 s de blocage)` | Le direct normal reprend. |
@@ -106,7 +112,7 @@ Les lignes du script commencent par **MATTEO12SA**, en violet. Par défaut, seul
 | `Pub VOD bloquée (…)` | Une pub de rediffusion est filtrée. |
 
 > [!WARNING]
-> **`Une pub semble passer sans être bloquée : copie ces lignes pour la signaler`** (en orange) : une pub est peut-être passée, souvent après un changement de Twitch. Copie cette ligne et les suivantes dans un [signalement](https://github.com/MATTEO12SA/Twitch-Ad-Block-Directs-VOD/issues).
+> **`Une pub semble passer sans être bloquée : copie ces lignes pour la signaler`** (en orange) : une pub est peut-être passée, souvent après un changement de Twitch. Copie cette ligne et les suivantes dans un [signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues).
 
 Ces messages peuvent aussi apparaître dans la console. À eux seuls, ils ne permettent pas de conclure que le script a un problème.
 
@@ -118,7 +124,7 @@ Ces messages peuvent aussi apparaître dans la console. À eux seuls, ils ne per
 
 ## Signaler un problème
 
-Ouvrir un [signalement](https://github.com/MATTEO12SA/Twitch-Ad-Block-Directs-VOD/issues) avec :
+Ouvrir un [signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues) avec :
 
 - la version du script et le navigateur ;
 - les autres extensions et scripts actifs ;
@@ -144,4 +150,6 @@ Projet indépendant, fondé sur le script vaft de [pixeltris/TwitchAdSolutions](
 
 Chaque reprise est signalée dans le [journal des versions](.github/CHANGELOG.md). [Crédits d'origine](https://github.com/cleanlock/VideoAdBlockForTwitch#credits) · [Licence MIT](LICENSE)
 
-Projet sans lien avec Twitch, fourni tel quel, sans garantie.
+Tu peux utiliser, modifier et redistribuer le script en conservant [la licence MIT et les mentions de copyright](LICENSE). Elles sont aussi incluses dans le fichier installé.
+
+Projet indépendant de Twitch, fourni sans garantie.

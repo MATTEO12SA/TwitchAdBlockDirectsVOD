@@ -25,6 +25,8 @@ test('VOD module differs from the tested add-on only by its documented changes',
     assert.ok(vodSource.includes(guard));
     // Each pair is [add-on text, module text]; every one must apply exactly once.
     const changes = [
+        // 39.2.2: a blocked top getter must leave the page alone.
+        ['    if (window.top !== window.self) return;', '    try { if (window.top !== window.self) return; } catch { return; }'],
         // 37.0.7: mid-roll placement.
         ["params.get('bp') !== 'preroll'", "!['preroll', 'midroll'].includes(params.get('bp'))"],
         // 37.0.8: the request must name the displayed Twitch page instead of a /videos/<id> page.

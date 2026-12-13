@@ -89,6 +89,36 @@ test('client-side ads: a pause-ad fetch gets an empty 204 without a request, oth
     assert.equal(r.window.fetch.toString(), 'function fetch() { [native code] }');
 });
 
+test('dependency calls compare literal identifiers including dollars and module numbers in e-notation', () => {
+    for (const name of ['$', 'a$$', '$m$', '_r']) {
+        const r = clientAdsRealm();
+        const modules = managerModules();
+        const factory = modules['381494'].toString();
+        const body = factory.slice(factory.indexOf('{')+1, factory.lastIndexOf('}'));
+        const unrelated = 'if(false){other(999);obj.' + name + '(999);pre' + name + '(999);}';
+        modules['381494'] = new Function('e','t',name,unrelated+body.replace('n(12)', () => name+'( 381e3 )'));
+        const pack = fakeWebpack(modules);
+        pack.takeOver();
+        r.window.webpackChunktwitch_twilight = pack.queue;
+        r.run(clientAdsSource);
+        assert.deepEqual(pack.ran(),[],name);
+        pack.req.m['381000'] = modules['12'];
+        r.tick();
+        assert.equal(pack.req('381494').F.declineReason,'player_size',name);
+    }
+});
+
+test('guarded frames skip the page modules when top is inaccessible', () => {
+    const { vodSource,alarmSource } = require('./helpers.cjs');
+    for (const script of [clientAdsSource,vodSource,alarmSource]) {
+        const r = clientAdsRealm();
+        Object.defineProperty(r.window,'top',{get(){throw Error('unavailable');}});
+        r.run(script);
+        assert.equal(r.window.fetch,r.pageFetch);
+        assert.equal(r.timers.length,0);
+    }
+});
+
 test('client-side ads: the manager is declined once its dependencies are there, and again if Twitch resets it', () => {
     const r = clientAdsRealm();
     const pack = fakeWebpack(managerModules());

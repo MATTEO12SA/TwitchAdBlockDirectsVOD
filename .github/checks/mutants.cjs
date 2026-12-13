@@ -164,7 +164,9 @@ const MUTANTS = [
     ['secours-marqueur-seul', 'la présence du marqueur décide à elle seule si le secours a une pub', [['const ad = simulatedAd || (parsed && tableBackupHasAd(parsed));', 'const ad = simulatedAd || parsed?.hasAds;']], ['tests/stability.test.cjs']],
     // 39.2.0: return to full quality while the working low backup keeps advancing.
     ['qualite-sans-delai', 'les lectures de contrôle se succèdent sans délai', [['streamInfo.NextQualityCheck = now + 4000;', 'streamInfo.NextQualityCheck = now;']], ['tests/stability.test.cjs']],
-    ['qualite-trop-loin', 'une qualité qui commence après un trou remplace le secours', [['parsed.firstLive.n > low.lastLive + 1', 'false']], ['tests/stability.test.cjs']],
+    ['qualite-trop-loin', 'une qualité avec un trou remplace le secours', [['if (item.n !== through + 1) return;', '']], ['tests/stability.test.cjs']],
+    ['qualite-plafond', 'une qualité supérieure au choix du lecteur masque le secours intermédiaire', [['h > upgradeFrom && h <= height', 'h > upgradeFrom']], ['tests/stability.test.cjs']],
+    ['liste-recopiee', 'la liste est encodée et décodée une seconde fois', [['return { status: response.status, body };', 'return { status: response.status, body: await new Response(body).text() };']], ['tests/stability.test.cjs']],
     ['journal-inutile', 'le journal détaillé reste actif', [['if (vaftLog.debug && (lane.breakActive || t - lane.breakEndedAt < 40000)) {', 'if (true) {']], ['tests/stability.test.cjs']],
     ['alarme-cache', 'un segment déjà neutralisé déclenche une alerte', [["!item.url.startsWith('https://') || !AdSegmentCache.has(item.url)", 'true']], ['tests/stability.test.cjs']],
     ['cue-ignore', 'un segment sous CUE-OUT passe pour le direct', [['const isLive = !cue && title !== null', 'const isLive = title !== null']], ['tests/stability.test.cjs']],
@@ -190,7 +192,7 @@ const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
     stability: ['secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
         'secours-jeton-tardif', 'secours-sans-avc', 'secours-marqueur-seul', 'qualite-sans-delai', 'qualite-trop-loin',
-        'qualite-reponse-tardive', 'journal-inutile', 'alarme-cache', 'cue-ignore'],
+        'qualite-reponse-tardive', 'journal-inutile', 'alarme-cache', 'cue-ignore', 'qualite-plafond', 'liste-recopiee'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
     alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette']

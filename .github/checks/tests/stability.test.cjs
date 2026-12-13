@@ -193,6 +193,83 @@ function autoplayFixture() {
     return { ...context, low };
 }
 
+// 39.2.2: an optional upgrade must be playable from the very next number.
+test('an oversized variant cannot hide an intermediate upgrade within the selected quality', async () => {
+    const { scope, stream, lane, low } = autoplayFixture();
+    stream.Urls[media].Resolution = '1280x720';
+    stream.BackupEncodingsM3U8Cache.mobile_feed = '#EXTM3U\n' +
+        variant('1366x768', 60, 'too-big') + variant('854x480', 30, 'better');
+    const reads = [];
+    await scope.tableCheckQuality(stream, lane, low, async url => {
+        reads.push(url);
+        return new Response(playlist(41));
+    });
+    assert.deepEqual(reads, ['better']);
+    assert.equal(lane.backup.resolution, '854x480');
+    assert.equal(lane.backup.playerType, 'mobile_feed');
+});
+
+test('a hole inside a higher-quality playlist cannot strand the 360p player', async () => {
+    for (const [first, next] of [[40, 44], [43, 45], [43, 43]]) {
+        const { scope, stream, lane, low } = autoplayFixture();
+        const body = playlist(first, first === 40 ? 3 : 1) + '#EXT-X-DISCONTINUITY\n' +
+            '#EXT-X-TWITCH-LIVE-SEQUENCE:' + next + '\n#EXTINF:2,live\nhttps://fixture.invalid/new.ts\n';
+        await scope.tableCheckQuality(stream, lane, low, async () => new Response(body));
+        assert.equal(lane.backup.playerType, 'autoplay', first + ' then ' + next);
+        assert.equal(lane.rows.size, 3);
+        assert.equal(stream.ActiveBackupPlayerType, 'autoplay');
+        assert.equal(stream.QualityCheck, false);
+    }
+});
+
+test('a contiguous upgrade may cross a discontinuity and carry a prefetch', async () => {
+    const { scope, stream, lane, low } = autoplayFixture();
+    const body = playlist(42, 1) + '#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:43\n' +
+        '#EXTINF:2,live\nhttps://fixture.invalid/43.ts\n#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/44.ts\n';
+    await scope.tableCheckQuality(stream, lane, low, async () => new Response(body));
+    assert.equal(lane.backup.playerType, 'mobile_feed');
+    assert.equal(lane.rows.get(43).backup.cut, true);
+    assert.ok(lane.hints.has(44));
+    assert.equal(lane.rows.get(42).backup.url, 'https://low.invalid/42.ts');
+});
+
+test('playlist reads decode once without building another Response, including empty replies', async () => {
+    const { scope } = engine();
+    let copies = 0, reads = 0;
+    scope.Response = class extends Response { constructor(...args) { super(...args); copies++; } };
+    for (const [status, text] of [[200, '#EXTM3U\n# épisode\n'], [204, ''], [403, 'refus'], [504, '']]) {
+        const result = await scope.fetchPlaylistWithin(async () => ({
+            status, text: async () => { reads++; return text; }
+        }), media);
+        assert.equal(result.status, status);
+        assert.equal(copies, 0);
+        assert.equal(result.body, text);
+        assert.ok(!result.timedOut);
+    }
+    assert.equal(reads, 4);
+});
+
+test('a timeout during the playlist body differs from an HTTP 504 and always clears the timer', async () => {
+    const { scope } = engine();
+    let timer, cleared;
+    scope.setTimeout = (fn, ms) => { assert.equal(ms,2500); timer = fn; return 123; };
+    scope.clearTimeout = id => { cleared = id; };
+    const delayed = async (_, { signal }) => ({
+        status: 200,
+        text: () => new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason));
+            timer();
+        })
+    });
+    const result = await scope.fetchPlaylistWithin(delayed, media, 2500);
+    assert.equal(result.status, 504);
+    assert.equal(result.timedOut, true);
+    assert.equal(cleared, 123);
+    cleared = null;
+    await assert.rejects(scope.fetchPlaylistWithin(async () => { throw Error('network'); }, media, 2500), /network/);
+    assert.equal(cleared, 123);
+});
+
 test('reclaim quality from a warm session with no token, no duplicate read and no rewrite of listed files', async () => {
     const { scope, stream, lane, low } = autoplayFixture();
     let release, requests = 0;
@@ -232,13 +309,14 @@ test('one higher-quality media read per four seconds, rotating sources without w
 });
 
 test('no quality request when switched off, already at target, no warm session, wrong codec or no gain', async () => {
-    for (const mode of ['off', 'target', 'cold', 'codec', 'small', 'retired', 'ended', 'idle']) {
+    for (const mode of ['off', 'target', 'cold', 'codec', 'small', 'oversized', 'retired', 'ended', 'idle']) {
         const { scope, stream, lane, low } = autoplayFixture();
         if (mode === 'off') scope.FullQualityFirst = false;
         if (mode === 'target') stream.Urls[media].Resolution = '640x360';
         if (mode === 'cold') stream.BackupEncodingsM3U8Cache = [];
         if (mode === 'codec') stream.Urls[media].Codecs = 'av01.0.12M.08';
         if (mode === 'small') low.resolution = '2560x1440';
+        if (mode === 'oversized') stream.Urls[media].Resolution = '1280x720';
         if (mode === 'retired') stream.Retired = true;
         if (mode === 'ended') lane.breakActive = false;
         if (mode === 'idle') scope.advance(12001);

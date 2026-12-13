@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 39.2.2 — 13 décembre 2026
+
+- Le dépôt s’appelle désormais `TwitchAdBlockDirectsVOD`. Les liens d’installation, d’assistance et de mise à jour ont été actualisés. Le script conserve son identité dans Violentmonkey et inclut la licence MIT complète.
+- Le lecteur compare directement les noms de dépendances Webpack, sans les insérer dans une expression régulière.
+- Le script protège l’initialisation face à une chaîne de prototypes Worker inaccessible ou cyclique et ignore les événements tardifs d’une vidéo retirée de la page.
+
+- Pendant la remontée depuis le 360p, le script écarte les variantes trop grandes avant de classer les autres. Une qualité intermédiaire reste ainsi disponible.
+- Le lecteur garde le secours en cours si les nouveaux numéros de vidéo sautent ou se répètent. Une annonce de segment à venir ne suffit pas à combler un trou.
+- Les deux moteurs de direct réutilisent le texte des listes internes dès la première lecture. Les délais réseau et le traitement des erreurs restent actifs.
+
 ## 39.2.1 — 12 décembre 2026
 
 - Suppression d’une lecture de liste inutile au démarrage dans les deux moteurs de direct.
