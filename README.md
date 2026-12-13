@@ -1,10 +1,10 @@
 # Twitch Ad Block Directs & VOD
 
-Ce script pour Violentmonkey filtre les publicités sur les directs et les rediffusions Twitch. Pendant une coupure, il cherche un flux sans publicité aussi proche que possible de la qualité choisie.
+Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo.
 
 **Version 39.5.1** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
-**[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](.github/CHANGELOG.md) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
+**[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](#nouveautés) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
 ## Installation
 
@@ -24,72 +24,19 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 </details>
 
-## Ce que le script bloque
+## Nouveautés
 
-| Pub | Où | Ce que tu vois à la place |
-|---|---|---|
-| Pubs vidéo (au début et au milieu) | Directs | Le direct continue si un flux sans pub est disponible. Un bandeau « Pub bloquée » apparaît. |
-| Pub qui rétrécit le stream dans un coin | Directs | Le stream garde sa taille si le script reconnaît l’annonce. |
-| Pubs fixes, dont la pub à la pause | Directs et rediffusions | Le script demande à Twitch de les désactiver. |
-| Pubs vidéo au format VAST pris en charge | Rediffusions et highlights | Le script filtre les demandes de pub au début et en cours de vidéo. |
+- **Une meilleure image pendant la pub.** Si le direct tombe en 360p, le script peut retrouver le 720p dès qu’il est disponible sans pub.
+- **Moins de blocages.** Si la vidéo de remplacement est vide, terminée ou inaccessible, le script essaie une autre source.
+- **Changement de chaîne plus fiable.** Le script ignore les erreurs du direct précédent pour éviter de recharger la nouvelle chaîne.
 
-Le script essaie aussi de garder la qualité choisie dans un onglet masqué et de préserver le mode « Auto » et le son coupé après une pub.
+[Voir l’historique complet des versions](.github/CHANGELOG.md)
 
-## Nouveau dans la 39.5.1
+## Pendant une pub
 
-Quand tu changes de chaîne, le script abandonne la préparation des secours de l’ancien direct. Si une page d’erreur arrive à la place des qualités vidéo, il l’écarte et peut réessayer au prochain contrôle.
+Le bandeau **« Pub bloquée »** indique que le script a détecté une coupure. S’il trouve le même passage sans pub, tu continues à regarder le direct. Il essaie de conserver ton choix de qualité, y compris le mode « Auto », et de garder le son coupé si tu l’avais désactivé.
 
-### Depuis la 39.5.0
-
-Sur un direct normal, le script cherche les marqueurs de pub une seule fois par liste vidéo. Si Twitch ne fournit pas de numéros pour le direct, le script peut choisir le moteur de secours dès l’ouverture.
-
-### Depuis la 39.4.0
-
-Si tu changes de chaîne, une erreur du lecteur précédent ne doit plus recharger la nouvelle vidéo. Le script vérifie aussi quel lecteur est actif avant de réagir à une pause ou à une reprise.
-
-### Depuis la 39.3.0
-
-Le script vérifie les refus de pubs fixes que Twitch confirme avec du retard. Si Twitch remplace son gestionnaire pendant la navigation, le script repère le nouveau et lui applique le même réglage.
-
-### Depuis la 39.2.3
-
-Quand la première source ne propose rien de mieux que le 360p ou utilise un format incompatible, le lecteur alterne entre les autres sources utilisables. Il garde au moins quatre secondes entre deux vérifications.
-
-### Depuis la 39.2.2
-
-Pendant une pub, si tu regardais en 720p et que le lecteur est passé en 360p, le script peut maintenant choisir un secours en 480p même si Twitch propose aussi une qualité au-dessus de 720p. Il garde le flux en cours si la nouvelle liste saute un morceau de vidéo.
-
-La détection des modules publicitaires compare maintenant les noms directement. Le script gère aussi certains conflits d’extensions et ignore les événements tardifs d’un lecteur retiré de la page.
-
-### Depuis la 39.2.1
-
-Le script évite une demande inutile au démarrage et prépare moins de messages quand le diagnostic est désactivé. Un morceau de pub déjà bloqué ne masque plus l’alerte pour une pub qui passerait juste après.
-
-### Depuis la 39.2.0
-
-Si le lecteur passe en 360p faute de mieux pendant une pub, le script vérifie si un secours de meilleure qualité est revenu. Il peut ainsi retrouver une image plus nette avant la fin de la pub. Il garde le flux en cours pendant chaque vérification.
-
-### Depuis la 39.1.1
-
-- **Chaînes sans AVC.** Quand le lecteur ne propose que du HEVC ou de l’AV1, le script continue de vérifier si un secours compatible a retrouvé le direct.
-- **Fin de pub sur le secours.** Le script regarde aussi les derniers morceaux de vidéo pour savoir si la pub continue. Il peut ainsi réutiliser un flux propre même si Twitch y laisse encore l’annonce de la pub.
-
-### Depuis la 39.1.0
-
-- **Secours en panne.** Si un flux de remplacement est vide ou inaccessible, le script essaie le suivant. Il change aussi de flux si le secours reste bloqué pendant six secondes alors que le direct avance ou que la chaîne vient de s’ouvrir.
-- **Qualité de l’image.** Pour un direct en 1080p à 60 images par seconde, le script préfère par exemple un secours en 720p à 30 images par seconde à un 360p à 60.
-- **Retour au direct.** Le script arrête de lire le secours quand le direct reprend sans trou. Il évite de relancer le changement de format vidéo une fois la pub terminée.
-- **Lecteur bloqué.** Si la vidéo a déjà chargé la suite, le lecteur peut sauter le passage manquant. Quand un rechargement est nécessaire, la console en indique la raison.
-
-[Voir tous les changements](.github/CHANGELOG.md)
-
-## Comment ça marche
-
-Twitch intègre les pubs vidéo au direct. Le script prépare d’autres accès à la chaîne, en commençant par celui de l’application Android (`mobile_feed`). Pendant une pub, il cherche le même passage sans publicité sur ces autres flux.
-
-Quand Twitch numérote les morceaux du direct, le script utilise ces numéros pour raccorder les flux. Si la numérotation manque sur un morceau du direct, le moteur précédent prend le relais pour cette session.
-
-Pour les pubs fixes, le script utilise le réglage de refus des abonnés Turbo. Pour les rediffusions, il filtre les demandes VAST reconnues qui passent par `XMLHttpRequest`.
+Le script essaie aussi d’empêcher les pubs qui réduisent la vidéo dans un coin et demande à Twitch de désactiver les pubs fixes, notamment à la pause.
 
 ## Limites
 
@@ -97,9 +44,14 @@ Pour les pubs fixes, le script utilise le réglage de refus des abonnés Turbo. 
 - En HEVC ou AV1, souvent en 1440p, le lecteur peut devoir passer en AVC pendant la pub et revenir à son format à la fin. Chaque passage peut interrompre brièvement la lecture. Sans format compatible, le lecteur doit attendre.
 - Twitch peut changer son lecteur ou ses formats de pub. Les chaînes en 1440p, les longues sessions et une vraie pub au milieu d’une rediffusion restent à confirmer sur Twitch pour cette version.
 
-## Réglages
+## Réglages et dépannage
 
-Tout marche sans rien régler. Pour changer un réglage : sur twitch.tv, ouvrir la console (**F12**, onglet **Console**), coller la ligne, appuyer sur Entrée, puis recharger la page.
+Aucun réglage n’est nécessaire pour commencer.
+
+<details>
+<summary>Modifier les réglages avancés</summary>
+
+Sur twitch.tv, ouvre la console (**F12**, onglet **Console**), saisis la commande choisie, appuie sur Entrée, puis recharge la page.
 
 | Ce que tu veux | Ligne à coller |
 |---|---|
@@ -112,11 +64,12 @@ Tout marche sans rien régler. Pour changer un réglage : sur twitch.tv, ouvrir 
 
 Pour revenir au réglage normal, même chose avec `localStorage.removeItem('…')` et le nom du réglage, par exemple `localStorage.removeItem('matteo12sa_liveTable')`. Les autres réglages, un par correction, sont dans le [journal des versions](.github/CHANGELOG.md).
 
-Si la console refuse de coller, elle indique la phrase à écrire d'abord pour l'autoriser.
+</details>
 
-## La console (F12)
+<details>
+<summary>Comprendre les messages de la console</summary>
 
-Les lignes du script commencent par **MATTEO12SA**, en violet. Par défaut, seules les lignes utiles s'affichent :
+Sur Twitch, appuie sur **F12** et ouvre **Console**. Les lignes du script commencent par **MATTEO12SA**, en violet.
 
 | Ligne | Ce que ça veut dire |
 |---|---|
@@ -142,14 +95,11 @@ Ces messages peuvent aussi apparaître dans la console. À eux seuls, ils ne per
 
 **Journal détaillé :** `matteo12saDebug()` affiche tout ce que fait le script (en anglais), `matteo12saDebug(false)` revient aux lignes courtes. Le choix est gardé.
 
+</details>
+
 ## Signaler un problème
 
-Ouvrir un [signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues) avec :
-
-- la version du script et le navigateur ;
-- les autres extensions et scripts actifs ;
-- direct ou rediffusion, la chaîne, et le moment où ça arrive ;
-- les lignes **MATTEO12SA** de la console, de préférence avec le journal détaillé.
+Dans ton [signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues), indique la chaîne, le moment du problème et si tu regardais un direct ou une rediffusion. Précise la version du script, ton navigateur et les autres extensions actives. Si possible, joins les lignes **MATTEO12SA** de la console.
 
 > [!CAUTION]
 > Ne jamais publier de cookies ni de jetons de connexion (« token »).
