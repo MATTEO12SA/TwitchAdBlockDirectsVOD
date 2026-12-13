@@ -185,6 +185,7 @@
     function retireStream(streamInfo) {
         if (!streamInfo) return;
         streamInfo.Retired = true;
+        for (const lane of Object.values(streamInfo.TableLanes || {})) lane.finishOpening?.();
         for (const url in StreamInfosByUrl) {
             if (StreamInfosByUrl[url] === streamInfo) delete StreamInfosByUrl[url];
         }
@@ -655,6 +656,7 @@
                                 playerBufferState.position = 0;
                             }
                         }
+                        playerBufferState.tableBreak = e.data.liveTable === true;
                         playerBufferState.inAdBreak = !!e.data.hasAds;
                         playerBufferState.allBackupsAdLaden = e.data.allBackupsAdLaden === true;// MATTEO12SA
                     } else if (e.data.key == 'MissedAdAlarm') {
@@ -679,6 +681,23 @@
                     } else if (e.data.key == 'ReloadPlayer') {
                         // MATTEO12SA 38.2.0: offline, nothing is reloaded and no untracked-reload allowance is spent.
                         if (!skipRepairOffline() && (e.data.kind !== 'untracked-ads' || allowUntrackedReload(Date.now()))) {// MATTEO12SA
+                            // MATTEO12SA: the first main range can arrive just after the numbered break ends.
+                            // Give an already stalled, empty player two monitor ticks before replacing it.
+                            const gap = playerBufferState.adGap;
+                            if (e.data.kind === 'post-ad' && playerBufferState.tableBreak && gap && !gap.moved &&
+                                gap.video === getPlayerVideoElement() && !gap.video.buffered.length && gap.video.readyState < 3) {
+                                const path = location.pathname, input = playerBufferState.lastUserInputAt;
+                                const reload = playerBufferState.lastReloadAt, video = gap.video;
+                                setTimeout(() => {
+                                    if (!ownsPlayer() || location.pathname !== path || playerBufferState.lastUserInputAt !== input ||
+                                        playerBufferState.lastReloadAt !== reload || playerBufferState.inAdBreak || playerBufferState.userPauseIntent ||
+                                        !video.isConnected || video !== getPlayerVideoElement() || video.paused || video.ended || video.seeking ||
+                                        getPlayerAndState()?.state?.props?.content?.type !== 'live') return;
+                                    if (video.readyState >= 3 || video.currentTime !== gap.time) return;
+                                    doTwitchPlayerTask(false, true, 'post-ad', gap.moved, e.data.keepPlace === true);
+                                }, PlayerBufferingDelay * 2);
+                                return;
+                            }
                             doTwitchPlayerTask(false, true, e.data.kind, false, e.data.keepPlace === true);
                         }
                     }
@@ -3049,6 +3068,7 @@
                     // Without an AVC master, keep checking compatible sessions for the end of their own ad.
                     if (lane.codecMissing > 0 && streamInfo.ModifiedM3U8 && !streamInfo.IsUsingModifiedM3U8 &&
                         tableMoveToAvc(streamInfo, lane, 'no backup in its codec')) break;
+                    lane.finishOpening?.();
                     lane.backupRounds++;
                     lane.backupTried.clear();
                     lane.codecMissing = 0;
@@ -3082,7 +3102,7 @@
                 const usable = parsed?.ok && !parsed.ended && !parsed.unnumberedLive && last != null;
                 if (usable && !simulatedAd) tableAbsorb(lane, parsed, 'backup', 'backup ' + backup.playerType + ' ' + backup.url);
                 if (ad && parsed?.ok && !parsed.ended && !parsed.unnumberedLive) {
-                    lane.backupDelivered = true;
+                    if (usable && !simulatedAd && (lane.servedTo === null || last > lane.servedTo)) lane.finishOpening?.();
                     if (!streamInfo.LoggedBackupAdsByType) streamInfo.LoggedBackupAdsByType = new Set();
                     streamInfo.LoggedBackupAdsByType.add(backup.playerType);
                     if (!streamInfo.BackupSessionAdSince[backup.playerType]) streamInfo.BackupSessionAdSince[backup.playerType] = Date.now();
@@ -3106,6 +3126,7 @@
                     if (streamInfo.ActiveBackupPlayerType === backup.playerType) streamInfo.ActiveBackupPlayerType = null;
                     continue;
                 }
+                lane.finishOpening?.();
                 lane.backupDelivered = true;
                 delete streamInfo.BackupSessionAdSince[backup.playerType];
                 lane.backupFirst = parsed.firstLive.n;
@@ -3122,7 +3143,10 @@
         } catch (err) {
             vaftLog('[AD DEBUG] Live table: backup reading stopped: ' + err.message);
         } finally {
-            if (generation === lane.generation) lane.backupPolling = false;
+            if (generation === lane.generation) {
+                lane.backupPolling = false;
+                lane.finishOpening?.();
+            }
         }
     }
     function tableBreakStarted(streamInfo, textStr, now) {
@@ -3154,6 +3178,7 @@
         for (const other of Object.values(streamInfo.TableLanes)) {
             if (other.breakActive) {
                 other.breakActive = false;
+                other.finishOpening?.();
                 other.generation++;
                 other.backupPolling = false;
                 other.backup = null;
@@ -3253,6 +3278,7 @@
             for (const map of [lane.hints, lane.hintPick]) for (const k of map.keys()) if (lane.servedTo === null || k > lane.servedTo) map.delete(k);
         } else if (!inBreak && lane.breakActive) {
             lane.breakActive = false;
+            lane.finishOpening?.();
             lane.justEndedWithAds = parsed.hasAdSegment;
             lane.breakEndedAt = now;
             lane.tailGap = !!lane.backup && lane.servedTo !== null && parsed.lastLive !== null &&
@@ -3283,17 +3309,26 @@
         }
         if (!lane.breakActive && !tableWantsBackup(lane, now)) lane.backup = null;
         if (tableWantsBackup(lane, now)) tablePollBackup(streamInfo, lane, realFetch);
-        // At the start of a break, the backup's first playlist is waited for a little (the player has 1 to 3 s of video
-        // left): 1.5 s, or 3 s with nothing to give at all (an opening ad).
-        if (inBreak && !lane.backupDelivered) {
+        // MATTEO12SA: one deadline shared by overlapping requests. Wake immediately on usable video,
+        // exhaustion, or cancellation. An ad-only response is not a successful opening.
+        if (inBreak && lane.backupPolling && !lane.backupDelivered) {
             const generation = lane.generation;
-            const limit = Date.now() + (lane.top === null ? 3000 : 1500);
-            while (Date.now() < limit && lane.backupPolling && !lane.backupDelivered) {
-                await new Promise(resolve => setTimeout(resolve, 100));
-                // A concurrent poll may have ended this break, retired the stream or changed engines.
-                if (streamInfo.Retired || streamInfo.TableDisabled || !lane.breakActive || generation !== lane.generation) {
-                    return lane.lastText || tableWaitingPlaylist(lane);
-                }
+            if (!lane.openingWait) {
+                lane.openingWait = new Promise(resolve => {
+                    const finish = () => {
+                        if (lane.finishOpening !== finish) return;
+                        clearTimeout(timer);
+                        lane.finishOpening = lane.openingWait = null;
+                        lane.backupDelivered = true;
+                        resolve();
+                    };
+                    const timer = setTimeout(finish, lane.top === null ? 3000 : 1500);
+                    lane.finishOpening = finish;
+                });
+            }
+            await lane.openingWait;
+            if (streamInfo.Retired || streamInfo.TableDisabled || !lane.breakActive || generation !== lane.generation) {
+                return lane.lastText || tableWaitingPlaylist(lane);
             }
         }
         // Blank video only once no backup can give the next numbers: every type carries an ad, none is being looked for,
@@ -3313,7 +3348,7 @@
                 if (raw !== null) text = raw;
                 if (inBreak) tableLogBlank(streamInfo);
             }
-            postMessage({ key: 'UpdateAdBlockBanner', isMidroll: streamInfo.IsMidroll, hasAds: streamInfo.IsShowingAd, isStrippingAdSegments: inBreak, numStrippedAdSegments: 0, activeBackupPlayerType: null, allBackupsAdLaden: !!streamInfo.AllBackupsAdLaden });
+            postMessage({ key: 'UpdateAdBlockBanner', liveTable: true, isMidroll: streamInfo.IsMidroll, hasAds: streamInfo.IsShowingAd, isStrippingAdSegments: inBreak, numStrippedAdSegments: 0, activeBackupPlayerType: null, allBackupsAdLaden: !!streamInfo.AllBackupsAdLaden });
             return text;
         }
         if (!lane.breakActive && lane.tailGap && lane.servedTo >= lane.mainEdge) {
@@ -3348,6 +3383,7 @@
             key: 'UpdateAdBlockBanner',
             isMidroll: streamInfo.IsMidroll,
             hasAds: streamInfo.IsShowingAd,
+            liveTable: true,
             isStrippingAdSegments: inBreak && out.used.newBlank > 0,
             numStrippedAdSegments: 0,
             activeBackupPlayerType: streamInfo.ActiveBackupPlayerType,
@@ -3399,6 +3435,7 @@
         if (parsed.unnumberedLive) {
             // Switch before absorbing any video or opening more table sessions, even before the first ad.
             streamInfo.TableDisabled = true;
+            for (const lane of Object.values(streamInfo.TableLanes || {})) lane.finishOpening?.();
             streamInfo.WarmBackupCheckedAt = 0;
             streamInfo.BackupOpening.clear();
             streamInfo.TableLanes = null;
@@ -3411,7 +3448,9 @@
             return serveLiveTable(url, textStr, realFetch, streamInfo, parsed);
         }
         tableObserve(url, parsed, streamInfo);
-        keepBackupsReady(streamInfo, realFetch);
+        // Keep the first requests for the player itself. A break can still request help immediately.
+        streamInfo.firstMediaAt ??= Date.now();
+        if (Date.now() - streamInfo.firstMediaAt >= 1800) keepBackupsReady(streamInfo, realFetch);
         rememberCleanPlaylist(streamInfo, textStr);
         sendPlaylistState(streamInfo);
         return textStr;
@@ -3775,15 +3814,21 @@
                 checkUnhookedPlayerWorker(playerAndState.player, playerAndState.state.props?.content?.type === 'live');// MATTEO12SA
                 checkDeadPlayer(playerAndState.player, playerAndState.state.props?.content?.type === 'live');// MATTEO12SA
                 const video = playerAndState.player.getHTMLVideoElement?.();
-                // A35: a backup can freeze just before a hole even with several seconds buffered past it.
+                // MATTEO12SA A35: remember a stalled live video even while the next range is still downloading.
+                // Keep watching that same stall briefly across the end of the break, never a new video.
                 const gap = playerBufferState.adGap;
-                if (playerBufferState.inAdBreak && playerBufferState.isLive && video && video.readyState < 3 &&
-                    !video.paused && !video.ended && !playerBufferState.userPauseIntent && !isOfflineNow() && video.buffered.length > 1) {
+                const table = playerBufferState.tableBreak;
+                const continuing = table && gap && gap.video === video && Date.now() - playerBufferState.lastBackupSwitchAt < 6000;
+                if ((playerBufferState.inAdBreak || continuing) && playerAndState.state.props?.content?.type === 'live' &&
+                    video && video.readyState < 3 && !video.seeking && !video.paused && !video.ended &&
+                    !playerBufferState.userPauseIntent && !isOfflineNow() && (table || video.buffered.length > 1)) {
                     if (!gap || gap.video !== video || gap.time !== video.currentTime) {
                         playerBufferState.adGap = { video, time: video.currentTime, since: Date.now() };
-                    } else if (Date.now() - gap.since >= 4000) {
-                        gap.since = Date.now();
-                        if (jumpPastHole(playerAndState.player)) playerBufferState.adStallStartAt = 0;
+                    } else if (!gap.moved && Date.now() - gap.since >= (table ? 1200 : 4000) &&
+                        jumpPastHole(playerAndState.player, table)) {
+                        gap.moved = true;
+                        gap.time = video.currentTime;
+                        playerBufferState.adStallStartAt = 0;
                     }
                 } else playerBufferState.adGap = null;
                 if (video && !video.__tasIntentHooked) {
@@ -4357,7 +4402,7 @@
     // left: the playhead is put just inside that video. ryanbr saw it 3 times in 5 ends of break from the 360p backup: about
     // 7 s of still picture, then a reload. Only for a player that plays (not paused, by the viewer or by Twitch) and waits
     // for data. Returns true when it moved. Off with localStorage 'matteo12sa_releaseGapSeek' = 'false'.
-    function jumpPastHole(player) {
+    function jumpPastHole(player, early = false) {
         try {
             if (localStorage.getItem('matteo12sa_releaseGapSeek') === 'false') return false;
         } catch {}
@@ -4367,6 +4412,8 @@
             const from = video.currentTime;
             for (let i = 0; i < video.buffered.length; i++) {
                 const start = video.buffered.start(i);
+                // An early intervention must not skip playable content or land on a fragment too short to resume.
+                if (early && video.buffered.end(i) > from + 0.25 && (start <= from + 0.25 || video.buffered.end(i) < start + 1)) return false;
                 if (start > from + 0.25 && video.buffered.end(i) > start + 0.3) {
                     video.currentTime = start + 0.05;
                     vaftLog('[AD DEBUG] Stuck at ' + from.toFixed(1) + 's after the break (readyState ' + video.readyState + '): moving ' + (start + 0.05 - from).toFixed(1) + 's ahead, into the live video downloaded past the hole');

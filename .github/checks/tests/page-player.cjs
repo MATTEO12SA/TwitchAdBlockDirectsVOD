@@ -453,14 +453,80 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
+    });
+
+    test(`${name}: A35 buffered live recovery`, { timeout: 60000 }, async t => {
+        const browser = await chromium.launch({ executablePath, headless: true });
+        t.after(() => browser.close());
+
+        for (const action of ['pause', 'still empty']) {
+            await t.test('A35: empty buffer after the break, ' + action, async () => {
+                const fake = await openPlayer(browser, { storage: { matteo12sa_liveTable: 'true' } });
+                try {
+                    await adBreak(fake);
+                    await drive(fake, { stalled: true, readyState: 2, networkState: 2, ranges: [] });
+                    await fake.pause(1800);
+                    await endBreak(fake);
+                    await until(fake, 'the break ends', p => !p.banner || !p.banner.shown);
+                    assert.equal((await player(fake)).setSrc.length, 0, 'give the first range time to arrive');
+                    if (action === 'pause') {
+                        await fake.page.evaluate(() => {
+                            const p = window.__player;
+                            document.querySelector('video').pause();
+                            p.ranges = [[p.time + 4, p.time + 10]];
+                        });
+                        await fake.pause(2100);
+                        const after = await player(fake);
+                        assert.equal(after.paused, true);
+                        assert.deepEqual(after.setSrc, []);
+                        assert.equal(after.seeks, 0);
+                    } else {
+                        await until(fake, 'a reload if no data comes back', p => p.setSrc.length === 1, 3500);
+                    }
+                    assert.deepEqual(fake.pageErrors, []);
+                } finally { await fake.close(); }
+            });
+        }
+
+        await t.test('A35: keep playable data, then recover the same stall across the end of a break', async () => {
+            const fake = await openPlayer(browser, { storage: { matteo12sa_liveTable: 'true' } });
+            try {
+                await adBreak(fake);
+                const t0 = await fake.page.evaluate(() => {
+                    const p = window.__player;
+                    Object.assign(p, { stalled: true, readyState: 2, networkState: 2,
+                        ranges: [[0, p.time + 3], [p.time + 5, p.time + 12]] });
+                    return p.time;
+                });
+                await fake.pause(2600);
+                assert.equal((await player(fake)).seeks, 0, 'do not skip playable video');
+                await drive(fake, { ranges: [[t0 + 5, t0 + 5.2], [t0 + 8, t0 + 12]] });
+                await fake.pause(800);
+                assert.equal((await player(fake)).seeks, 0, 'do not jump over a short fragment');
+                await drive(fake, { ranges: [] });
+                await endBreak(fake);
+                await until(fake, 'the break ends', p => !p.banner || !p.banner.shown);
+                await drive(fake, { ranges: [[t0 + 5, t0 + 12]], resumeAt: t0 + 5 });
+                await until(fake, 'the same frozen video resumes', p => p.seeks === 1, 2500);
+                assert.deepEqual(await fake.page.evaluate(() => window.__player.seeks), [t0 + 5.05]);
+                assert.deepEqual((await player(fake)).setSrc, []);
+            } finally { await fake.close(); }
+        });
+
         await t.test('A35: during a break, a backup stuck at a hole in its buffer jumps past the hole, without a reload', async () => {
             const fake = await openPlayer(browser, { storage: { matteo12sa_liveTable: 'true' } });
             try {
                 await adBreak(fake);
                 const { t0, seeksBefore } = await fake.page.evaluate(() => ({ t0: window.__player.time, seeksBefore: window.__player.seeks.length }));
-                await drive(fake, { stalled: true, readyState: 2, networkState: 2, ranges: [[0, t0 + 0.2], [t0 + 3, t0 + 12]] });
+                const start = await fake.page.evaluate(t0 => {
+                    Object.assign(window.__player, { stalled: true, readyState: 2, networkState: 2, ranges: [[0, t0 + 0.2], [t0 + 3, t0 + 12]], resumeAt: t0 + 3 });
+                    return Date.now();
+                }, t0);
                 await until(fake, 'a jump past the hole', p => p.seeks > seeksBefore, 8000);
                 const to = await fake.page.evaluate(() => window.__player.seeks[window.__player.seeks.length - 1]);
+                const elapsed = await fake.page.evaluate(start => window.__player.seekTimes.at(-1) - start, start);
+                t.diagnostic('A35 gap seek in ' + elapsed + ' ms');
+                assert.ok(elapsed >= 1100 && elapsed < 3600, 'confirmed gap seek in ' + elapsed + ' ms');
                 assert.ok(to >= t0 + 3, 'jumped to ' + to + ', the hole ends at ' + (t0 + 3));
                 assert.deepEqual((await player(fake)).setSrc, [], 'no reload needed');
             } finally { await fake.close(); }

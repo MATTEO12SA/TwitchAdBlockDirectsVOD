@@ -157,6 +157,8 @@ const MUTANTS = [
     ['table-hevc-vide-avc', 'chaîne HEVC ou AV1 dont tous les flux de secours ont la pub : la vidéo vide (AVC) est donnée au décodeur HEVC au lieu de passer le lecteur en AVC', [["if (allowBlank && tableMoveToAvc(streamInfo, lane, 'blank video')) allowBlank = false;", '']], ['tests/live-table.cjs']],
     // 39.1.0: quick regressions of the live table.
     ['secours-fige-garde', 'une playlist qui ne progresse plus reste active', [['const stale = behind &&', 'const stale = false &&']], ['tests/stability.test.cjs']],
+    ['ouverture-pub-seule', 'une liste de pub libère le lecteur avant le deuxième secours', [['if (usable && !simulatedAd && (lane.servedTo === null || last > lane.servedTo)) lane.finishOpening?.();', 'lane.finishOpening?.();']]],
+    ['ouverture-attente-double', 'deux lectures simultanées arment deux délais', [['if (!lane.openingWait) {', 'if (true) {']]],
     ['secours-en-double', 'deux ouvertures pour un seul secours', [['if (opening.has(playerType)) return opening.get(playerType);', '']], ['tests/stability.test.cjs']],
     ['priorite-fps', 'une variante trop petite est choisie pour sa fréquence', [['delta < best.delta || (delta === best.delta && score < best.score)', 'score < best.score || (score === best.score && delta < best.delta)']], ['tests/stability.test.cjs']],
     ['retour-sans-numeros-perdu', 'un direct sans numéros est remplacé par du vide', [['if (parsed.unnumberedLive) {', 'if (false) {']], ['tests/live-table.cjs']],
@@ -193,7 +195,7 @@ const nodeOnly = args.includes('--node-only');
 const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
-    stability: ['titre-perime', 'table-fin-prematuree', 'table-sans-saut', 'table-purge-incomplete', 'secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
+    stability: ['ouverture-pub-seule', 'ouverture-attente-double', 'titre-perime', 'table-fin-prematuree', 'table-sans-saut', 'table-purge-incomplete', 'secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
         'secours-jeton-tardif', 'secours-sans-avc', 'secours-marqueur-seul', 'qualite-sans-delai', 'qualite-trop-loin',
         'qualite-reponse-tardive', 'journal-inutile', 'alarme-cache', 'cue-ignore', 'qualite-plafond', 'liste-recopiee',
         'secours-chaud-lu', 'secours-chaud-jamais-rouvert'],

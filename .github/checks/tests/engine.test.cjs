@@ -168,10 +168,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  32. 39.6.0: bound sequence arithmetic, prune advancing windows incrementally, read the current edge
 //      directly and retain the two-item confirmation before dropping the entire frozen window.
 //      Parse frequent tags first, reusing only the duration and title of identical EXTINF lines.
+//      Share a bounded opening wait, release it on usable backup video and check buffered gaps
+//      sooner during numbered breaks. Follow the same stalled video briefly across the end.
+//      Defer speculative backup preparation until a clean poll at least 1.8 s after the first.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '6ebc8d4c648301d1fd3c9b5e7e324f36630d0ea14905a6867981cbfcc45ea0cd');
+        '40c3518bd830749d5f26166116360302ba4ee555ab3e8f340debc2507f5ade62');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

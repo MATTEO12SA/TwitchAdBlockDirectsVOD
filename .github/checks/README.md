@@ -6,10 +6,10 @@ Depuis ce dossier, avec Node 22 ou plus récent. Les tests travaillent sur des d
 
 | Commande | Utilisation |
 |---|---|
-| `npm run test:quick` | Après une modification. Syntaxe, tests Node et 30 défauts volontaires. Environ 20 à 30 s sur le PC de développement. |
+| `npm run test:quick` | Après une modification. Syntaxe, tests Node et 32 défauts volontaires. Environ 25 à 35 s sur le PC de développement. |
 | `npm run test:browser` | Avant publication, en complément. Lecteur, réseau et moteur dans un navigateur. Environ 3 à 4 min en local. |
 | `npm run test:mutants` | Échantillon seul. Vérifie que chaque défaut provoque deux fois l’échec d’au moins un même test nommé. |
-| `npm run test:mutants:full` | Audit ponctuel des 149 défauts, navigateur inclus. Peut prendre plusieurs heures. |
+| `npm run test:mutants:full` | Audit ponctuel des 151 défauts, navigateur inclus. Peut prendre plusieurs heures. |
 
 Le lancement manuel sur GitHub utilise aussi l’échantillon. Les contrôles automatiques sur `main` et les demandes de fusion gardent la syntaxe, les tests Node et le navigateur.
 
@@ -24,9 +24,10 @@ Sous Windows, les tests cherchent aussi Edge et Chrome. Les variables `VAFT_TEST
 
 ### Lire les résultats
 
-- Les 148 tests Node de la 39.6.0 ont réussi en local. Ils couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
-- Les 245 tests navigateur ont réussi en local. Le nombre varie selon les navigateurs disponibles. Les tests couvrent notamment les requêtes natives, la continuité des segments et la qualité pendant les coupures.
-- Les 30 défauts de l’échantillon ont été détectés. La passe rapide vérifie aussi que chacune des 149 transformations vise toujours le bon passage et produit un script syntaxiquement valide. Seul l’audit complet mesure la détection des 149 défauts.
+- Les 153 tests Node de la 39.6.0 ont réussi en local. Ils couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
+- Les 249 tests navigateur ont réussi en local. Le nombre varie selon les navigateurs disponibles. Les tests couvrent notamment les requêtes natives, la continuité des segments et la qualité pendant les coupures.
+- Les 32 défauts de l’échantillon ont été détectés. La passe rapide vérifie aussi que chacune des 151 transformations vise toujours le bon passage et produit un script syntaxiquement valide. Seul l’audit complet mesure la détection des 151 défauts.
+- Le groupe A35 exerce la reprise devant un trou, la pause volontaire, le retour de la vidéo après la fin de la coupure et le rechargement si le tampon reste vide. Pour le rejouer seul avec le navigateur configuré, utiliser `node --test --test-name-pattern=A35 tests/page-player.cjs`. Vérifier que les quatre cas sont exécutés.
 - Les mêmes lignes de durée et de titre peuvent se répéter. Un test vérifie que les changements de durée, de titre et de balises publicitaires sont respectés, y compris avec des fins de ligne Windows.
 - Le faux lecteur reçoit un état réseau contrôlé, même si le PC perd sa connexion. Le test A4 vérifie les deux transitions et l’absence de rechargement hors ligne. Les essais sur Twitch gardent l’état réseau réel.
 - Les scénarios de reprise distinguent le premier morceau de direct disponible de la confirmation de fin de pub. Les tests simulent aussi deux morceaux reçus ensemble, des numéros trop grands et la suppression des entrées périmées après un saut.

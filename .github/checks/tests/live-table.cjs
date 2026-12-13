@@ -583,7 +583,13 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             const fake = await open();
             try {
                 const state = fake.twitch.state;
-                for (let i = 0; i < 3; i++) { await fake.poll(); await fake.pause(300); }
+                await fake.poll();
+                assert.equal(state.usher.some(u => u.backup), false, 'the first playlist takes priority');
+                // The worker prepares backups on a subsequent clean poll, never on a standalone timer.
+                for (let i = 0; i < 9 && !state.usher.some(u => u.backup); i++) {
+                    await fake.pause(300);
+                    await fake.poll();
+                }
                 await fake.expectLine(/Backups kept ready \(token and master, playlist not read\)/, 5000);
                 assert.equal(Object.keys(state.served).filter(u => u.includes('/backup-')).length, 0, 'a backup playlist was read before the break');
                 assert.ok(state.usher.some(u => u.backup), 'a backup master was opened ahead');

@@ -694,6 +694,87 @@ test('an existing backup gets time to fill one missing number at the end of a br
     assert.equal(after.used.newBackup, 1);
 });
 
+test('a normal startup leaves the first 1800 ms to the player, an opening ad never waits for warm-up', async () => {
+    for (const earlyAd of [true, false]) {
+        const { scope } = engine();
+        let warm = 0, search = 0;
+        scope.keepBackupsReady = () => { warm++; };
+        scope.tablePollBackup = () => { search++; };
+        await scope.processPlaylist(media, playlist(50), scope.fetch);
+        scope.advance(1799);
+        await scope.processPlaylist(media, playlist(51), scope.fetch);
+        assert.equal(warm, 0);
+        if (earlyAd) {
+            await scope.processPlaylist(media, '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:54\n' + adTag + commercial, scope.fetch);
+            assert.deepEqual([warm, search], [0, 1]);
+        } else {
+            scope.advance(1);
+            await scope.processPlaylist(media, playlist(52), scope.fetch);
+            assert.deepEqual([warm, search], [1, 0]);
+        }
+    }
+});
+
+// Exercise the worker itself. The first backup has only advertising, the second is held
+// until after a 100 ms polling tick. The opening response must include the second source.
+test('opening ad waits for playable video, then releases without a polling tick', async () => {
+    const { scope, stream, lane } = backupFixture();
+    const timers = new Map(), reads = [];
+    scope.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn; };
+    scope.clearTimeout = fn => timers.delete(fn);
+    const ad = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n' + adTag + commercial;
+    let release, result;
+    const pending = scope.processPlaylist(media, ad, async url => {
+        reads.push(url);
+        if (url === 'mobile_feed') return new Response(ad);
+        return new Promise(resolve => { release = () => resolve(new Response(playlist(100))); });
+    }).then(text => { result = text; });
+    await new Promise(setImmediate);
+    assert.deepEqual(reads, ['mobile_feed', 'site']);
+    scope.advance(110);
+    for (const [fn, ms] of [...timers]) if (ms <= 110) { timers.delete(fn); fn(); }
+    await new Promise(setImmediate);
+    assert.equal(result, undefined, 'the first ad-only response must not flush the opening wait');
+    release();
+    await new Promise(setImmediate);
+    assert.match(result, /101\.ts/);
+    assert.doesNotMatch(result, /ad\.ts/);
+    assert.equal(lane.backup.playerType, 'site');
+    assert.equal(stream.TableBackupNumbers, 3);
+    assert.deepEqual([...timers.values()], [1000], 'only the regular backup poll remains');
+    await pending;
+});
+
+for (const mode of ['timeout', 'retire', 'end']) {
+    test('overlapping cold polls have one deadline and no orphan timer on ' + mode, async () => {
+        const { scope, lane, stream } = engine();
+        const timers = new Map();
+        scope.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn; };
+        scope.clearTimeout = fn => timers.delete(fn);
+        scope.tablePollBackup = () => { lane.backupPolling = true; };
+        const cold = () => scope.processPlaylist(media, '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n' + adTag + commercial, scope.fetch);
+        const first = cold();
+        scope.advance(500);
+        const second = cold();
+        assert.deepEqual([...timers.values()], [3000]);
+        const deadline = [...timers.keys()][0];
+        if (mode === 'timeout') { scope.advance(2500); deadline(); }
+        if (mode === 'retire') scope.retireStream(stream);
+        if (mode === 'end') await scope.processPlaylist(media, playlist(8), scope.fetch);
+        await Promise.all([first, second]);
+        assert.equal(timers.size, 0);
+        const sent = scope.messages.length;
+        deadline();
+        assert.equal(scope.messages.length, sent);
+        if (mode === 'timeout') {
+            await cold();
+            assert.equal(timers.size, 0, 'later polls do not restart the deadline');
+        } else {
+            assert.equal(scope.messages.filter(m => m.hasAds).length, 0);
+        }
+    });
+}
+
 test('a late opening poll cannot announce blank video after the break is over', async () => {
     const { scope, lane } = engine();
     let release;

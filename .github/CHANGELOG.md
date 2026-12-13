@@ -2,11 +2,15 @@
 
 ## 39.6.0 — En préparation
 
+- Sur un direct numéroté sans pub, le script réserve les 1,8 premières secondes à la lecture. Il prépare ensuite les secours à la réception de la liste suivante. Une pub déclenche la recherche immédiatement.
+- Au démarrage, plusieurs demandes partagent la même attente. Le lecteur est averti dès que le secours est prêt. Une première source entièrement publicitaire laisse sa chance à la suivante dans le délai initial.
+- Si l’image reste bloquée devant un trou et que la suite du direct est chargée, le lecteur peut avancer après 1,2 s de blocage confirmé. Si toutes les sources sont en pub, l’image peut encore rester figée.
+- À la fin de la coupure, un lecteur bloqué dont la mémoire tampon est vide dispose de 1,2 s pour recevoir la suite avant le rechargement. Une pause volontaire annule cette intervention.
 - Les tests vérifient que le premier morceau de direct reste disponible et que le script attend la confirmation du suivant pour déclarer la fin de la coupure.
 - Quand la vidéo avance normalement, le script supprime seulement les anciennes entrées concernées et cherche en priorité le dernier segment signalé par le lecteur. Les sauts importants conservent une recherche bornée par la taille des données en mémoire.
 - Le lecteur écarte les numéros de séquence inexacts ou impossibles à incrémenter de manière fiable.
 - Le script analyse en priorité les balises les plus fréquentes. Lorsque deux balises de durée et de titre sont identiques, il réutilise ces deux valeurs. Chaque segment reste vérifié séparément.
-- Les contrôles rapides vérifient les 149 transformations de test et mesurent la détection de 30 défauts. Les essais sur Twitch avec toutes les sources en pub montrent qu’une reprise peut encore dépasser huit secondes.
+- Les contrôles rapides vérifient les 151 transformations de test et mesurent la détection de 32 défauts. Les essais sur Twitch avec toutes les sources en pub montrent qu’une reprise peut encore dépasser huit secondes.
 
 ## 39.5.1 — 13 décembre 2026
 
