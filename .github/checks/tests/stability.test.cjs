@@ -45,7 +45,7 @@ test('a late token must not start a master request after the session is discarde
     const { scope, stream } = engine();
     let release, reads = 0;
     scope.getAccessToken = () => new Promise(resolve => { release = resolve; });
-    const pending = scope.tableOpenSession(stream, 'site', async () => {
+    const pending = scope.openBackupSession(stream, 'site', async () => {
         reads++;
         return new Response('#EXTM3U\n' + variant('1920x1080', 60, media));
     });
@@ -425,6 +425,71 @@ test('a late quality answer cannot revive a previous break or replace a new sess
     }
 });
 
+test('fallback warm-up ignores retired streams and late tokens after a break starts', async () => {
+    for (const mode of ['retired', 'break']) {
+        const { scope, stream } = engine();
+        stream.TableDisabled = true;
+        scope.WarmBackupTypes = ['mobile_feed','site'];
+        let release, tokens = 0, masters = 0;
+        scope.getAccessToken = async () => {
+            tokens++;
+            if (tokens > 1) return new Response(null, {status: 403});
+            return new Promise(resolve => { release = resolve; });
+        };
+        const pending = scope.keepBackupsReady(stream, async () => {
+            masters++;
+            return new Response('#EXTM3U\n' + variant('1920x1080',60,media));
+        });
+        if (mode === 'retired') scope.retireStream(stream);
+        else stream.IsShowingAd = true;
+        release(Response.json({ streamPlaybackAccessToken: { value: 'sample', signature: 'sample' } }));
+        await pending;
+        assert.deepEqual([tokens,masters,stream.BackupOpening.size], [1,0,0],mode);
+        assert.ok(!stream.BackupEncodingsM3U8Cache.mobile_feed);
+        assert.equal(stream.WarmBackupBusy,false);
+    }
+});
+
+test('both engines discard an HTML master and can retry after the refresh interval', async () => {
+    for (const table of [true,false]) {
+        const { scope, stream } = engine();
+        scope.LiveTable = table;
+        scope.WarmBackupTypes = ['site'];
+        scope.getAccessToken = async () => Response.json({ streamPlaybackAccessToken:{ value:'test',signature:'test' } });
+        const warm = scope.keepBackupsReady;
+        await warm(stream, async () => new Response('<html>unavailable</html>'));
+        assert.ok(!stream.BackupEncodingsM3U8Cache.site);
+        scope.advance(scope.WarmBackupCheckMs + 1);
+        const ok = '#EXTM3U\n' + variant('1920x1080',60,media);
+        await warm(stream, async () => new Response(ok));
+        assert.equal(stream.BackupEncodingsM3U8Cache.site,ok, 'liveTable=' + table);
+    }
+});
+
+test('warm-up reads just the master and only refreshes expired sessions in both modes', async () => {
+    for (const table of [true,false]) {
+        const { scope, stream } = engine();
+        scope.LiveTable = table;
+        scope.WarmBackupTypes = ['site'];
+        let tokens = 0, requests = 0;
+        scope.getAccessToken = async () => {
+            tokens++;
+            return Response.json({ streamPlaybackAccessToken:{ value:'test',signature:'test' } });
+        };
+        const fetch = async () => {
+            requests++;
+            return new Response('#EXTM3U\n' + variant('1920x1080',60,media));
+        };
+        await scope.keepBackupsReady(stream, fetch);
+        scope.advance(scope.WarmBackupCheckMs + 1);
+        await scope.keepBackupsReady(stream, fetch);
+        assert.deepEqual([tokens,requests],[1,1]);
+        scope.advance(scope.WarmBackupMaxAgeMs);
+        await scope.keepBackupsReady(stream, fetch);
+        assert.deepEqual([tokens,requests],[2,2]);
+    }
+});
+
 test('one in-flight warm-up is shared with the ad search and released afterwards', async () => {
     const { scope, stream, lane } = engine();
     let tokens = 0, masters = 0;
@@ -434,7 +499,7 @@ test('one in-flight warm-up is shared with the ad search and released afterwards
         return Response.json({ streamPlaybackAccessToken: { value: 'sample', signature: 'sample' } });
     };
     const fetch = async () => { masters++; return new Response('#EXTM3U\n' + variant('1920x1080', 60, media)); };
-    const opening = scope.tableWarm(stream, fetch);
+    const opening = scope.keepBackupsReady(stream, fetch);
     stream.IsShowingAd = lane.breakActive = true;
     lane.mainSeenAt = scope.Date.now();
     assert.equal(await scope.tableOpenBackup(stream, lane, fetch, lane.generation), true);

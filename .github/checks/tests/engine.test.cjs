@@ -162,10 +162,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      ignore media events from an inactive player even while its video remains in the document.
 //  30. 39.5.0: dispatch each tracked playlist once. The normal live path shares status, snapshots and
 //      diagnostics with the compatibility path. Select fallback on the first unnumbered live item.
+//  31. 39.5.1: share session warm-up and master validation across both paths. Discard retired sessions
+//      and stop compatibility warm-ups at the start of a break, even if a reply arrives after its end.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'd2bb07fa1514eeba61d6cce83a3caf236a29edae4a6b1c89a34b8c41960a7afb');
+        '08f6d9ee76b6783351199d8120bce702903826282aa5449d1b02ba84da1dd5b7');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

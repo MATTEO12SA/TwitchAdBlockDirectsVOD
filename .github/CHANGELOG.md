@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 39.5.1 — 13 décembre 2026
+
+- Les deux moteurs utilisent la même fonction pour préparer les flux de secours. Elle vérifie la session avant de demander les qualités puis avant de les enregistrer.
+- Le repli sans numéros rejette les listes de qualités invalides et les réponses tardives. Les deux moteurs continuent de préparer uniquement les accès et les qualités avant la coupure.
+
 ## 39.5.0 — 13 décembre 2026
 
 - Le traitement courant des directs numérotés ne traverse plus le moteur historique. Le suivi du lecteur, les alertes et la dernière liste sans pub restent disponibles.

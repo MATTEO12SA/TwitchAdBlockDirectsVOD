@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      39.5.0
+// @version      39.5.1
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '39.5.0';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '39.5.1';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -479,9 +479,8 @@
                     ${tableObserve.toString()}
                     ${tableServe.toString()}
                     ${tablePickVariant.toString()}
-                    ${tableOpenSession.toString()}
+                    ${openBackupSession.toString()}
                     ${tableBackupTypes.toString()}
-                    ${tableWarm.toString()}
                     ${tableOpenBackup.toString()}
                     ${tableMoveToAvc.toString()}
                     ${tableWantsBackup.toString()}
@@ -820,7 +819,7 @@
                     return new Promise(function(resolve, reject) {
                         const processAfter = async function(response) {
                             if (response.status === 200) {
-                                // MATTEO12SA: removeClientAdSlotMarkers acts on tracked (live) streams only, the same test processM3U8 makes.
+                                // MATTEO12SA: removeClientAdSlotMarkers acts on tracked (live) streams only, the same test processPlaylist makes.
                                 resolve(new Response(removeClientAdSlotMarkers(await processPlaylist(url, await response.text(), realFetch), StreamInfosByUrl[url])));
                             } else {
                                 resolve(response);
@@ -1688,6 +1687,9 @@
                 streamInfo.PendingAdEndAt = 0;
                 streamInfo.AdEndBounceCount = 0;
             }
+            // The compatibility search owns its cache once a break starts, even if a late
+            // warm-up answer arrives after the break has already ended.
+            streamInfo.BackupOpening.clear();
             streamInfo.CleanPlaylistCount = 0;
             streamInfo.IsMidroll = textStr.includes('"MIDROLL"') || textStr.includes('"midroll"');
             if (!streamInfo.IsShowingAd) {
@@ -2810,9 +2812,11 @@
         return best;
     }
     // A backup session of its own (token and usher master), kept in the stream's cache.
-    async function tableOpenSession(streamInfo, playerType, realFetch) {
+    async function openBackupSession(streamInfo, playerType, realFetch, table = true) {
         // Warm-up and the first ad poll share one request per stream and type.
         const opening = streamInfo.BackupOpening;
+        const current = () => !streamInfo.Retired && opening.get(playerType) === request &&
+            (table ? !streamInfo.TableDisabled : !streamInfo.IsShowingAd);
         if (opening.has(playerType)) return opening.get(playerType);
         const load = async () => {
             const response = await getAccessToken(streamInfo.ChannelName, playerType);
@@ -2821,11 +2825,11 @@
             const spat = json?.data?.streamPlaybackAccessToken || json?.streamPlaybackAccessToken;
             if (!spat?.value || !spat.signature) return null;
             // MATTEO12SA 39.1.1: the ad can end while the token or its JSON body is still in flight.
-            if (streamInfo.Retired || streamInfo.TableDisabled || opening.get(playerType) !== request) return null;
-            const masterResponse = await fetchPlaylistWithin(realFetch, backupMasterUrl(streamInfo, spat), 5000);
+            if (!current()) return null;// session discarded before master
+            const masterResponse = await fetchPlaylistWithin(realFetch, backupMasterUrl(streamInfo, spat), table ? 5000 : 8000);
             if (masterResponse.status !== 200) return null;
             const master = masterResponse.body;
-            if (streamInfo.Retired || opening.get(playerType) !== request || !master.includes('#EXT-X-STREAM-INF:')) return null;
+            if (!current() || !master.trimStart().startsWith('#EXTM3U') || !/^#EXT-X-STREAM-INF:/m.test(master)) return null;
             delete streamInfo.BackupSessionAdSince[playerType];
             streamInfo.BackupEncodingsM3U8Cache[playerType] = master;
             streamInfo.BackupSessionStartedAt[playerType] = Date.now();
@@ -2842,27 +2846,32 @@
     // Outside a break, every 30 s, the sessions of WarmBackupTypes are kept ready: token and master only. Their playlists
     // are never read before the break: Twitch puts a break in the sessions it is serving, and one never read is not one
     // (scamorza's rule). A session read in a break is spent, and opened again after it (tableBreakEnded).
-    async function tableWarm(streamInfo, realFetch) {
-        if (!WarmBackupTypes || !WarmBackupTypes.length || streamInfo.ViewerAdFree || streamInfo.IsShowingAd || streamInfo.TableWarmBusy) return;
-        if (Date.now() - (streamInfo.TableWarmAt || 0) < WarmBackupCheckMs) return;
-        streamInfo.TableWarmBusy = true;
-        streamInfo.TableWarmAt = Date.now();
-        const report = [];
+    async function keepBackupsReady(streamInfo, realFetch) {
+        if (!WarmBackupTypes?.length || streamInfo.ViewerAdFree || streamInfo.IsShowingAd ||
+            streamInfo.Retired || streamInfo.WarmBackupBusy) return;
+        const now = Date.now();
+        if (now - streamInfo.WarmBackupCheckedAt < WarmBackupCheckMs) return;
+        const table = LiveTable && !streamInfo.TableDisabled;
+        streamInfo.WarmBackupBusy = true;
+        streamInfo.WarmBackupCheckedAt = now;
+        const report = vaftLog.debug ? [] : null;
         try {
             for (const playerType of WarmBackupTypes) {
-                if (streamInfo.IsShowingAd || streamInfo.Retired || streamInfo.TableDisabled) break;
+                if (streamInfo.IsShowingAd || streamInfo.Retired || (table && streamInfo.TableDisabled)) break;
                 const age = Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0);
                 if (streamInfo.BackupEncodingsM3U8Cache[playerType] && age < WarmBackupMaxAgeMs) continue;
                 try {
-                    report.push(playerType + ((await tableOpenSession(streamInfo, playerType, realFetch)) ? ' opened' : ' not opened'));
+                    const master = await openBackupSession(streamInfo, playerType, realFetch, table);
+                    report?.push(playerType + (master ? ' opened' : ' not opened'));
                 } catch (err) {
-                    report.push(playerType + ' error: ' + err.message);
+                    report?.push(playerType + ' error: ' + err.message);
                 }
             }
         } finally {
-            streamInfo.TableWarmBusy = false;
+            streamInfo.WarmBackupBusy = false;
         }
-        if (report.length) vaftLog('[AD DEBUG] Backups kept ready (token and master, playlist not read): ' + report.join('; '));
+        if (report?.length) vaftLog('[AD DEBUG] Backups kept ready' +
+            (table ? ' (token and master, playlist not read)' : '') + ': ' + report.join('; '));
     }
     // The next backup type for this table: its session (kept ready, or opened now) and its variant for the player's
     // quality. False once every type was tried.
@@ -2881,7 +2890,7 @@
                 let master = streamInfo.BackupEncodingsM3U8Cache[playerType];
                 const age = Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0);
                 const kept = !!master && age < WarmBackupMaxAgeMs;
-                if (!kept) master = await tableOpenSession(streamInfo, playerType, realFetch);
+                if (!kept) master = await openBackupSession(streamInfo, playerType, realFetch);
                 if (!active()) return false;
                 if (!master) {
                     vaftLog('[AD DEBUG] Live table: no ' + playerType + ' session');
@@ -3111,7 +3120,7 @@
         // A session read in a break is spent: Twitch would put the next break in it. Opened again before the next one.
         for (const playerType of streamInfo.TableSpent || []) streamInfo.BackupEncodingsM3U8Cache[playerType] = null;
         if (streamInfo.TableSpent) streamInfo.TableSpent.clear();
-        streamInfo.TableWarmAt = 0;
+        streamInfo.WarmBackupCheckedAt = 0;
         streamInfo.BackupOpening.clear();
         // A quality abandoned during the break must not switch codecs on its next poll.
         for (const other of Object.values(streamInfo.TableLanes)) {
@@ -3242,7 +3251,7 @@
                 item.n === null && !item.hint && (!item.url.startsWith('https://') || !AdSegmentCache.has(item.url)))) {
                 reportUnmarkedAdSegments(textStr, streamInfo);
             }
-            tableWarm(streamInfo, realFetch);
+            keepBackupsReady(streamInfo, realFetch);
         }
         if (!lane.breakActive && !tableWantsBackup(lane, now)) lane.backup = null;
         if (tableWantsBackup(lane, now)) tablePollBackup(streamInfo, lane, realFetch);
@@ -3362,6 +3371,7 @@
         if (parsed.unnumberedLive) {
             // Switch before absorbing any video or opening more table sessions, even before the first ad.
             streamInfo.TableDisabled = true;
+            streamInfo.WarmBackupCheckedAt = 0;
             streamInfo.BackupOpening.clear();
             streamInfo.TableLanes = null;
             streamInfo.TableSpent?.clear();
@@ -3373,7 +3383,7 @@
             return serveLiveTable(url, textStr, realFetch, streamInfo, parsed);
         }
         tableObserve(url, parsed, streamInfo);
-        tableWarm(streamInfo, realFetch);
+        keepBackupsReady(streamInfo, realFetch);
         rememberCleanPlaylist(streamInfo, textStr);
         sendPlaylistState(streamInfo);
         return textStr;
@@ -3449,47 +3459,6 @@
             urlInfo.searchParams.set('p', String(Math.floor(Math.random() * 9999999)));
         }
         return urlInfo.href;
-    }
-    // MATTEO12SA 38.5.0: outside a break, the backup sessions of WarmBackupTypes are opened ahead (token and master, as the
-    // break's search would open them), and never read before the break: Twitch stitches a break into the sessions it is
-    // serving, so a backup read ahead could carry the next break as the page does (the rule of scamorza/TwitchAdBlock
-    // 2.3.0, MIT: read only inside a break). At the break, the search finds them in its cache: about 0.1 s instead of 2
-    // to 3 s. Every WarmBackupCheckMs, a missing one, or one opened more than WarmBackupMaxAgeMs ago, is opened again; the
-    // end of a break drops the ones it may have read. A dead one is found by the break's search, which then asks a new
-    // token. Nothing when Twitch's token says this viewer gets no ad here (ViewerAdFree). A break that starts meanwhile
-    // owns the cache: the check stops.
-    async function keepBackupsReady(streamInfo, realFetch) {
-        if (LiveTable && !streamInfo.TableDisabled) return;// MATTEO12SA 39.0.0: the table keeps its backups ready itself (tableWarm), never reading their playlist
-        if (!WarmBackupTypes || !WarmBackupTypes.length || streamInfo.ViewerAdFree || streamInfo.IsShowingAd || streamInfo.WarmBackupBusy) return;
-        if (Date.now() - streamInfo.WarmBackupCheckedAt < WarmBackupCheckMs) return;
-        streamInfo.WarmBackupBusy = true;
-        streamInfo.WarmBackupCheckedAt = Date.now();
-        const report = [];
-        // Each type on its own: a failure (a token request that times out...) is reported and the next type is opened.
-        // After each wait, a break that started meanwhile stops the check, so its search alone changes the cache.
-        for (const playerType of WarmBackupTypes) {
-            if (streamInfo.IsShowingAd) break;
-            if (streamInfo.BackupEncodingsM3U8Cache[playerType] && Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0) <= WarmBackupMaxAgeMs) continue;
-            try {
-                const response = await getAccessToken(streamInfo.ChannelName, playerType);
-                if (response.status !== 200) { report.push(playerType + ' token HTTP ' + response.status); continue; }
-                const json = await response.json();
-                const spat = json?.data?.streamPlaybackAccessToken || json?.streamPlaybackAccessToken;
-                if (!spat) { report.push(playerType + ' no token'); continue; }
-                const masterResponse = await fetchPlaylistWithin(realFetch, backupMasterUrl(streamInfo, spat));
-                if (masterResponse.status !== 200) { report.push(playerType + ' usher HTTP ' + masterResponse.status); continue; }
-                const masterText = masterResponse.body;
-                if (streamInfo.IsShowingAd) break;
-                streamInfo.BackupEncodingsM3U8Cache[playerType] = masterText;
-                streamInfo.BackupSessionStartedAt[playerType] = Date.now();
-                delete streamInfo.BackupSessionAdSince[playerType];
-                report.push(playerType + ' opened');
-            } catch (err) {
-                report.push(playerType + ' error: ' + err.message);
-            }
-        }
-        streamInfo.WarmBackupBusy = false;
-        if (report.length) vaftLog('[AD DEBUG] Backups kept ready: ' + report.join('; '));
     }
     // Send a GQL request to Twitch via the main thread (workers can't make credentialed requests)
     // MATTEO12SA 38.5.0: ownViewer (BackupAsOwnViewer, see getAccessToken): only the Client-ID, the client version and a

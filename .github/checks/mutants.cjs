@@ -136,9 +136,9 @@ const MUTANTS = [
     ['interrupteur-mobile-feed-perdu', 'la liste des flux de secours de la page n\'arrive pas au Worker (interrupteur sans effet)', [['                    BackupPlayerTypes = ${JSON.stringify(BackupPlayerTypes)};', '']]],
     ['interrupteur-anonyme-perdu', 'l\'interrupteur du spectateur à part n\'arrive pas au Worker', [['                    BackupAsOwnViewer = ${BackupAsOwnViewer};', '']]],
     ['secours-froids', 'les flux de secours ne sont plus ouverts avant la pub', [['        if (!haveAdTags && !streamInfo.IsShowingAd) keepBackupsReady(streamInfo, realFetch);\n', '']]],
-    ['secours-chaud-lu', 'un flux ouvert d\'avance est lu avant la pub (comme le premier essai de la 38.5.0)', [["report.push(playerType + ' opened');", "await fetchPlaylistWithin(realFetch, getStreamUrlForResolution(masterText, Object.values(streamInfo.Urls)[0])); report.push(playerType + ' opened');"]]],
+    ['secours-chaud-lu', 'un flux ouvert d\'avance est lu avant la pub (comme le premier essai de la 38.5.0)', [["const master = await openBackupSession(streamInfo, playerType, realFetch, table);", "const master = await openBackupSession(streamInfo, playerType, realFetch, table); if (master) await fetchPlaylistWithin(realFetch, getStreamUrlForResolution(master, Object.values(streamInfo.Urls)[0]));"]]],
     ['secours-garde-apres-pause', 'la fin de la pub garde les flux de secours qu\'elle a pu lire', [['if (WarmBackupTypes.length) streamInfo.BackupEncodingsM3U8Cache = [];', '']]],
-    ['secours-chaud-jamais-rouvert', 'un flux ouvert d\'avance n\'est jamais rouvert (8 min)', [['if (streamInfo.BackupEncodingsM3U8Cache[playerType] && Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0) <= WarmBackupMaxAgeMs) continue;', 'if (streamInfo.BackupEncodingsM3U8Cache[playerType]) continue;']]],
+    ['secours-chaud-jamais-rouvert', 'un flux ouvert d\'avance n\'est jamais rouvert (8 min)', [['if (streamInfo.BackupEncodingsM3U8Cache[playerType] && age < WarmBackupMaxAgeMs) continue;', 'if (streamInfo.BackupEncodingsM3U8Cache[playerType]) continue;']]],
     ['secours-chaud-turbo', 'les flux sont ouverts d\'avance même quand Twitch dit que ce spectateur n\'a pas de pub', [['streamInfo.ViewerAdFree = tokenInfo.hide_ads === true || tokenInfo.show_ads === false;', 'streamInfo.ViewerAdFree = false;']]],
     ['360p-devant', 'le 360p passe devant la qualité normale dès qu\'elle a montré une pub (comme la 38.4.0)', [["if (streamInfo.LoggedBackupAdsByType.has(t) || (FullQualityFirst && t === 'autoplay')) contam.push(t);", 'if (streamInfo.LoggedBackupAdsByType.has(t)) contam.push(t);']]],
     ['360p-rapide', 'la pub suivante commence par le 360p (FastAutoplayFirstTry, comme la 38.4.0)', [['if (FastAutoplayFirstTry && !FullQualityFirst && streamInfo.LastBreakAllSourceAdLaden', 'if (FastAutoplayFirstTry && streamInfo.LastBreakAllSourceAdLaden']]],
@@ -159,7 +159,7 @@ const MUTANTS = [
     ['retour-sans-numeros-perdu', 'un direct sans numéros est remplacé par du vide', [['if (parsed.unnumberedLive) {', 'if (false) {']], ['tests/live-table.cjs']],
     ['fin-sans-marqueur', 'les dernières pubs sans annonce terminent la coupure', [['const inBreak = simulated || tableInBreak(parsed) || heldTail;', 'const inBreak = simulated || tableInBreak(parsed);']], ['tests/live-table.cjs']],
     // 39.1.1: stale work and ad state on the backup itself.
-    ['secours-jeton-tardif', 'un jeton arrivé après la coupure lance encore une demande de qualités', [['if (streamInfo.Retired || streamInfo.TableDisabled || opening.get(playerType) !== request) return null;', '']], ['tests/stability.test.cjs']],
+    ['secours-jeton-tardif', 'un jeton arrivé après la coupure lance encore une demande de qualités', [['if (!current()) return null;// session discarded before master', '']], ['tests/stability.test.cjs']],
     ['secours-sans-avc', 'la recherche se termine même sans passage en AVC possible', [['if (lane.codecMissing > 0 && streamInfo.ModifiedM3U8 &&', 'if (lane.codecMissing > 0 &&']], ['tests/stability.test.cjs']],
     ['secours-marqueur-seul', 'la présence du marqueur décide à elle seule si le secours a une pub', [['const ad = simulatedAd || (parsed && tableBackupHasAd(parsed));', 'const ad = simulatedAd || parsed?.hasAds;']], ['tests/stability.test.cjs']],
     // 39.2.0: return to full quality while the working low backup keeps advancing.
@@ -192,7 +192,8 @@ const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
     stability: ['secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
         'secours-jeton-tardif', 'secours-sans-avc', 'secours-marqueur-seul', 'qualite-sans-delai', 'qualite-trop-loin',
-        'qualite-reponse-tardive', 'journal-inutile', 'alarme-cache', 'cue-ignore', 'qualite-plafond', 'liste-recopiee'],
+        'qualite-reponse-tardive', 'journal-inutile', 'alarme-cache', 'cue-ignore', 'qualite-plafond', 'liste-recopiee',
+        'secours-chaud-lu', 'secours-chaud-jamais-rouvert'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
     alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette']
