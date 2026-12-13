@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 39.6.0 — En préparation
+## 39.6.0 — 13 décembre 2026
 
 - Sur un direct numéroté sans pub, le script réserve les 1,8 premières secondes à la lecture. Il prépare ensuite les secours à la réception de la liste suivante. Une pub déclenche la recherche immédiatement.
 - Au démarrage, plusieurs demandes partagent la même attente. Le lecteur est averti dès que le secours est prêt. Une première source entièrement publicitaire laisse sa chance à la suivante dans le délai initial.
