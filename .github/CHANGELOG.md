@@ -1,5 +1,12 @@
 # Journal des versions
 
+## 39.6.0 — En préparation
+
+- Après une coupure sans vidéo de remplacement, le premier morceau du direct qui suit les segments vides permet de les retirer de la liste. La confirmation de fin de pub et les annonces des morceaux à venir attendent toujours deux segments du direct.
+- Quand la vidéo avance normalement, le script supprime seulement les anciennes entrées concernées et cherche en priorité le dernier segment signalé par le lecteur. Les sauts importants conservent une recherche bornée par la taille des données en mémoire.
+- Le lecteur écarte les numéros de séquence inexacts ou impossibles à incrémenter de manière fiable.
+- Les contrôles rapides vérifient les 148 transformations de test et mesurent la détection de 29 défauts. Les essais sur Twitch avec toutes les sources en pub montrent qu’une reprise peut encore dépasser huit secondes.
+
 ## 39.5.1 — 13 décembre 2026
 
 - En mode de compatibilité, le script passe au secours suivant si le premier n’a pas d’adresse vidéo ou renvoie du HTML, une liste vide ou une lecture terminée. Une fin de pub sans marqueur ne fait plus mémoriser ce secours comme propre.

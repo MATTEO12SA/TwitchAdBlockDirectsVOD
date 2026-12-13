@@ -153,6 +153,69 @@ test('CUE-OUT and CUE-IN override a misleading live title and restore the follow
     assert.equal(resumed.lastLive.n, 43);
 });
 
+test('unsafe sequence values cannot get stuck in the numbered table', () => {
+    const {scope, lane} = engine();
+    const last = Number.MAX_SAFE_INTEGER;
+    const parsed = scope.tableParse(playlist(last, 2));
+    assert.equal(parsed.unnumberedLive,true);
+    assert.ok(parsed.items.every(item => item.n === null || Number.isSafeInteger(item.n)));
+    const hinted = scope.tableParse(playlist(last, 1) + '#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/next.ts\n');
+    assert.ok(hinted.items.every(item => item.n === null || Number.isSafeInteger(item.n)));
+    for (const n of ['99oops','-20','9007199254740992','1e20']) {
+        const input = playlist(1,1).replace('MEDIA-SEQUENCE:1','MEDIA-SEQUENCE:'+n);
+        assert.equal(scope.tableParse(input).mediaSequence,null);
+    }
+    const blanks = scope.tableParse(playlist(last, 1) + commercial);
+    scope.tableAbsorbBlanks(lane,blanks,scope.Date.now());
+    assert.equal(lane.blanks.size,0);
+    assert.ok(scope.AdSegmentCache.has('https://fixture.invalid/ad.ts'));
+});
+
+test('one live item after a blank can clear only stale blanks while the ad remains active', async () => {
+    const {scope,stream,lane} = engine();
+    stream.TableActive = stream.IsShowingAd = lane.breakActive = lane.backupDelivered = true;
+    stream.AllBackupsAdLaden = true;
+    lane.backupPolling = true;
+    const first = playlist(40,1)+adTag+commercial;
+    await scope.processPlaylist(media,first,scope.fetch);
+    assert.equal(lane.pick.get(41),'blank');
+    const tail = first+'#EXT-X-TWITCH-LIVE-SEQUENCE:42\n#EXTINF:2,live\nhttps://fixture.invalid/42.ts\n';
+    for (let i=0;i<2;i++) {
+        const out = await scope.processPlaylist(media,tail+'#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/unknown.ts\n',scope.fetch);
+        assert.match(out, /#EXT-X-MEDIA-SEQUENCE:42\n/);
+        assert.doesNotMatch(out,/ad\.ts|unknown\.ts/);
+        assert.ok(stream.IsShowingAd && lane.breakActive);
+        assert.ok(scope.AdSegmentCache.has('https://fixture.invalid/ad.ts'));
+    }
+    const resumed = await scope.processPlaylist(media,tail+'#EXTINF:2,live\nhttps://fixture.invalid/43.ts\n',scope.fetch);
+    assert.equal(stream.IsShowingAd,false);
+    assert.match(resumed,/42\.ts[\s\S]+43\.ts/);
+});
+
+test('a late poll that brings two live items at once also drops blank history', async () => {
+    const {scope,stream,lane} = engine();
+    stream.TableActive = stream.IsShowingAd = lane.breakActive = lane.backupDelivered = true;
+    stream.AllBackupsAdLaden = lane.backupPolling = true;
+    const first = playlist(40,1)+adTag+commercial;
+    await scope.processPlaylist(media,first,scope.fetch);
+    const tail = first+'#EXT-X-TWITCH-LIVE-SEQUENCE:42\n#EXTINF:2,live\nhttps://fixture.invalid/42.ts\n#EXTINF:2,live\nhttps://fixture.invalid/43.ts\n';
+    const out = await scope.processPlaylist(media,tail,scope.fetch);
+    assert.equal(stream.IsShowingAd,false);
+    assert.match(out, /#EXT-X-MEDIA-SEQUENCE:42\n/);
+    assert.doesNotMatch(out,/ad\.ts/);
+});
+
+test('pruning a lane follows small advances and large jumps without assuming insertion order', () => {
+    const {scope,lane} = engine();
+    const maps = [lane.rows,lane.blanks,lane.hints,lane.clock,lane.pick,lane.hintPick,lane.tags];
+    for (const map of maps) for(const n of [42,3,2000002,19,41,20,40]) map.set(n,'main');
+    for (const floor of [19,20,22,21,41,42,2000001]) {
+        scope.tablePrune(lane,floor);
+        for (const map of maps) assert.deepEqual([...map.keys()].sort((a,b)=>a-b),
+            [3,19,20,40,41,42,2000002].filter(n=>n>=lane.low));
+    }
+});
+
 test('the live table avoids building verbose output when debug is off', async () => {
     const { scope, stream, lane } = engine();
     stream.TableActive = true;

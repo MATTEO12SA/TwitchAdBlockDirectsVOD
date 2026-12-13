@@ -1,15 +1,15 @@
 # Validation et contribution
 
-## 39.5.1 — Choisir un contrôle
+## 39.6.0 — Choisir un contrôle
 
 Depuis ce dossier, avec Node 22 ou plus récent. Les tests travaillent sur des données locales et un lecteur simulé.
 
 | Commande | Utilisation |
 |---|---|
-| `npm run test:quick` | Après une modification. Syntaxe, tests Node et 26 défauts volontaires. Environ 20 s sur le PC de développement. |
+| `npm run test:quick` | Après une modification. Syntaxe, tests Node et 29 défauts volontaires. Environ 20 à 30 s sur le PC de développement. |
 | `npm run test:browser` | Avant publication, en complément. Lecteur, réseau et moteur dans un navigateur. Environ 3 à 4 min en local. |
 | `npm run test:mutants` | Échantillon seul. Vérifie que chaque défaut provoque deux fois l’échec d’au moins un même test nommé. |
-| `npm run test:mutants:full` | Audit ponctuel des 146 défauts, navigateur inclus. Peut prendre plusieurs heures. |
+| `npm run test:mutants:full` | Audit ponctuel des 148 défauts, navigateur inclus. Peut prendre plusieurs heures. |
 
 Le lancement manuel sur GitHub utilise aussi l’échantillon. Les contrôles automatiques sur `main` et les demandes de fusion gardent la syntaxe, les tests Node et le navigateur.
 
@@ -24,9 +24,10 @@ Sous Windows, les tests cherchent aussi Edge et Chrome. Les variables `VAFT_TEST
 
 ### Lire les résultats
 
-- Les 143 tests Node de la 39.5.1 ont réussi en local. Ils couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
+- Les 147 tests Node de la 39.6.0 ont réussi en local. Ils couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
 - Les 245 tests navigateur ont réussi en local. Le nombre varie selon les navigateurs disponibles. Les tests couvrent notamment les requêtes natives, la continuité des segments et la qualité pendant les coupures.
-- Les 26 défauts de l’échantillon ont été détectés. Les 146 transformations produisent des copies syntaxiquement valides. Seul l’audit complet mesure la détection des 146 défauts.
+- Les 29 défauts de l’échantillon ont été détectés. La passe rapide vérifie aussi que chacune des 148 transformations vise toujours le bon passage et produit un script syntaxiquement valide. Seul l’audit complet mesure la détection des 148 défauts.
+- Les scénarios de reprise distinguent le premier morceau de direct disponible de la confirmation de fin de pub. Les tests simulent aussi deux morceaux reçus ensemble, des numéros trop grands et la suppression des entrées périmées après un saut.
 - Depuis la 39.3, des cas supplémentaires vérifient le remplacement du gestionnaire de pubs fixes, les confirmations tardives et les erreurs des anciens Workers. Le faux réseau retire les numéros du direct sur la page et les secours pour comparer repli automatique, manuel et perte en cours de coupure avec un premier secours en panne.
 - Les tests de la 39.2.2 vérifient la remontée vers une résolution intermédiaire, les trous internes et les répétitions de numéros, un changement de flux continu, la lecture unique du contenu et une expiration pendant cette lecture.
 - Les vérifications d’installation contrôlent les adresses de mise à jour, les mentions MIT et l’identité du script. Des tests couvrent les dépendances Webpack, les cadres inaccessibles, les extensions qui perturbent le Worker et les événements de pause tardifs.

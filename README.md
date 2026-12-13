@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo.
 
-**Version 39.5.1** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 39.6.0** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 **[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](#nouveautés) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
@@ -28,7 +28,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 - **Une meilleure image pendant la pub.** Si le direct tombe en 360p, le script peut retrouver le 720p dès qu’il est disponible sans pub.
 - **Moins de blocages.** Si la vidéo de remplacement est vide, terminée ou inaccessible, le script essaie une autre source.
-- **Changement de chaîne plus fiable.** Le script ignore les erreurs du direct précédent pour éviter de recharger la nouvelle chaîne.
+- **Reprise après une image figée.** Si toutes les sources diffusent la pub, le script retire les morceaux vides dès qu’il retrouve la suite du direct. Le lecteur peut encore prendre quelques secondes pour repartir.
 
 [Voir l’historique complet des versions](.github/CHANGELOG.md)
 
@@ -73,7 +73,7 @@ Sur Twitch, appuie sur **F12** et ouvre **Console**. Les lignes du script commen
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 39.5.1 chargé` | Le script est actif. |
+| `Twitch Ad Block 39.6.0 chargé` | Le script est actif. |
 | `Pub détectée sur … (mid-roll)` | Twitch envoie une pub. |
 | `Pub bloquée, flux de secours : mobile_feed` | La pub est remplacée par un flux sans pub. |
 | `Fin de la pub (37 s de blocage)` | Le direct normal reprend. |

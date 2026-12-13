@@ -438,8 +438,10 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 const listedAt = r.rows.findIndex(row => segments(row.twitch).some(u => u.includes('/live-') && numberOf(u) >= firstLive));
                 const givenAt = r.rows.findIndex(row => row.numbers.some(n => n >= firstLive));
                 assert.ok(listedAt > 0 && givenAt >= 0 && givenAt <= listedAt + 2, 'live after the ad: listed by Twitch at poll ' + listedAt + ', given at poll ' + givenAt + '\n' + r.detail);
-                // Once Twitch lists 2 live segments after the ad (the break's end), the blank video leaves the playlist: the
-                // player, held on it, goes straight to the live stream (on Twitch it kept the frozen picture 4 s more).
+                // The first real live item can replace the frozen window without announcing the end yet.
+                assert.equal(r.rows[listedAt].numbers[0], firstLive, 'stale blanks still listed on first live poll\n' + r.detail);
+                assert.ok(segments(r.rows[listedAt].text).every(u => u.includes('/live-')));
+                assert.equal(prefetches(r.rows[listedAt].text).length, 0, 'wait for confirmation before announcing future segments');
                 const endAt = r.rows.findIndex(row => segments(row.twitch).filter(u => u.includes('/live-') && numberOf(u) >= firstLive).length >= 2);
                 assert.ok(endAt > 0 && r.rows.slice(endAt, endAt + 2).some(row => row.numbers.length && segments(row.text).every(u => u.includes('/live-')) && row.numbers[0] >= firstLive),
                     'only live video after the break\'s end (poll ' + endAt + ')\n' + r.detail);

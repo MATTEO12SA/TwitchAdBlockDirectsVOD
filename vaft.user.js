@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      39.5.1
+// @version      39.6.0
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '39.5.1';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '39.6.0';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -2456,7 +2456,8 @@
                     if (!parsed.firstLive) parsed.firstLive = item;
                     parsed.lastLive = item;
                     parsed.liveAfterAds++;
-                    live++;
+                    // Beyond MAX_SAFE_INTEGER a successor can equal its predecessor. Never put it in a lane.
+                    live = live < Number.MAX_SAFE_INTEGER ? live + 1 : null;
                 } else {
                     if (!isLive) parsed.hasAdSegment = true;
                     parsed.liveAfterAds = 0;
@@ -2464,7 +2465,7 @@
                 pdt = NaN; dur = null; title = null; cut = false;
             } else if ((value = tag(line, '#EXT-X-TWITCH-PREFETCH:')) !== null) {
                 parsed.items.push({ n: live, url: value.trim(), dur: 2, pdt: NaN, map, hint: true, index: -1 });
-                if (live !== null) live++;
+                if (live !== null) live = live < Number.MAX_SAFE_INTEGER ? live + 1 : null;
             } else if ((value = tag(line, '#EXT-X-TWITCH-LIVE-SEQUENCE:')) !== null) {
                 const n = /^\d+$/.test(value) ? Number(value) : NaN;
                 live = Number.isSafeInteger(n) ? n : null;
@@ -2487,7 +2488,8 @@
             } else if ((value = tag(line, '#EXT-X-PROGRAM-DATE-TIME:')) !== null) {
                 pdt = Date.parse(value);
             } else if ((value = tag(line, '#EXT-X-MEDIA-SEQUENCE:')) !== null) {
-                parsed.mediaSequence = parseInt(value, 10);
+                const n = /^\d+$/.test(value) ? Number(value) : NaN;
+                parsed.mediaSequence = Number.isSafeInteger(n) ? n : null;
             } else if ((value = tag(line, '#EXT-X-TARGETDURATION:')) !== null) {
                 parsed.targetDuration = parseInt(value, 10);
             } else if ((value = tag(line, '#EXT-X-VERSION:')) !== null) {
@@ -2527,8 +2529,16 @@
     }
     function tablePrune(lane, floor) {
         if (lane.low !== null && floor <= lane.low) return;
+        // A normal poll advances by one or two numbers. Delete only those keys, without
+        // scanning the whole retained history. On a seek or a large jump, bound work by the maps.
+        const smallStep = lane.low !== null && floor - lane.low <= 4;
         for (const map of [lane.rows, lane.blanks, lane.hints, lane.clock, lane.pick, lane.hintPick, lane.tags]) {
-            for (const k of map.keys()) if (k < floor) map.delete(k);
+            if (!map.size) continue;
+            if (smallStep) {
+                for (let k = lane.low; k < floor; k++) map.delete(k);
+            } else {
+                for (const k of map.keys()) if (k < floor) map.delete(k);
+            }
         }
         lane.low = floor;
     }
@@ -2586,6 +2596,7 @@
             AdSegmentCache.set(item.url, now);
             if (k === null) continue;
             const v = position - k;
+            if (!Number.isSafeInteger(position) || !Number.isSafeInteger(v) || v < 0) continue;
             tableReach(lane, v);
             if ((lane.low === null || v >= lane.low) && !lane.blanks.has(v)) lane.blanks.set(v, item);
         }
@@ -2653,8 +2664,11 @@
             }
             return next;
         };
-        let top = null;
-        for (const map of [rows, blanks]) for (const k of map.keys()) if ((top === null || k > top) && sourceOf(k)) top = k;
+        // No unpicked number beyond the page's edge can be served. Usually the edge itself is available.
+        let top = cap !== null && sourceOf(cap) ? cap : null;
+        if (top === null) {
+            for (const map of [rows, blanks]) for (const k of map.keys()) if ((top === null || k > top) && sourceOf(k)) top = k;
+        }
         if (top === null) return null;
         const resume = lane.rawServedTo !== null;
         let start;
@@ -3211,6 +3225,12 @@
         // live segments as a marked break before ending it (or a real end of stream).
         const heldTail = lane.breakActive && !adMarked && !parsed.ended && parsed.hasAdSegment && parsed.liveAfterAds < 2;
         const inBreak = simulated || tableInBreak(parsed) || heldTail;
+        // Drop stale blanks as soon as the first numbered live item can replace them.
+        // This item was already playable. Keep the two-item gate for ending the break and exposing look-ahead.
+        if (inBreak && lane.breakActive && !simulated && parsed.hasAdSegment && parsed.liveAfterAds === 1 &&
+            lane.servedTo === parsed.lastLive.n - 1 && lane.pick.get(lane.servedTo) === 'blank') {
+            lane.skipTo = parsed.lastLive.n;
+        }
         if (inBreak && !lane.breakActive) {
             lane.breakActive = true;
             lane.generation++;

@@ -17,6 +17,8 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): where the bug's code runs, when no
 // other file runs it (live-table.cjs, the one file with the table on): the others come after, in their usual order.
 const MUTANTS = [
+    ['table-retour-tardif', 'le premier morceau du direct laisse encore les segments vides dans le lecteur', [['lane.skipTo = parsed.lastLive.n;', 'void parsed.lastLive.n;']], ['tests/stability.test.cjs']],
+    ['table-purge-incomplete', 'la table oublie de libérer les anciens numéros sur une petite avance', [['k = lane.low; k < floor; k++', 'k = lane.low; k < floor - 1; k++']], ['tests/stability.test.cjs']],
     // Live engine, in the player's worker.
     ['detection-off', 'aucune pub n\'est jamais détectée', [['return AdSignifiers.some((s) => s && textStr.includes(s));', 'return false;']]],
     ['secours-jamais-pris', 'un flux de secours propre n\'est jamais choisi', [['if (!backupHasAds && (SimulatedAdsDepth == 0 || playerTypeIndex >= SimulatedAdsDepth - 1)) {', 'if (false) {']]],
@@ -190,7 +192,7 @@ const nodeOnly = args.includes('--node-only');
 const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
-    stability: ['secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
+    stability: ['table-retour-tardif', 'table-sans-saut', 'table-purge-incomplete', 'secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
         'secours-jeton-tardif', 'secours-sans-avc', 'secours-marqueur-seul', 'qualite-sans-delai', 'qualite-trop-loin',
         'qualite-reponse-tardive', 'journal-inutile', 'alarme-cache', 'cue-ignore', 'qualite-plafond', 'liste-recopiee',
         'secours-chaud-lu', 'secours-chaud-jamais-rouvert'],
@@ -234,7 +236,11 @@ try {
         const failed = runFile(testFile, intact);
         if (failed.length) throw Error('Échec sur le script intact dans ' + testFile + ' — ' + failed.join(', '));
     }
-    for (const [id, what, pairs, first = []] of selected) {
+    // Check that every transform still targets the current script. Parsing each variant in memory
+    // also catches stale browser-only mutations on the short run without starting a browser.
+    const { Script } = require('node:vm');
+    const chosen = new Set(selected.map(([id]) => id));
+    for (const [id, what, pairs, first = []] of quick ? MUTANTS : selected) {
         let mutated = original;
         for (const [from, to, occurrence] of pairs) {
             const parts = mutated.split(from);
@@ -243,9 +249,10 @@ try {
             mutated = parts.slice(0, at).join(from) + to + parts.slice(at).join(from);
         }
         if (mutated === original) throw Error(id + ' — copie identique');
+        new Script(mutated, { filename:id + '.user.js' });
+        if (!chosen.has(id)) continue;
         const file = path.join(dir, id + '.user.js');
         fs.writeFileSync(file, mutated);
-        if (spawnSync(process.execPath, ['--check', file], { timeout: 10000 }).status !== 0) throw Error(id + ' — copie illisible');
         const order = quick ? [target.get(id)] : [...new Set([target.get(id), ...first, ...files])].filter(f => files.includes(f));
         const killers = [];
         for (const testFile of order) {
@@ -260,6 +267,7 @@ try {
         results.push({ id, killers });
         console.log((killers.length ? 'vu   ' : 'RATÉ ') + id + ' — ' + what + (killers.length ? '\n       par ' + killers.join('\n       et  ') : ''));
     }
+    if (quick) console.log(MUTANTS.length + ' transformations vérifiées (cibles et syntaxe), ' + target.size + ' détections attendues');
 } catch (error) {
     console.error('Mesure interrompue — ' + error.message);
     process.exitCode = 2;
