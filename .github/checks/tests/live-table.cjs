@@ -182,6 +182,23 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 } finally { await fake.close(); }
             });
         }
+        await t.test('an empty 200 media response cannot win an unnumbered break', async () => {
+            const fake = await open({ matteo12sa_warmBackups: 'false' });
+            try {
+                const state = fake.twitch.state;
+                state.withoutLiveNumbers = true;
+                state.fail.emptyMedia = 'mobile_feed';
+                await fake.poll();
+                state.mainAds = true;
+                state.mainAdsFrom = 2;
+                const during = await fake.poll();
+                assert.equal(await fake.inWorker(() => Object.values(StreamInfos)[0].ActiveBackupPlayerType), 'site');
+                assert.ok(segments(during.text).length);
+                assert.doesNotMatch(during.text, /twitch-stitched-ad|\/ad-/);
+                assert.deepEqual(fake.pageErrors, []);
+            } finally { await fake.close(); }
+        });
+
         await t.test('no live numbers after a break: the genuine live files are never blanked', async () => {
             const fake = await open();
             try {

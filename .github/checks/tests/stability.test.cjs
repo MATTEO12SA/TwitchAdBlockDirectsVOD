@@ -181,6 +181,50 @@ test('a protected unmarked segment does not spend the missed-ad alert for a real
     assert.equal(alarms(), 1);
 });
 
+for (const fault of ['html', 'empty', 'ended', 'missing URL', 'missing segment', 'unmarked ad']) {
+    test('compatibility mode skips a broken first backup: ' + fault, async () => {
+        const { scope, stream } = engine();
+        stream.TableDisabled = true;
+        scope.BackupPlayerTypes = ['mobile_feed','site'];
+        scope.PreferLowQualityBackup = false;
+        scope.getAccessToken = async () => new Response(null, {status:403});
+        const list = playlist(40).replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/m,'');
+        const marked = list + adTag + commercial;
+        const bodies = { html: '<html>unavailable</html>', empty: '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:40\n',
+            ended: list + '#EXT-X-ENDLIST\n', 'missing segment': '#EXTM3U\n#EXTINF:2,live\n#EXT-X-TWITCH-PREFETCH:hint\n',
+            'unmarked ad': list + commercial };
+        for (const type of scope.BackupPlayerTypes) {
+            stream.BackupEncodingsM3U8Cache[type] = '#EXTM3U\n' +
+                (fault === 'missing URL' && type === 'mobile_feed' ? '' : variant('1920x1080',60,'https://fixture.invalid/'+type));
+            stream.BackupSessionStartedAt[type] = scope.Date.now();
+        }
+        const requests = [];
+        const out = await scope.processPlaylist(media, marked, async url => {
+            requests.push(url);
+            return new Response(url === 'https://fixture.invalid/site' ? list : bodies[fault]);
+        });
+        assert.ok(!requests.includes(null), 'no request for a null URL');
+        assert.equal(stream.ActiveBackupPlayerType,'site');
+        assert.ok(out.includes('/42.ts'));
+        assert.doesNotMatch(out, /ad\.ts|<html>|ENDLIST/);
+    });
+}
+
+test('compatibility mode does not pin an unmarked ad as a clean last resort', async () => {
+    const { scope, stream } = engine();
+    scope.LiveTable = false;
+    scope.BackupPlayerTypes = ['site'];
+    scope.PreferLowQualityBackup = false;
+    scope.getAccessToken = async () => new Response(null, {status:403});
+    stream.BackupEncodingsM3U8Cache.site = '#EXTM3U\n' + variant('1920x1080',60,media);
+    stream.BackupSessionStartedAt.site = scope.Date.now();
+    const list = playlist(40).replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/m,'');
+    await scope.processPlaylist(media, list + adTag + commercial, async () => new Response(list + commercial));
+    assert.equal(stream.ActiveBackupPlayerType, 'site');
+    assert.notEqual(stream.PinnedBackupPlayerType, 'site');
+    assert.ok(scope.AdSegmentCache.has('https://fixture.invalid/ad.ts'));
+});
+
 test('normal live playback checks markers once without running the fallback engine', async () => {
     const { scope, stream } = engine();
     const tags = scope.hasAdTags;

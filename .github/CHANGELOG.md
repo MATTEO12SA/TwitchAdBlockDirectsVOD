@@ -2,6 +2,7 @@
 
 ## 39.5.1 — 13 décembre 2026
 
+- En mode de compatibilité, le script passe au secours suivant si le premier n’a pas d’adresse vidéo ou renvoie du HTML, une liste vide ou une lecture terminée. Une fin de pub sans marqueur ne fait plus mémoriser ce secours comme propre.
 - Les deux moteurs utilisent la même fonction pour préparer les flux de secours. Elle vérifie la session avant de demander les qualités puis avant de les enregistrer.
 - Le repli sans numéros rejette les listes de qualités invalides et les réponses tardives. Les deux moteurs continuent de préparer uniquement les accès et les qualités avant la coupure.
 

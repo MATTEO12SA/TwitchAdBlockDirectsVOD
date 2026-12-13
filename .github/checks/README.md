@@ -24,8 +24,8 @@ Sous Windows, les tests cherchent aussi Edge et Chrome. Les variables `VAFT_TEST
 
 ### Lire les résultats
 
-- Les 136 tests Node de la 39.5.1 ont réussi en local. Ils couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
-- Les 244 tests navigateur ont réussi en local. Le nombre varie selon les navigateurs disponibles. Les tests couvrent notamment les requêtes natives, la continuité des segments et la qualité pendant les coupures.
+- Les 143 tests Node de la 39.5.1 ont réussi en local. Ils couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
+- Les 245 tests navigateur ont réussi en local. Le nombre varie selon les navigateurs disponibles. Les tests couvrent notamment les requêtes natives, la continuité des segments et la qualité pendant les coupures.
 - Les 26 défauts de l’échantillon ont été détectés. Les 146 transformations produisent des copies syntaxiquement valides. Seul l’audit complet mesure la détection des 146 défauts.
 - Depuis la 39.3, des cas supplémentaires vérifient le remplacement du gestionnaire de pubs fixes, les confirmations tardives et les erreurs des anciens Workers. Le faux réseau retire les numéros du direct sur la page et les secours pour comparer repli automatique, manuel et perte en cours de coupure avec un premier secours en panne.
 - Les tests de la 39.2.2 vérifient la remontée vers une résolution intermédiaire, les trous internes et les répétitions de numéros, un changement de flux continu, la lecture unique du contenu et une expiration pendant cette lecture.

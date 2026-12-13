@@ -1756,6 +1756,7 @@
             let backupColdTokenFetches = 0;// diag: cold-cache token round-trips this backup search (0 = warm — encodings cache hit)
             let backupPlayerType = null;
             let backupM3u8 = null;
+            let committedHasAds = false;
             const startIndex = 0;// MATTEO12SA: was PlayerReloadMinimalRequestsPlayerIndex (2) right after a reload, see below
             let isDoingMinimalRequests = false;
             if (streamInfo.LastPlayerReload > Date.now() - PlayerReloadMinimalRequestsTime) {
@@ -1932,11 +1933,13 @@
                     if (encodingsM3u8) {
                         try {
                             const streamM3u8Url = getStreamUrlForResolution(encodingsM3u8, currentResolution);
-                            const streamM3u8Response = await fetchPlaylistWithin(realFetch, streamM3u8Url);// MATTEO12SA 38.2.0: 8 s at most
-                            if (streamM3u8Response.status == 200) {
+                            const streamM3u8Response = streamM3u8Url ? await fetchPlaylistWithin(realFetch, streamM3u8Url) : null;
+                            if (streamM3u8Response?.status === 200) {
                                 const m3u8Text = streamM3u8Response.body;
-                                if (m3u8Text) {
-                                    const backupHasAds = hasAdTags(m3u8Text);// MATTEO12SA: read once per probe
+                                // A fallback needs actual media, but Twitch live numbers are optional here.
+                                const parsed = tableParse(m3u8Text);
+                                if (parsed.ok && !parsed.ended && parsed.segments > 0 && m3u8Text.includes('#EXTINF:')) {
+                                    const backupHasAds = parsed.hasAds || parsed.hasAdSegment;
                                     // MATTEO12SA: an ad-laden last type is no longer committed here: see the last resort after the loop.
                                     if (!backupHasAds && (SimulatedAdsDepth == 0 || playerTypeIndex >= SimulatedAdsDepth - 1)) {
                                         delete streamInfo.BackupSessionAdSince[playerType];// MATTEO12SA
@@ -1971,6 +1974,7 @@
                                     if ((isFullyCachedPlayerType || isDoingMinimalRequests) && (!streamInfo.ActiveBackupPlayerType || !backupHasAds || playerType === streamInfo.ActiveBackupPlayerType)) {
                                         backupPlayerType = playerType;
                                         backupM3u8 = m3u8Text;
+                                        committedHasAds = backupHasAds;
                                         break;
                                     }
                                     // Cycle through all player types looking for a clean backup. Only commit
@@ -1994,7 +1998,7 @@
                                         }
                                     }
                                 }
-                            } else {
+                            } else if (streamM3u8Response) {
                                 vaftLog('[AD DEBUG] Backup stream fetch failed for ' + playerType + ' (status ' + streamM3u8Response.status + ')');
                             }
                         } catch (err) {
@@ -2014,6 +2018,7 @@
                 }
                 backupPlayerType = resort.type;
                 backupM3u8 = resort.m3u8;
+                committedHasAds = true;
             }
             // Stale-commit guard: multiple processM3U8 calls can be in flight concurrently for
             // the same streamInfo (one per m3u8 poll). If this backup search started during the
@@ -2027,7 +2032,7 @@
                 // stale-commit guard, so a search that outlived its break changes nothing.
                 if (resort) {
                     streamInfo.AllBackupsAdLaden = true;
-                } else if (!hasAdTags(backupM3u8)) {
+                } else if (!committedHasAds) {
                     streamInfo.AllBackupsAdLaden = false;
                 }
                 // MATTEO12SA: AlignBackupSequence. The offset is measured once per backup session (type and token) and
@@ -2058,7 +2063,6 @@
                     streamInfo.ActiveBackupPlayerType = backupPlayerType;
                     // MATTEO12SA: a backup committed with ads (single probe after a reload, or last resort when every type
                     // has ads) is never remembered as the good type and does not count as the channel recovering.
-                    const committedHasAds = hasAdTags(backupM3u8);
                     const sourceQualityTypes = ['mobile_feed', 'embed', 'site', 'popout'];// MATTEO12SA 38.5.0: mobile_feed
                     // Never pin 'autoplay'. PreferLowQualityBackup keeps autoplay as the LAST
                     // entry in playerTypesToTry so the iteration-end last-resort branch can
