@@ -166,11 +166,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      and stop compatibility warm-ups at the start of a break, even if a reply arrives after its end.
 //      Validate fallback media independently of Twitch numbering. Keep unmarked ads out of the clean cache.
 //  32. 39.6.0: bound sequence arithmetic, prune advancing windows incrementally, read the current edge
-//      directly and drop a frozen window on the first numbered live item without ending the ad early.
+//      directly and retain the two-item confirmation before dropping the entire frozen window.
+//      Parse frequent tags first, reusing only the duration and title of identical EXTINF lines.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '2b346d68f42ebafdeb366d470e79fc48e51c5efed74e4618c91b648f8f79294f');
+        '6ebc8d4c648301d1fd3c9b5e7e324f36630d0ea14905a6867981cbfcc45ea0cd');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

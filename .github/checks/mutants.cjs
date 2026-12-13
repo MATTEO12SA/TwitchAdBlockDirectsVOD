@@ -17,7 +17,8 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): where the bug's code runs, when no
 // other file runs it (live-table.cjs, the one file with the table on): the others come after, in their usual order.
 const MUTANTS = [
-    ['table-retour-tardif', 'le premier morceau du direct laisse encore les segments vides dans le lecteur', [['lane.skipTo = parsed.lastLive.n;', 'void parsed.lastLive.n;']], ['tests/stability.test.cjs']],
+    ['titre-perime', 'la durée et le titre du premier segment sont repris même si la balise change', [['if (line !== lastInfo) {','if (lastInfo === null) {']], ['tests/stability.test.cjs']],
+    ['table-fin-prematuree', 'un seul segment de direct suffit à terminer une coupure', [['return parsed.hasAds && (!parsed.hasAdSegment || parsed.liveAfterAds < 2);', 'return parsed.hasAds && (!parsed.hasAdSegment || parsed.liveAfterAds < 1);']], ['tests/stability.test.cjs']],
     ['table-purge-incomplete', 'la table oublie de libérer les anciens numéros sur une petite avance', [['k = lane.low; k < floor; k++', 'k = lane.low; k < floor - 1; k++']], ['tests/stability.test.cjs']],
     // Live engine, in the player's worker.
     ['detection-off', 'aucune pub n\'est jamais détectée', [['return AdSignifiers.some((s) => s && textStr.includes(s));', 'return false;']]],
@@ -192,7 +193,7 @@ const nodeOnly = args.includes('--node-only');
 const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
-    stability: ['table-retour-tardif', 'table-sans-saut', 'table-purge-incomplete', 'secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
+    stability: ['titre-perime', 'table-fin-prematuree', 'table-sans-saut', 'table-purge-incomplete', 'secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
         'secours-jeton-tardif', 'secours-sans-avc', 'secours-marqueur-seul', 'qualite-sans-delai', 'qualite-trop-loin',
         'qualite-reponse-tardive', 'journal-inutile', 'alarme-cache', 'cue-ignore', 'qualite-plafond', 'liste-recopiee',
         'secours-chaud-lu', 'secours-chaud-jamais-rouvert'],

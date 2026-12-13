@@ -28,7 +28,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 - **Une meilleure image pendant la pub.** Si le direct tombe en 360p, le script peut retrouver le 720p dès qu’il est disponible sans pub.
 - **Moins de blocages.** Si la vidéo de remplacement est vide, terminée ou inaccessible, le script essaie une autre source.
-- **Reprise après une image figée.** Si toutes les sources diffusent la pub, le script retire les morceaux vides dès qu’il retrouve la suite du direct. Le lecteur peut encore prendre quelques secondes pour repartir.
+- **Changement de chaîne plus fiable.** Le script ignore les erreurs du direct précédent pour éviter de recharger la nouvelle chaîne.
 
 [Voir l’historique complet des versions](.github/CHANGELOG.md)
 

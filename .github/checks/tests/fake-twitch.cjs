@@ -374,6 +374,11 @@ async function openFakeTwitch(browser, script, { storage = {}, before = [], page
     const twitch = fakeTwitch();
     twitch.handle.page = html;
     await context.route('**/*', twitch.handle);
+    // This local site serves every request itself. The host network can go down during a
+    // run, independently of the simulated player. Drive its online flag from the fixture.
+    await context.addInitScript(() => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+    });
     // 39.0.0: the live table is switched off unless a test asks for it (matteo12sa_liveTable: 'true', live-table.cjs):
     // these tests check the 38.5.0 engine, which the table falls back to on a stream without live numbers.
     await context.addInitScript(values => { for (const [k, v] of Object.entries(values)) localStorage.setItem(k, v); }, { matteo12sa_liveTable: 'false', ...storage });
@@ -419,6 +424,12 @@ async function openFakeTwitch(browser, script, { storage = {}, before = [], page
     }), { message, answers, ms });
     const fake = {
         twitch, page, context, consoleLines, pageErrors, ask,
+        async setOffline(offline) {
+            await context.setOffline(offline);
+            await page.evaluate(value => {
+                Object.defineProperty(navigator, 'onLine', { configurable: true, value: !value });
+            }, offline);
+        },
         poll: (ms) => ask({ key: 'fixture-poll' }, ['fixture-playlist', 'fixture-error'], ms),
         pollMany: count => ask({ key: 'fixture-poll-many', count }, ['fixture-polled']),
         useVariant: variant => ask({ key: 'fixture-use', variant }, ['fixture-used']),

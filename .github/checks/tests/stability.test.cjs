@@ -153,6 +153,28 @@ test('CUE-OUT and CUE-IN override a misleading live title and restore the follow
     assert.equal(resumed.lastLive.n, 43);
 });
 
+test('repeated EXTINF lines reuse only duration and title, including CRLF and intervening ad cues', () => {
+    const {scope} = engine();
+    const lines = [
+        '#EXTM3U','#EXT-X-MEDIA-SEQUENCE:40','#EXT-X-TWITCH-LIVE-SEQUENCE:40',
+        '#EXT-X-PROGRAM-DATE-TIME:2026-12-13T10:00:00.000Z',
+        '#EXTINF:1.75,live','a.ts','#EXTINF:1.75,live','b.ts',
+        '#EXT-X-CUE-OUT:1.75','#EXTINF:1.75,live','ad.ts',
+        '#EXT-X-CUE-IN','#EXT-X-TWITCH-LIVE-SEQUENCE:43',
+        '#EXTINF:1.75,live','c.ts','#EXTINF:2.5,live','d.ts',
+        '#EXTINF:2.5,Amazon|fixture','other.ts','#EXTINF:1.1','unknown.ts'
+    ];
+    for (const delimiter of ['\n','\r\n']) {
+        const parsed=scope.tableParse(lines.join(delimiter));
+        assert.deepEqual(Array.from(parsed.items, x=>x.n),[40,41,null,43,44,null,null]);
+        assert.deepEqual(Array.from(parsed.items, x=>x.dur),[1.75,1.75,1.75,1.75,2.5,2.5,1.1]);
+        assert.equal(parsed.items[0].pdt, Date.parse('2026-12-13T10:00:00.000Z'));
+        assert.ok(Number.isNaN(parsed.items[1].pdt));
+        assert.equal(parsed.liveAfterAds,0);
+        assert.equal(parsed.hasAdSegment,true);
+    }
+});
+
 test('unsafe sequence values cannot get stuck in the numbered table', () => {
     const {scope, lane} = engine();
     const last = Number.MAX_SAFE_INTEGER;
@@ -171,7 +193,7 @@ test('unsafe sequence values cannot get stuck in the numbered table', () => {
     assert.ok(scope.AdSegmentCache.has('https://fixture.invalid/ad.ts'));
 });
 
-test('one live item after a blank can clear only stale blanks while the ad remains active', async () => {
+test('a lone live segment can be read but cannot end the break or expose speculative look-ahead', async () => {
     const {scope,stream,lane} = engine();
     stream.TableActive = stream.IsShowingAd = lane.breakActive = lane.backupDelivered = true;
     stream.AllBackupsAdLaden = true;
@@ -182,14 +204,16 @@ test('one live item after a blank can clear only stale blanks while the ad remai
     const tail = first+'#EXT-X-TWITCH-LIVE-SEQUENCE:42\n#EXTINF:2,live\nhttps://fixture.invalid/42.ts\n';
     for (let i=0;i<2;i++) {
         const out = await scope.processPlaylist(media,tail+'#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/unknown.ts\n',scope.fetch);
-        assert.match(out, /#EXT-X-MEDIA-SEQUENCE:42\n/);
-        assert.doesNotMatch(out,/ad\.ts|unknown\.ts/);
+        assert.match(out,/\/42\.ts\n/);
+        assert.doesNotMatch(out,/unknown\.ts/);
         assert.ok(stream.IsShowingAd && lane.breakActive);
         assert.ok(scope.AdSegmentCache.has('https://fixture.invalid/ad.ts'));
     }
     const resumed = await scope.processPlaylist(media,tail+'#EXTINF:2,live\nhttps://fixture.invalid/43.ts\n',scope.fetch);
     assert.equal(stream.IsShowingAd,false);
     assert.match(resumed,/42\.ts[\s\S]+43\.ts/);
+    assert.match(resumed,/#EXT-X-MEDIA-SEQUENCE:42\n/);
+    assert.doesNotMatch(resumed,/ad\.ts/);
 });
 
 test('a late poll that brings two live items at once also drops blank history', async () => {

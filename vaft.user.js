@@ -2439,7 +2439,10 @@
         // segment after them (B-060).
         let cue = false, cut = false;
         let live = null, headerLive = null, pdt = NaN, dur = null, title = null, map = null, value;
-        for (const raw of text.split(/\r?\n/)) {
+        const maxSequence = Number.MAX_SAFE_INTEGER;
+        let lastInfo = null, lastDuration, lastTitle;
+        // trim() also removes CR in CRLF input. Check the per-segment tags before the rare ones.
+        for (const raw of text.split('\n')) {
             const line = raw.trim();
             if (!line) continue;
             if (line[0] !== '#') {
@@ -2457,15 +2460,28 @@
                     parsed.lastLive = item;
                     parsed.liveAfterAds++;
                     // Beyond MAX_SAFE_INTEGER a successor can equal its predecessor. Never put it in a lane.
-                    live = live < Number.MAX_SAFE_INTEGER ? live + 1 : null;
+                    live = live < maxSequence ? live + 1 : null;
                 } else {
                     if (!isLive) parsed.hasAdSegment = true;
                     parsed.liveAfterAds = 0;
                 }
                 pdt = NaN; dur = null; title = null; cut = false;
+            } else if (line.startsWith('#EXTINF:')) {
+                // Consecutive segments often share the same duration and title. Never reuse
+                // the segment's classification: cues, addresses and sequence numbers may change.
+                if (line !== lastInfo) {
+                    const comma = line.indexOf(',', 8);
+                    lastDuration = parseFloat(line.slice(8, comma < 0 ? undefined : comma));
+                    lastTitle = comma < 0 ? '' : line.slice(comma + 1);
+                    lastInfo = line;
+                }
+                dur = lastDuration;
+                title = lastTitle;
+            } else if ((value = tag(line, '#EXT-X-PROGRAM-DATE-TIME:')) !== null) {
+                pdt = Date.parse(value);
             } else if ((value = tag(line, '#EXT-X-TWITCH-PREFETCH:')) !== null) {
                 parsed.items.push({ n: live, url: value.trim(), dur: 2, pdt: NaN, map, hint: true, index: -1 });
-                if (live !== null) live = live < Number.MAX_SAFE_INTEGER ? live + 1 : null;
+                if (live !== null) live = live < maxSequence ? live + 1 : null;
             } else if ((value = tag(line, '#EXT-X-TWITCH-LIVE-SEQUENCE:')) !== null) {
                 const n = /^\d+$/.test(value) ? Number(value) : NaN;
                 live = Number.isSafeInteger(n) ? n : null;
@@ -2481,12 +2497,6 @@
                 cue = false;
             } else if (line.startsWith('#EXT-X-DATERANGE:') && line.includes('CLASS="twitch-maf-ad"')) {
                 parsed.slots.push(line);
-            } else if ((value = tag(line, '#EXTINF:')) !== null) {
-                const comma = value.indexOf(',');
-                dur = parseFloat(comma < 0 ? value : value.slice(0, comma));
-                title = comma < 0 ? '' : value.slice(comma + 1);
-            } else if ((value = tag(line, '#EXT-X-PROGRAM-DATE-TIME:')) !== null) {
-                pdt = Date.parse(value);
             } else if ((value = tag(line, '#EXT-X-MEDIA-SEQUENCE:')) !== null) {
                 const n = /^\d+$/.test(value) ? Number(value) : NaN;
                 parsed.mediaSequence = Number.isSafeInteger(n) ? n : null;
@@ -3225,12 +3235,6 @@
         // live segments as a marked break before ending it (or a real end of stream).
         const heldTail = lane.breakActive && !adMarked && !parsed.ended && parsed.hasAdSegment && parsed.liveAfterAds < 2;
         const inBreak = simulated || tableInBreak(parsed) || heldTail;
-        // Drop stale blanks as soon as the first numbered live item can replace them.
-        // This item was already playable. Keep the two-item gate for ending the break and exposing look-ahead.
-        if (inBreak && lane.breakActive && !simulated && parsed.hasAdSegment && parsed.liveAfterAds === 1 &&
-            lane.servedTo === parsed.lastLive.n - 1 && lane.pick.get(lane.servedTo) === 'blank') {
-            lane.skipTo = parsed.lastLive.n;
-        }
         if (inBreak && !lane.breakActive) {
             lane.breakActive = true;
             lane.generation++;

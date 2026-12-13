@@ -402,12 +402,15 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 await adBreak(fake);
                 await endBreak(fake);
                 await until(fake, 'the end-of-break reload', p => p.setSrc.length === 1);
-                await fake.context.setOffline(true);
+                assert.equal(await fake.page.evaluate(() => navigator.onLine), true);
+                await fake.setOffline(true);
+                assert.equal(await fake.page.evaluate(() => navigator.onLine), false);
                 await errorScreen(fake);
                 await fake.pause(5000);
                 assert.equal((await player(fake)).setSrc.length, 1, 'no reload while the computer is offline');
                 await fake.expectLine(/^Ordinateur hors connexion : pas de rechargement du lecteur$/);
-                await fake.context.setOffline(false);
+                await fake.setOffline(false);
+                assert.equal(await fake.page.evaluate(() => navigator.onLine), true);
                 await until(fake, 'the dead player is replaced once back online', p => p.setSrc.length === 2, 6000);
             } finally { await fake.close(); }
         });

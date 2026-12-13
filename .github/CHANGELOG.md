@@ -2,10 +2,11 @@
 
 ## 39.6.0 — En préparation
 
-- Après une coupure sans vidéo de remplacement, le premier morceau du direct qui suit les segments vides permet de les retirer de la liste. La confirmation de fin de pub et les annonces des morceaux à venir attendent toujours deux segments du direct.
+- Les tests vérifient que le premier morceau de direct reste disponible et que le script attend la confirmation du suivant pour déclarer la fin de la coupure.
 - Quand la vidéo avance normalement, le script supprime seulement les anciennes entrées concernées et cherche en priorité le dernier segment signalé par le lecteur. Les sauts importants conservent une recherche bornée par la taille des données en mémoire.
 - Le lecteur écarte les numéros de séquence inexacts ou impossibles à incrémenter de manière fiable.
-- Les contrôles rapides vérifient les 148 transformations de test et mesurent la détection de 29 défauts. Les essais sur Twitch avec toutes les sources en pub montrent qu’une reprise peut encore dépasser huit secondes.
+- Le script analyse en priorité les balises les plus fréquentes. Lorsque deux balises de durée et de titre sont identiques, il réutilise ces deux valeurs. Chaque segment reste vérifié séparément.
+- Les contrôles rapides vérifient les 149 transformations de test et mesurent la détection de 30 défauts. Les essais sur Twitch avec toutes les sources en pub montrent qu’une reprise peut encore dépasser huit secondes.
 
 ## 39.5.1 — 13 décembre 2026
 
