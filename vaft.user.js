@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      39.3.0
+// @version      39.4.0
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '39.3.0';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '39.4.0';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -637,9 +637,13 @@
                     twitchWorkers.add({ deref: () => this });
                 }
                 hookedTwitchWorkers.add(this);
+                // One page can have a preview and a main player. Check ownership again after timers.
+                const ownsPlayer = () => {
+                    const active = playerForMonitoringBuffering?.player?.core?.worker;
+                    return hookedTwitchWorkers.has(this) && (!active || active === this || !hookedTwitchWorkers.has(active));
+                };
                 this.addEventListener('message', (e) => {
-                    const activeWorker = playerForMonitoringBuffering?.player?.core?.worker;
-                    if (activeWorker && activeWorker !== this && hookedTwitchWorkers.has(activeWorker)) return;
+                    if (!e.data?.key || !ownsPlayer()) return;
                     if (e.data?.key == 'UpdateAdBlockBanner') {
                         updateAdblockBanner(e.data);
                         // Track backup stream switches (start and end of ad break)
@@ -666,7 +670,7 @@
                         const time0 = video0 ? video0.currentTime : NaN;
                         const reloadAt0 = playerBufferState.lastReloadAt;
                         setTimeout(() => {
-                            if (playerBufferState.lastReloadAt !== reloadAt0 || !video0 || getPlayerVideoElement() !== video0) return;
+                            if (!ownsPlayer() || playerBufferState.lastReloadAt !== reloadAt0 || !video0 || getPlayerVideoElement() !== video0) return;
                             if (!(video0.currentTime - time0 < 0.5)) return;
                             const player = getPlayerAndState()?.player;
                             if (player && player.getHTMLVideoElement?.() === video0) jumpPastHole(player);
@@ -679,9 +683,10 @@
                     }
                 });
                 this.addEventListener('message', async event => {
-                    if (event.data?.key == 'FetchRequest') {
+                    if (event.data?.key == 'FetchRequest' && hookedTwitchWorkers.has(this)) {
                         const fetchRequest = event.data.value;
                         const responseData = await handleWorkerFetchRequest(fetchRequest);
+                        if (!hookedTwitchWorkers.has(this)) return;
                         this.postMessage({
                             key: 'FetchResponse',
                             value: responseData
@@ -696,7 +701,7 @@
                 // prevents runaway restart loops.
                 let crashed = false;
                 this.addEventListener('error', (e) => {
-                    if (crashed) return;
+                    if (crashed || !ownsPlayer()) return;
                     crashed = true;
                     const errorText = (e && e.message) || 'unknown error';
                     const reloadAfterCrash = () => {
@@ -738,19 +743,31 @@
                     const erroredAt = Date.now();
                     vaftLog('[AD DEBUG] Twitch video worker reported an error: ' + errorText + ' — watching the picture for 5 s');
                     setTimeout(() => {
+                        if (!ownsPlayer() || getOwnPlayerVideo() !== video) {
+                            crashed = false;
+                            return;
+                        }
                         if ((playerBufferState.lastReloadAt || 0) >= erroredAt) {
                             vaftLog('[AD DEBUG] The player was reloaded meanwhile — nothing more after the worker error');
                             return;
                         }
-                        const now = getOwnPlayerVideo();
-                        if (now && !now.paused && now.currentTime >= startedAt + 2) {
-                            vaftLog('[AD DEBUG] The stream kept playing after the worker error (' + (now.currentTime - startedAt).toFixed(1) + ' s in 5 s) — left alone');
+                        if (!video.paused && video.currentTime >= startedAt + 2) {
+                            vaftLog('[AD DEBUG] The stream kept playing after the worker error (' + (video.currentTime - startedAt).toFixed(1) + ' s in 5 s) — left alone');
                             crashed = false;
                             return;
                         }
                         reloadAfterCrash();
                     }, 5000);
                 });
+            }
+            terminate() {
+                if (hookedTwitchWorkers.delete(this)) {
+                    for (const ref of twitchWorkers) {
+                        const worker = ref.deref();
+                        if (!worker || worker === this) twitchWorkers.delete(ref);
+                    }
+                }
+                return super.terminate();
             }
         };
         let workerInstance = reinsertWorkers(newWorker, reinsert);
@@ -3779,9 +3796,13 @@
                 } else playerBufferState.adGap = null;
                 if (video && !video.__tasIntentHooked) {
                     video.__tasIntentHooked = true;
+                    const isCurrentVideo = () => {
+                        const current = playerForMonitoringBuffering?.player?.getHTMLVideoElement?.();
+                        return video.isConnected !== false && (!current || current === video);
+                    };
                     video.addEventListener('pause', () => {
                         // A detached element can still dispatch a queued event after a player swap.
-                        if (video.isConnected === false || video.ended) return;
+                        if (!isCurrentVideo() || video.ended) return;
                         const notOurPause = !playerBufferState.weJustPaused || (Date.now() - playerBufferState.weJustPaused) > 2000;
                         if (notOurPause) {
                             playerBufferState.userPauseIntent = true;
@@ -3790,7 +3811,7 @@
                         playerBufferState.userPausedByInput = notOurPause && Date.now() - playerBufferState.lastUserInputAt <= UserInputWindowMs;
                     });
                     video.addEventListener('play', () => {
-                        if (video.isConnected === false) return;
+                        if (!isCurrentVideo()) return;
                         playerBufferState.userPauseIntent = false;
                         playerBufferState.userPausedByInput = false;// MATTEO12SA
                         playerBufferState.loggedPauseIntent = false;

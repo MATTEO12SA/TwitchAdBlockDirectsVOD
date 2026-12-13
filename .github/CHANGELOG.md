@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 39.4.0 — 13 décembre 2026
+
+- Lors d’une erreur ou d’une reprise différée, le script vérifie que le même lecteur est encore actif. Un Worker arrêté est retiré immédiatement de la liste des destinataires.
+- Les événements de pause et de lecture d’une ancienne vidéo restée dans la page sont ignorés quand une autre vidéo est active.
+
 ## 39.3.0 — 13 décembre 2026
 
 - Une confirmation tardive du refus des pubs fixes ne déclenche plus d’alerte immédiate. La vérification suivante lit le résultat sans répéter la demande.

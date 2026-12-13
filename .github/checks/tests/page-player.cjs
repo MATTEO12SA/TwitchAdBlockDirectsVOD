@@ -276,6 +276,57 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
+        await t.test('a secondary worker error or a late message cannot reload the active player', async () => {
+            const fake = await openPlayer(browser, { storage: { matteo12sa_workerErrorWatch: 'false' } });
+            try {
+                await fake.page.waitForFunction(() => document.querySelector('video').__tasIntentHooked);
+                const result = await fake.page.evaluate(() => {
+                    const address = URL.createObjectURL(new Blob(['self.fixture = true;'], { type: 'text/javascript' }));
+                    const other = new Worker(address);
+                    URL.revokeObjectURL(address);
+                    other.dispatchEvent(new MessageEvent('message', { data: { key: 'ReloadPlayer', kind: 'early' } }));
+                    other.dispatchEvent(new ErrorEvent('error', { message: 'secondary' }));
+                    other.terminate();
+                    const current = window.__fixture.worker;
+                    const before = window.__player.setSrc.length;
+                    current.dispatchEvent(new ErrorEvent('error', { message: 'active' }));
+                    return [before, window.__player.setSrc.length];
+                });
+                assert.deepEqual(result, [0, 1]);
+                assert.deepEqual(fake.pageErrors, []);
+            } finally { await fake.close(); }
+        });
+
+        await t.test('a delayed worker error is cancelled when a new worker takes over the same video', async () => {
+            const fake = await openPlayer(browser);
+            try {
+                await fake.page.waitForFunction(() => document.querySelector('video').__tasIntentHooked);
+                const result = await fake.page.evaluate(() => {
+                    const core = document.getElementById('root').__reactContainer$fixture.child.stateNode.props.mediaPlayerInstance.core;
+                    const first = core.worker;
+                    let check;
+                    const original = window.setTimeout;
+                    try {
+                        window.setTimeout = (fn, ms, ...args) => {
+                            if (ms === 5000) { check = fn; return 0; }
+                            return original(fn, ms, ...args);
+                        };
+                        first.dispatchEvent(new ErrorEvent('error', { message: 'before switch' }));
+                    } finally { window.setTimeout = original; }
+                    const address = URL.createObjectURL(new Blob(['self.fixture = true;'], { type: 'text/javascript' }));
+                    core.worker = new Worker(address);
+                    URL.revokeObjectURL(address);
+                    check();
+                    first.terminate();
+                    first.dispatchEvent(new MessageEvent('message', { data: { key: 'ReloadPlayer', kind: 'early' } }));
+                    core.worker.terminate();
+                    return window.__player.setSrc.length;
+                });
+                assert.equal(result, 0);
+                assert.deepEqual(fake.pageErrors, []);
+            } finally { await fake.close(); }
+        });
+
         await t.test('A15 guard: a worker that errors, then goes quiet with the picture stuck, is still replaced', async () => {
             const fake = await openPlayer(browser);
             try {

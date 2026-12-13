@@ -158,10 +158,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      and ignore late pause/play events from detached elements or a pause at the end of playback.
 //  28. 39.2.3: rotate only compatible quality upgrades and ignore obsolete checks before starting
 //      the shared delay. Point to LICENSE and retain contributor credits in the metadata.
+//  29. 39.4.0: check ownership on worker errors and deferred repairs. Detach terminated workers and
+//      ignore media events from an inactive player even while its video remains in the document.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'd1eef95ffeca08b383984ec14b22c040e5e7ea68b5ddffe66e2b31438a239da0');
+        'b531a5e50aef0f3dc091a579f45fcd6f70dc951ce5fd4c80728b2ef5b690158c');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -188,7 +190,12 @@ test('obsolete videos cannot pause or resume the active player', () => {
     const video = { isConnected:true, ended:false, addEventListener:(name,fn)=>{listeners[name]=fn;} };
     const state = { userPauseIntent:false, lastUserInputAt:Date.now() };
     const hook = grab('monitorPlayerBuffering').match(/if \(video && !video\.__tasIntentHooked\) \{[\s\S]*?\n                \}/)[0];
-    vm.runInNewContext(hook, {video, playerBufferState:state, UserInputWindowMs:5000});
+    let current = {};
+    const playerForMonitoringBuffering = { player: { getHTMLVideoElement: () => current } };
+    vm.runInNewContext(hook, {video, playerBufferState:state, playerForMonitoringBuffering, UserInputWindowMs:5000});
+    listeners.pause();
+    assert.equal(state.userPauseIntent,false);
+    current = video;
     video.ended = true;
     listeners.pause();
     assert.equal(state.userPauseIntent,false);
@@ -204,6 +211,10 @@ test('obsolete videos cannot pause or resume the active player', () => {
     listeners.play();
     assert.equal(state.userPauseIntent,true);
     video.isConnected = true;
+    current = {};
+    listeners.play();
+    assert.equal(state.userPauseIntent,true);
+    current = video;
     listeners.play();
     assert.equal(state.userPauseIntent,false);
 });
