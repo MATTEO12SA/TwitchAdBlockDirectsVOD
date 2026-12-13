@@ -148,6 +148,40 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 } finally { await fake.close(); }
             });
         }
+        for (const mode of ['automatic', 'manual', 'mid-break']) {
+            await t.test('unnumbered lists, first backup down, recovery: ' + mode, async () => {
+                const fake = await open({ matteo12sa_liveTable: String(mode !== 'manual'), matteo12sa_warmBackups: 'false' });
+                try {
+                    const state = fake.twitch.state;
+                    state.withoutLiveNumbers = mode !== 'mid-break';
+                    state.fail.gql.mobile_feed = 403;
+                    const first = await fake.poll();
+                    assert.equal(first.text, state.served[first.url]);
+                    state.mainAds = true;
+                    if (mode === 'mid-break') {
+                        const started = await fake.poll();
+                        assert.ok(segments(started.text).length);
+                        assert.equal(await fake.inWorker(() => Object.values(StreamInfos)[0].TableActive), true);
+                        state.withoutLiveNumbers = true;
+                    }
+                    state.mainAdsFrom = 2;
+                    const during = await fake.poll();
+                    if (mode !== 'manual') assert.equal(await fake.inWorker(() => Object.values(StreamInfos)[0].TableDisabled), true);
+                    assert.ok(segments(during.text).length, during.text);
+                    assert.doesNotMatch(during.text, /twitch-stitched-ad|\/ad-|TWITCH-LIVE-SEQUENCE/);
+                    assert.ok(state.gql.includes('site'), state.gql.join(','));
+                    assert.ok((await fake.download(segments(during.text))).every(item => item.type === 'video/mp2t'));
+                    state.mainAds = false;
+                    for (let i = 0; i < 4; i++) {
+                        const after = await fake.poll();
+                        assert.ok(segments(after.text).length);
+                        assert.doesNotMatch(after.text, /\/ad-/);
+                    }
+                    assert.equal(await fake.inWorker(() => Object.values(StreamInfos)[0].IsShowingAd), false);
+                    assert.deepEqual(fake.pageErrors, []);
+                } finally { await fake.close(); }
+            });
+        }
         await t.test('no live numbers after a break: the genuine live files are never blanked', async () => {
             const fake = await open();
             try {

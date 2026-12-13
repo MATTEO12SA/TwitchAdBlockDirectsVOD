@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 39.5.0 — 13 décembre 2026
+
+- Le traitement courant des directs numérotés ne traverse plus le moteur historique. Le suivi du lecteur, les alertes et la dernière liste sans pub restent disponibles.
+- Si un segment du direct arrive sans numéro, le script passe au moteur de compatibilité avant de préparer d’autres secours. Le réglage manuel `matteo12sa_liveTable` reste disponible.
+
 ## 39.4.0 — 13 décembre 2026
 
 - Lors d’une erreur ou d’une reprise différée, le script vérifie que le même lecteur est encore actif. Un Worker arrêté est retiré immédiatement de la liste des destinataires.

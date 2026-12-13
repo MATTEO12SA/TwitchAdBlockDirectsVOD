@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      39.4.0
+// @version      39.5.0
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '39.4.0';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '39.5.0';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -466,6 +466,8 @@
                     ${applyEarlyAdRelease.toString()}
                     ${videoCodecFamily.toString()}
                     ${getStreamUrlForResolution.toString()}
+                    ${rememberCleanPlaylist.toString()}
+                    ${sendPlaylistState.toString()}
                     ${processM3U8.toString()}
                     ${tableParse.toString()}
                     ${tableLane.toString()}
@@ -1612,42 +1614,29 @@
         }
         return closestResolutionUrl;
     }
-    // Core ad-blocking logic: detect ads in m3u8, fetch backup streams, strip ad segments
-    async function processM3U8(url, textStr, realFetch) {
-        const streamInfo = StreamInfosByUrl[url];
-        if (!streamInfo) {
-            // MATTEO12SA: a playlist the engine does not track, reloaded when it carries ads (see planUntrackedAdReload).
-            if (planUntrackedAdReload(url, textStr, Date.now())) {
-                vaftLog('[AD DEBUG] Untracked playlist carries ads — asking for a player reload so the stream is registered again');
-                postMessage({ key: 'ReloadPlayer', kind: 'untracked-ads' });
-            }
-            return textStr;
+    function rememberCleanPlaylist(streamInfo, textStr) {
+        reportUnmarkedAdSegments(textStr, streamInfo);
+        streamInfo.LiveMarkerCleanPolls = 0;
+        // A recent native snapshot can keep the player moving if a later list is entirely stripped.
+        if (textStr.includes('#EXTINF')) {
+            streamInfo.LastCleanNativeM3U8 = textStr;
+            streamInfo.LastCleanNativePlaylistAt = Date.now();
         }
-        streamInfo.LastSeenAt = Date.now();
-        if (HasTriggeredPlayerReload) {
-            HasTriggeredPlayerReload = false;
-            streamInfo.LastPlayerReload = Date.now();
-        }
-        // Detection diagnostic: if Twitch shuts a stream down (anti-ad-block detection
-        // response observed in field reports), the m3u8 transitions to a stream-end shape
-        // — `EXT-X-ENDLIST` present and no `#EXTINF:` segment lines. Log once per stream
-        // session so users / bug reporters can include the transition timestamp in repros.
-        if (!streamInfo.LoggedOfflineTransition && textStr.includes('#EXT-X-ENDLIST') && !textStr.includes('#EXTINF:')) {
-            streamInfo.LoggedOfflineTransition = true;
-            vaftLog('[AD DEBUG] Stream ended / offline shape detected — m3u8 has #EXT-X-ENDLIST with no segments. Possible Twitch detection response, broadcaster ended stream, or natural end-of-broadcast');
-        }
-        if (vaftLog.debug && !streamInfo.HasCheckedUnknownTags) {
-            streamInfo.HasCheckedUnknownTags = true;
-            const unknownAdTags = textStr.match(/#EXT[^:\n]*(?:ad|cue|scte|sponsor)[^:\n]*/gi);
-            if (unknownAdTags) {
-                const unknown = unknownAdTags.filter(t => !AdSignifiers.some(s => s && t.includes(s)));
-                if (unknown.length > 0) {
-                    vaftLog('[AD DEBUG] Unknown ad-related tags found: ' + [...new Set(unknown)].join(', '));
-                }
-            }
-        }
-        const rawAdTags = hasAdTags(textStr) || SimulatedAdsDepth > 0;
-        if (!rawAdTags && !streamInfo.IsShowingAd) reportUnmarkedAdSegments(textStr, streamInfo);// MATTEO12SA: missed-ad alarm
+    }
+    function sendPlaylistState(streamInfo) {
+        postMessage({
+            key: 'UpdateAdBlockBanner',
+            isMidroll: streamInfo.IsMidroll,
+            hasAds: streamInfo.IsShowingAd,
+            isStrippingAdSegments: streamInfo.IsStrippingAdSegments,
+            numStrippedAdSegments: streamInfo.NumStrippedAdSegments,
+            activeBackupPlayerType: streamInfo.ActiveBackupPlayerType,
+            allBackupsAdLaden: streamInfo.AllBackupsAdLaden// MATTEO12SA: no loading-circle reload then (false outside a break)
+        });
+    }
+    // Compatibility path for unnumbered streams and the explicit liveTable opt-out.
+    async function processM3U8(url, textStr, realFetch, streamInfo, rawAdTags) {
+        if (!rawAdTags && !streamInfo.IsShowingAd) rememberCleanPlaylist(streamInfo, textStr);
         let haveAdTags = rawAdTags;
         // MATTEO12SA 38.4.0 (ryanbr/TwitchAdSolutions 68.5.76, MIT licence): once Twitch marks the stream live again after
         // the last ad and live segments follow the finished ads it keeps at the head of the playlist, the ad lines left are
@@ -1672,20 +1661,6 @@
         // The playlist still lists ads, but counts clean on Twitch's live mark (above).
         const liveMarkClean = rawAdTags && !haveAdTags;
         if (!liveMarkClean) streamInfo.LiveMarkerCleanPolls = 0;
-        // Cache the clean main stream m3u8 for all-stripped recovery fallback.
-        // Updated during non-ad polls (outside of any ad break), so by the time an ad
-        // break starts, streamInfo.LastCleanNativeM3U8 holds a snapshot ~1-2 seconds old
-        // with several live segments. When heavy SSAI breaks leave the main playlist
-        // entirely stripped, stripAdSegments replays this snapshot instead of the thin
-        // RecoverySegments array — typically gives the player 4-6 live segments of
-        // content to chew on vs the 1-2 cached individual segments.
-        // Mirrors TTV-AB src/modules/processor.ts:733-736.
-        // MATTEO12SA 38.4.0: on the playlist's own ad lines, not on haveAdTags: a poll counted clean on the live mark still
-        // lists the finished ads.
-        if (!rawAdTags && !streamInfo.IsShowingAd && textStr.indexOf('#EXTINF') !== -1) {
-            streamInfo.LastCleanNativeM3U8 = textStr;
-            streamInfo.LastCleanNativePlaylistAt = Date.now();
-        }
         // MATTEO12SA 38.5.0: outside a break, the backups are opened ahead, never read (paced inside, not awaited).
         if (!haveAdTags && !streamInfo.IsShowingAd) keepBackupsReady(streamInfo, realFetch);
         // MATTEO12SA 38.4.0 (ryanbr 68.5.80, MIT licence): outside a break, the finished ads Twitch still lists before its
@@ -2432,15 +2407,7 @@
                 }// end else (non-CSAI path)
             }
         }
-        postMessage({
-            key: 'UpdateAdBlockBanner',
-            isMidroll: streamInfo.IsMidroll,
-            hasAds: streamInfo.IsShowingAd,
-            isStrippingAdSegments: streamInfo.IsStrippingAdSegments,
-            numStrippedAdSegments: streamInfo.NumStrippedAdSegments,
-            activeBackupPlayerType: streamInfo.ActiveBackupPlayerType,
-            allBackupsAdLaden: streamInfo.AllBackupsAdLaden// MATTEO12SA: no loading-circle reload then (false outside a break)
-        });
+        sendPlaylistState(streamInfo);
         return textStr;
     }
     // MATTEO12SA 39.0.0, the live-number table. Twitch numbers each live segment with one number for the whole
@@ -2620,8 +2587,7 @@
     }
     // Before the stream's first ad: the page's playlist passes untouched, and the table notes what the player has, so
     // that the first table it gets continues it (same numbers, same dates).
-    function tableObserve(url, textStr, streamInfo) {
-        const parsed = tableParse(textStr);
+    function tableObserve(url, parsed, streamInfo) {
         if (!parsed.ok || parsed.hasAds || parsed.hasAdSegment || parsed.unnumberedLive || !parsed.firstLive || !Number.isFinite(parsed.mediaSequence)) return;
         const lane = tableLane(streamInfo, url);
         lane.mainSeenAt = Date.now();
@@ -3195,25 +3161,8 @@
         return ['#EXTM3U', '#EXT-X-VERSION:' + (lane.version || 3), '#EXT-X-TARGETDURATION:' + (lane.targetDuration || 2),
             '#EXT-X-MEDIA-SEQUENCE:' + (lane.lastMs ?? lane.mainMs ?? 0), ''].join('\n');
     }
-    async function serveLiveTable(url, textStr, realFetch, streamInfo) {
+    async function serveLiveTable(url, textStr, realFetch, streamInfo, parsed) {
         const now = Date.now();
-        // As processM3U8 does: the stream is alive (stale streams are dropped), and a reload the page asked is dated.
-        streamInfo.LastSeenAt = now;
-        if (HasTriggeredPlayerReload) {
-            HasTriggeredPlayerReload = false;
-            streamInfo.LastPlayerReload = now;
-        }
-        const parsed = tableParse(textStr);
-        if (!parsed.ok) return textStr;
-        if (parsed.unnumberedLive) {
-            // Fall back before absorbing anything, even when the previous table still has video.
-            streamInfo.TableDisabled = true;
-            streamInfo.BackupOpening.clear();
-            streamInfo.TableLanes = null;
-            streamInfo.TableSpent?.clear();
-            vaftLog('Numérotation du direct absente, passage au moteur 38.5.0', 'warn');
-            return processM3U8(url, textStr, realFetch);
-        }
         const lane = tableLane(streamInfo, url);
         if (lane.discSeq === null) lane.discSeq = parsed.discSeq;
         lane.mainSeenAt = now;
@@ -3369,19 +3318,65 @@
         });
         return out.text;
     }
-    // Which engine reads a tracked live playlist: the table from the stream's first ad on; 38.5.0's before it (a clean
-    // playlist passes untouched, the table notes what the player has) or when the table is off.
+    // 39.5.0: one entry point for liveness, diagnostics and dispatch. A normal live poll
+    // scans the markers once, and never needs the compatibility engine.
     async function processPlaylist(url, textStr, realFetch) {
         const streamInfo = StreamInfosByUrl[url];
-        if (LiveTable && streamInfo && !streamInfo.TableDisabled) {
-            if (streamInfo.TableActive || hasAdTags(textStr) || SimulatedAdsDepth > 0) {
-                streamInfo.TableActive = true;
-                return serveLiveTable(url, textStr, realFetch, streamInfo);
+        if (!streamInfo) {
+            // MATTEO12SA: a playlist the engine does not track, reloaded when it carries ads (see planUntrackedAdReload).
+            if (planUntrackedAdReload(url, textStr, Date.now())) {
+                vaftLog('[AD DEBUG] Untracked playlist carries ads — asking for a player reload so the stream is registered again');
+                postMessage({ key: 'ReloadPlayer', kind: 'untracked-ads' });
             }
-            tableObserve(url, textStr, streamInfo);
-            tableWarm(streamInfo, realFetch);
+            return textStr;
         }
-        return processM3U8(url, textStr, realFetch);
+        streamInfo.LastSeenAt = Date.now();
+        if (HasTriggeredPlayerReload) {
+            HasTriggeredPlayerReload = false;
+            streamInfo.LastPlayerReload = Date.now();
+        }
+        // Detection diagnostic: if Twitch shuts a stream down (anti-ad-block detection
+        // response observed in field reports), the m3u8 transitions to a stream-end shape
+        // — `EXT-X-ENDLIST` present and no `#EXTINF:` segment lines. Log once per stream
+        // session so users / bug reporters can include the transition timestamp in repros.
+        if (!streamInfo.LoggedOfflineTransition && textStr.includes('#EXT-X-ENDLIST') && !textStr.includes('#EXTINF:')) {
+            streamInfo.LoggedOfflineTransition = true;
+            vaftLog('[AD DEBUG] Stream ended / offline shape detected — m3u8 has #EXT-X-ENDLIST with no segments. Possible Twitch detection response, broadcaster ended stream, or natural end-of-broadcast');
+        }
+        if (vaftLog.debug && !streamInfo.HasCheckedUnknownTags) {
+            streamInfo.HasCheckedUnknownTags = true;
+            const unknownAdTags = textStr.match(/#EXT[^:\n]*(?:ad|cue|scte|sponsor)[^:\n]*/gi);
+            if (unknownAdTags) {
+                const unknown = unknownAdTags.filter(t => !AdSignifiers.some(s => s && t.includes(s)));
+                if (unknown.length > 0) {
+                    vaftLog('[AD DEBUG] Unknown ad-related tags found: ' + [...new Set(unknown)].join(', '));
+                }
+            }
+        }
+        if (!LiveTable || streamInfo.TableDisabled) {
+            return processM3U8(url, textStr, realFetch, streamInfo, hasAdTags(textStr) || SimulatedAdsDepth > 0);
+        }
+        const parsed = tableParse(textStr);
+        if (!parsed.ok) return textStr;
+        const marked = parsed.hasAds || SimulatedAdsDepth > 0;
+        if (parsed.unnumberedLive) {
+            // Switch before absorbing any video or opening more table sessions, even before the first ad.
+            streamInfo.TableDisabled = true;
+            streamInfo.BackupOpening.clear();
+            streamInfo.TableLanes = null;
+            streamInfo.TableSpent?.clear();
+            vaftLog('Numérotation du direct absente, passage au moteur 38.5.0', 'warn');
+            return processM3U8(url, textStr, realFetch, streamInfo, marked);
+        }
+        if (streamInfo.TableActive || marked) {
+            streamInfo.TableActive = true;
+            return serveLiveTable(url, textStr, realFetch, streamInfo, parsed);
+        }
+        tableObserve(url, parsed, streamInfo);
+        tableWarm(streamInfo, realFetch);
+        rememberCleanPlaylist(streamInfo, textStr);
+        sendPlaylistState(streamInfo);
+        return textStr;
     }
     function parseAttributes(str) {
         if (!str) return {};

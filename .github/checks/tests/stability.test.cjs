@@ -181,6 +181,39 @@ test('a protected unmarked segment does not spend the missed-ad alert for a real
     assert.equal(alarms(), 1);
 });
 
+test('normal live playback checks markers once without running the fallback engine', async () => {
+    const { scope, stream } = engine();
+    const tags = scope.hasAdTags;
+    let scans = 0, legacy = 0;
+    scope.hasAdTags = text => { scans++; return tags(text); };
+    const previous = scope.processM3U8;
+    scope.processM3U8 = (...args) => { legacy++; return previous(...args); };
+    scope.HasTriggeredPlayerReload = true;
+    const text = playlist(21);
+    assert.equal(await scope.processPlaylist(media, text, scope.fetch), text);
+    assert.deepEqual([scans,legacy], [1,0]);
+    assert.equal(stream.LastSeenAt, scope.Date.now());
+    assert.equal(stream.LastPlayerReload, scope.Date.now());
+    assert.equal(stream.LastCleanNativeM3U8, text);
+    assert.equal(scope.messages.at(-1).key, 'UpdateAdBlockBanner');
+    assert.equal(scope.messages.at(-1).hasAds, false);
+    await scope.processPlaylist(media, text + commercial, scope.fetch);
+    assert.equal(scope.messages.filter(m => m.key === 'MissedAdAlarm').length, 1);
+    scope.LiveTable = false;
+    await scope.processPlaylist(media, text, scope.fetch);
+    assert.equal(legacy, 1);
+});
+
+test('missing numbers on first live playback select fallback before any ad arrives', async () => {
+    const { scope, stream } = engine();
+    const raw = playlist(40).replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/m, '');
+    assert.equal(await scope.processPlaylist(media, raw, scope.fetch), raw);
+    assert.equal(stream.TableDisabled, true);
+    assert.equal(stream.TableLanes, null);
+    assert.equal(stream.LastCleanNativeM3U8, raw);
+    assert.equal(scope.AdSegmentCache.size, 0);
+});
+
 // 39.2.0: the low-quality stream stays active during an optional quality check.
 function autoplayFixture() {
     const context = backupFixture();
@@ -450,7 +483,7 @@ test('no backup reads after a continuous return, and only the active backup may 
 
 test('an existing backup gets time to fill one missing number at the end of a break', () => {
     const { scope, stream, lane } = engine();
-    scope.tableObserve(media, playlist(10), stream);
+    scope.tableObserve(media, scope.tableParse(playlist(10)), stream);
     lane.tailGap = true;
     lane.breakEndedAt = scope.Date.now();
     lane.backup = { playerType: 'mobile_feed' };
@@ -493,9 +526,9 @@ test('per-quality media offsets and MAP discontinuities survive a sliding window
     const { scope, stream } = engine();
     const low = media + '&low=1';
     scope.StreamInfosByUrl[low] = stream;
-    scope.tableObserve(media, playlist(10), stream);
+    scope.tableObserve(media, scope.tableParse(playlist(10)), stream);
     const second = playlist(10).replace('MEDIA-SEQUENCE:10', 'MEDIA-SEQUENCE:110');
-    scope.tableObserve(low, second, stream);
+    scope.tableObserve(low, scope.tableParse(second), stream);
     stream.TableActive = true;
     assert.match(await scope.processPlaylist(low, second, scope.fetch), /MEDIA-SEQUENCE:110\n/);
     const { scope: b, stream: s } = engine();

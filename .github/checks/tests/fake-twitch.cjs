@@ -257,9 +257,10 @@ function fakeTwitch() {
             if (!(state.heldBreak && backup)) state.seq += 1;
             const backupType = backup ? url.pathname.match(/\/backup-([a-z_]+)-/)?.[1] : '';
             const backupAds = state.backupAds && (!state.backupAdsTypes || state.backupAdsTypes.includes(backupType));
-            const body = state.heldBreak && (!backup || state.heldBreak.backups) ? heldMedia({ behind: backup ? state.backupBehind : 0, backup })
+            let body = state.heldBreak && (!backup || state.heldBreak.backups) ? heldMedia({ behind: backup ? state.backupBehind : 0, backup })
                 : backup ? media({ ads: backupAds, behind: state.backupBehind, skewMs: state.backupSkewMs })
                 : media({ ads: state.mainAds, held: state.heldAds, adsFrom: state.mainAdsFrom, adsFirst: state.adsFirst, lookAhead: state.mainLookAhead });
+            if (state.withoutLiveNumbers) body = body.replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/gm, '');
             state.served[url.href] = body;
             if (backup && state.backupDelayMs) await wait(state.backupDelayMs);
             return reply(body);

@@ -160,10 +160,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      the shared delay. Point to LICENSE and retain contributor credits in the metadata.
 //  29. 39.4.0: check ownership on worker errors and deferred repairs. Detach terminated workers and
 //      ignore media events from an inactive player even while its video remains in the document.
+//  30. 39.5.0: dispatch each tracked playlist once. The normal live path shares status, snapshots and
+//      diagnostics with the compatibility path. Select fallback on the first unnumbered live item.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'b531a5e50aef0f3dc091a579f45fcd6f70dc951ce5fd4c80728b2ef5b690158c');
+        'd2bb07fa1514eeba61d6cce83a3caf236a29edae4a6b1c89a34b8c41960a7afb');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
