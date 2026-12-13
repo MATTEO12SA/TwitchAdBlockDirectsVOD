@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      39.2.3
+// @version      39.3.0
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '39.2.3';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '39.3.0';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -5276,9 +5276,11 @@
     // leaves, on live and VOD. The VOD pre-roll is asked by the player, not by this manager: the VOD module handles it.
     const DeclineReason = 'player_size';// a reason from Twitch's own list
     const FastAttempts = 240;// every 500 ms for 2 min (a cold cache can take ~20 s), then every 10 s
-    // Registry name -> { req, scanned, waiting }, or null for a registry that cannot be used.
+    // Keep scans tied to the queue instance. Navigation can replace a registry under the same name.
     const registries = new Map();
     let manager = null;
+    let owner = null;
+    let pending = false;
     let attempts = 0;
     let declinedOnce = false;
     let declineFailed = false;
@@ -5356,21 +5358,32 @@
     // Every webpack registry of the page; one that throws (a wrapped push, a getter) must not stop the others.
     function findInRegistries() {
         for (const key of Object.keys(window)) {
-            if (!/^webpackChunk/.test(key) || registries.has(key)) continue;
+            if (!/^webpackChunk/.test(key)) continue;
             try {
                 const queue = window[key];
+                if (registries.get(key)?.queue === queue) continue;
+                registries.delete(key);
                 const req = queue && typeof queue.push === 'function' ? getWebpackRequire(queue) : null;
-                if (req !== null) registries.set(key, req ? { req, scanned: new Set(), waiting: new Map() } : null);
+                if (req !== null) registries.set(key, { key, queue, req, scanned: new Set(), waiting: new Map() });
             } catch {}
         }
         for (const registry of registries.values()) {
             let found = null;
-            try { found = registry && findManager(registry); } catch {}
-            if (found) return found;
+            try { found = registry.req && window[registry.key] === registry.queue && findManager(registry); } catch {}
+            if (found) {
+                owner = { key: registry.key, queue: registry.queue };
+                return found;
+            }
         }
         return null;
     }
     function declineDisplayAds() {
+        if (owner && window[owner.key] !== owner.queue) {
+            manager = owner = null;
+            pending = declineFailed = false;
+            attempts = 0;
+            shared.state = 'en recherche';
+        }
         if (!manager) {
             attempts++;
             manager = findInRegistries();
@@ -5392,20 +5405,31 @@
             registries.clear();
             if (manager.declineReason) log('Pubs fixes déjà refusées par Twitch (' + manager.declineReason + ')');
         }
-        // Checked again every 5 s: declined already, by this script or by Twitch itself (Turbo), is left as it is.
-        if (manager.declineReason) {
+        // Give a deferred decline one tick to take effect. Never send it twice while waiting.
+        if (manager.declineReason && !pending) {
             shared.state = 'refusées';
+            declineFailed = false;
             return;
         }
         if (declineFailed) return;
-        try { manager.decline(DeclineReason, { sendEvent: false }); } catch {}
+        if (!pending) {
+            try { manager.decline(DeclineReason, { sendEvent: false }); } catch {}
+            if (!manager.declineReason) {
+                pending = true;
+                shared.state = 'refus en attente';
+                return;
+            }
+        }
+        pending = false;
         if (!manager.declineReason) {
             declineFailed = true;
             shared.state = 'refus sans effet';
             log('Le refus des pubs fixes ne prend plus (Twitch a changé) : des pubs fixes peuvent passer (la pub à la pause reste bloquée)', 'warn');
-        } else if (!declinedOnce) {
+            return;
+        }
+        shared.state = 'refusées';
+        if (!declinedOnce) {
             declinedOnce = true;
-            shared.state = 'refusées';
             log('Pubs fixes refusées à la source (dont la pub à la pause)', 'ok');
         } else {
             log('Pubs fixes refusées à nouveau (Twitch avait remis son gestionnaire à zéro)');

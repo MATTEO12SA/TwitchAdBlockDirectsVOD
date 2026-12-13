@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 39.3.0 — 13 décembre 2026
+
+- Une confirmation tardive du refus des pubs fixes ne déclenche plus d’alerte immédiate. La vérification suivante lit le résultat sans répéter la demande.
+- Un registre Webpack remplacé pendant ou après le chargement est examiné à nouveau. Le script respecte toujours un refus déjà présent, notamment pour Turbo.
+
 ## 39.2.3 — 13 décembre 2026
 
 - Lors du retour depuis le 360p, seules les sources avec une meilleure qualité compatible participent à la rotation. Un ancien secours ne peut plus retarder la vérification suivante.

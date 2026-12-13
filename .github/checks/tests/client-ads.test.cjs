@@ -148,6 +148,63 @@ test('client-side ads: the manager is declined once its dependencies are there, 
     assert.equal(r.logs.length, 1);
 });
 
+test('a late display-ad confirmation is checked once and a later reset is handled', () => {
+    const r = clientAdsRealm();
+    const pack = fakeWebpack(managerModules());
+    pack.takeOver();
+    r.window.webpackChunkpage = pack.queue;
+    const F = pack.req('381494').F;
+    F.takes = false;
+    r.run(clientAdsSource);
+    assert.deepEqual(r.logs, []);
+    assert.equal(r.state(), 'refus en attente');
+    F.declineReason = 'player_size';
+    r.tick();
+    assert.equal(r.state(), 'refusées');
+    assert.equal(F.calls.length, 1);
+    F.declineReason = null;
+    F.takes = true;
+    r.tick();
+    assert.equal(F.calls.length, 2);
+    assert.equal(r.state(), 'refusées');
+    assert.equal(r.logs.length, 1);
+});
+
+test('a replacement registry gets a new chance after a failed or successful decline', () => {
+    for (const takes of [false, true]) {
+        const r = clientAdsRealm();
+        const old = fakeWebpack(managerModules());
+        old.takeOver();
+        r.window.webpackChunkpage = old.queue;
+        const F = old.req('381494').F;
+        F.takes = takes;
+        r.run(clientAdsSource);
+        r.tick();
+        const next = fakeWebpack(managerModules());
+        next.takeOver();
+        r.window.webpackChunkpage = next.queue;
+        r.tick();
+        r.tick();
+        assert.equal(F.calls.length, 1);
+        assert.equal(next.req('381494').F.calls.length, 1);
+        assert.equal(r.state(), 'refusées');
+    }
+});
+
+test('replacing a registry during loading releases its stale dependency list', () => {
+    const r = clientAdsRealm();
+    const old = fakeWebpack(managerModules({ needs: '99' }));
+    old.takeOver();
+    r.window.webpackChunkpage = old.queue;
+    r.run(clientAdsSource);
+    const next = fakeWebpack(managerModules());
+    next.takeOver();
+    r.window.webpackChunkpage = next.queue;
+    r.tick();
+    assert.deepEqual(old.ran(), []);
+    assert.equal(r.state(), 'refusées');
+});
+
 test('client-side ads: a decline by Twitch is kept, a decline that does not take is not retried', () => {
     const turbo = clientAdsRealm();
     const pack = fakeWebpack(managerModules());

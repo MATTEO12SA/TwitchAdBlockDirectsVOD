@@ -1,6 +1,6 @@
 # Validation et contribution
 
-## 39.2.3 — Choisir un contrôle
+## 39.3.0 — Choisir un contrôle
 
 Depuis ce dossier, avec Node 22 ou plus récent. Les tests travaillent sur des données locales et un lecteur simulé.
 
@@ -24,7 +24,7 @@ Sous Windows, les tests cherchent aussi Edge et Chrome. Les variables `VAFT_TEST
 
 ### Lire les résultats
 
-- Les 128 tests Node de la 39.2.3 ont réussi en local. Ils couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
+- Les 131 tests Node de la 39.3.0 ont réussi en local. Ils couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
 - Les 239 tests navigateur ont réussi en local. Le nombre varie selon les navigateurs disponibles. Les tests couvrent notamment les requêtes natives, la continuité des segments et la qualité pendant les coupures.
 - Les 24 défauts de l’échantillon ont été détectés. Les 146 transformations produisent des copies syntaxiquement valides. Seul l’audit complet mesure la détection des 146 défauts.
 - Les tests de la 39.2.2 vérifient la remontée vers une résolution intermédiaire, les trous internes et les répétitions de numéros, un changement de flux continu, la lecture unique du contenu et une expiration pendant cette lecture.
