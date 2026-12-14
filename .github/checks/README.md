@@ -1,15 +1,15 @@
 # Validation et contribution
 
-## 39.7.0 — Choisir un contrôle
+## 40.0.0 — Choisir un contrôle
 
 Depuis ce dossier, avec Node 22 ou plus récent. Les tests travaillent sur des données locales et un lecteur simulé.
 
 | Commande | Utilisation |
 |---|---|
-| `npm run test:quick` | Après une modification. Syntaxe, tests Node et 40 défauts volontaires. Environ 25 à 35 s sur le PC de développement. |
+| `npm run test:quick` | Après une modification. Syntaxe, tests Node et 56 défauts volontaires. |
 | `npm run test:browser` | Avant publication, en complément. Lecteur, réseau et moteur dans un navigateur. Environ 3 à 4 min en local. |
 | `npm run test:mutants` | Échantillon seul. Vérifie que chaque défaut provoque deux fois l’échec d’au moins un même test nommé. |
-| `npm run test:mutants:full` | Audit ponctuel des 166 défauts, navigateur inclus. Peut prendre plusieurs heures. |
+| `npm run test:mutants:full` | Audit ponctuel des 152 défauts, navigateur inclus. Peut prendre plusieurs heures. |
 
 Le lancement manuel sur GitHub utilise aussi l’échantillon. Les contrôles automatiques sur `main` et les demandes de fusion gardent la syntaxe, les tests Node et le navigateur.
 
@@ -24,9 +24,10 @@ Sous Windows, les tests cherchent aussi Edge et Chrome. Les variables `VAFT_TEST
 
 ### Lire les résultats
 
-- Les 178 tests Node de la 39.7.0 ont réussi en local. Ils couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
-- Les 258 tests navigateur ont réussi en local. Le nombre varie selon les navigateurs disponibles. Les tests couvrent notamment les requêtes natives, la continuité des segments et la qualité pendant les coupures.
-- Les 40 défauts de l’échantillon ont été détectés. La passe rapide vérifie aussi que chacune des 166 transformations vise toujours le bon passage et produit un script syntaxiquement valide. Seul l’audit complet mesure la détection des 166 défauts.
+- Les 181 tests Node couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
+- Les tests navigateur couvrent notamment les requêtes natives, la continuité des segments et la qualité pendant les coupures. Leur nombre varie selon les navigateurs disponibles.
+- La passe rapide vérifie la détection de 56 défauts et la syntaxe des 152 transformations. Seul l’audit complet mesure la détection des 152 défauts.
+- Dans `stability.test.cjs`, la 40 vérifie les annonces de segments après une coupure, la reprise entre deux qualités, les deux sens de changement de numérotation et le démarrage sur une pub avec des secours dont les dates concordent ou divergent. Une horloge simulée vérifie aussi le nombre de lectures quand une heure de fin de pub périmée reste annoncée.
 - Le groupe A35 exerce la reprise devant un trou, la pause volontaire, le retour de la vidéo après la fin de la coupure et le rechargement si le tampon reste vide. Pour le rejouer seul avec le navigateur configuré, utiliser `node --test --test-name-pattern=A35 tests/page-player.cjs`. Vérifier que les onze cas sont exécutés, dont la reprise spontanée pendant l’attente : retard de 9 ou 20 s, illisible (absent, nul, erreur, illisible au moment de décider) et pause.
 - Depuis la 39.7.0, le faux Twitch écrit le début et la fin des pubs comme les captures du 3 décembre : une coupure et le numéro du direct avant les segments annoncés d’avance. L’ancienne forme reste un cas difficile (`lookAhead: 'unnumbered'`). Chaque correction de la 39.7.0 a un test qui échoue sans elle : reprise après une pub d’ouverture, coupure après un trou sauté (même flux compris), liste brute plus courte, session de secours gardée après une panne passagère, rechargement au changement de moteur, segment annoncé d’avance (MAP et coupure comprises), son après un clic ou une molette, qualité fixée par le script, réglages après un rechargement, contrôle du retard après une reprise spontanée. Les cas de la relecture d’Astra sont repris dans `stability.test.cjs`.
 - Les mêmes lignes de durée et de titre peuvent se répéter. Un test vérifie que les changements de durée, de titre et de balises publicitaires sont respectés, y compris avec des fins de ligne Windows.

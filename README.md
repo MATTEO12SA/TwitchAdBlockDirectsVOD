@@ -2,7 +2,9 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo.
 
-**Version 39.7.0** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.0 en test** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+
+Les liens d’installation ci-dessous donnent la version stable publiée sur `main`.
 
 **[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](#nouveautés) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
@@ -26,9 +28,9 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Le son revient après un rechargement.** Même si tu cliques sur le lecteur ou fais défiler la page pendant l’écran noir. Le volume, la faible latence et le mini-lecteur gardent aussi ton réglage.
-- **Une fin de pub plus propre.** Après une pub au début du direct, la vidéo reprend sans rejouer de vidéo vide. Le lecteur est prévenu à chaque changement de flux.
-- **Des flux de secours mieux gardés.** Un secours qui répond une fois trop lentement n’est plus abandonné tout de suite, ce qui évite souvent une nouvelle pub.
+- **Démarrage pendant une pub.** Quand Twitch ne donne pas les numéros du direct, le script peut retrouver la vidéo de secours grâce à l’heure des segments.
+- **Retour au direct.** Le script vérifie les sources de secours à la fin prévue de leur pub. Il peut reprendre dès le premier segment si Twitch confirme le retour au direct.
+- **Reprise du lecteur.** Après la pub, le script vérifie que la vidéo avance et tente de la relancer avant de recharger le lecteur. Si toutes les sources sont en pub, l’image peut encore rester figée.
 
 [Voir l’historique complet des versions](.github/CHANGELOG.md)
 
@@ -55,14 +57,13 @@ Sur twitch.tv, ouvre la console (**F12**, onglet **Console**), saisis la command
 
 | Ce que tu veux | Ligne à coller |
 |---|---|
-| Désactiver la recherche d’un meilleur secours pendant le 360p avec le moteur à table | `localStorage.setItem('matteo12sa_fullQualityFirst', 'false')` |
-| Revenir au moteur d'avant la 39.0.0 | `localStorage.setItem('matteo12sa_liveTable', 'false')` |
-| Demander un rechargement en fin de pub, y compris avec le moteur à table | `localStorage.setItem('matteo12sa_nativeAdEnd', 'false')` |
+| Désactiver la recherche d’un meilleur secours pendant le 360p | `localStorage.setItem('matteo12sa_fullQualityFirst', 'false')` |
+| Demander un rechargement en fin de pub | `localStorage.setItem('matteo12sa_nativeAdEnd', 'false')` |
 | Laisser Twitch baisser la qualité d'un onglet caché | `localStorage.setItem('matteo12sa_backgroundQuality', 'false')` |
 | Laisser passer la pub qui rétrécit le stream | `localStorage.setItem('matteo12sa_blockShrinkAds', 'false')` |
 | Désactiver le refus des pubs fixes et à la pause | `localStorage.setItem('matteo12sa_blockDisplayAds', 'false')` |
 
-Pour revenir au réglage normal, même chose avec `localStorage.removeItem('…')` et le nom du réglage, par exemple `localStorage.removeItem('matteo12sa_liveTable')`. Les autres réglages, un par correction, sont dans le [journal des versions](.github/CHANGELOG.md).
+Pour revenir au réglage normal, même chose avec `localStorage.removeItem('…')` et le nom du réglage, par exemple `localStorage.removeItem('matteo12sa_fullQualityFirst')`. Les autres réglages, un par correction, sont dans le [journal des versions](.github/CHANGELOG.md).
 
 </details>
 
@@ -73,13 +74,13 @@ Sur Twitch, appuie sur **F12** et ouvre **Console**. Les lignes du script commen
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 39.7.0 chargé` | Le script est actif. |
+| `Twitch Ad Block 40.0.0 chargé` | Le script est actif. |
 | `Pub détectée sur … (mid-roll)` | Twitch envoie une pub. |
 | `Pub bloquée, flux de secours : mobile_feed` | La pub est remplacée par un flux sans pub. |
 | `Fin de la pub (37 s de blocage)` | Le direct normal reprend. |
 | `Retour au direct sans rechargement (retard 1.4 s)` | La pub est finie sans coupure, à 1,4 seconde du direct. |
 | `Rechargement du lecteur (passage en AVC pendant la pub, léger)` | Le lecteur change de format. D’autres motifs peuvent apparaître, par exemple un retard sur le direct ou une erreur du lecteur. |
-| `Numérotation du direct absente, passage au moteur 38.5.0` | Le script a activé le moteur précédent pour cette session. |
+| `Numérotation du direct absente : numéros pris dans la playlist, flux de secours recalés sur l'heure` | Twitch n’a pas numéroté la vidéo : le script la numérote lui-même, sans rechargement. |
 | `Pub en incrustation empêchée sur …` | La pub qui rétrécit le stream est retirée. |
 | `Pubs fixes refusées à la source (dont la pub à la pause)` | Les pubs fixes sont refusées. |
 | `Pub VOD bloquée (…)` | Une pub de rediffusion est filtrée. |

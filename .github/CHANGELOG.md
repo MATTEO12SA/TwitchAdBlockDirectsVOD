@@ -1,5 +1,19 @@
 # Journal des versions
 
+## 40.0.0 — 14 décembre 2026
+
+Version en cours de validation. Un seul moteur gère tous les directs.
+
+- L’ancien moteur, celui de la 38.5.0, est retiré avec ses réglages : `matteo12sa_liveTable`, `matteo12sa_alignBackupSequence`, `matteo12sa_removeBlankedAdMarkers`, `matteo12sa_liveMarkerBreakEnd`, `matteo12sa_earlyAdRelease`, `matteo12sa_skipReloadAfterRelease`, `matteo12sa_noReplayWhileAllAds`, ainsi que les réglages hérités `twitchAdSolutions_reloadPlayerAfterAd`, `reloadCooldownSeconds`, `earlyReloadPollThreshold`, `fastAutoplayFirstTry` et `pinBackupPlayerType`.
+- Quand Twitch ne numérote pas la vidéo du direct, le moteur à table la numérote lui-même, d’après un segment numéroté plus haut ou d’après sa place dans la liste. Il ne change plus de moteur et ne recharge plus le lecteur, comme le faisait la 39.7.0. Si Twitch perd ses numéros puis les retrouve, les mêmes moments gardent les mêmes numéros.
+- Le script peut utiliser les heures des segments dès une ouverture entièrement en pub pour retrouver le direct d’un secours sans numéros. Il écarte les secours sans numéros dont les heures ne correspondent pas.
+- Si un secours numéroté démarre le lecteur, la page peut reprendre sans numéro au même endroit. Quand les numéros Twitch apparaissent, chaque qualité retrouve les valeurs de Twitch et conserve les positions déjà annoncées au lecteur.
+- Un flux de secours qui sort de sa propre pub avec la forme de fin de pub de Twitch (retour au direct, coupure, numéro) est repris dès son premier segment du direct. Avant, il fallait deux segments. Les segments annoncés d’avance et numérotés après cette fin de pub passent au lecteur pendant la coupure. Une annonce placée après le début d’une nouvelle pub (sa balise, `CUE-OUT`, une nouvelle coupure ou une adresse de pub) est traitée comme une pub et reçoit la vidéo vide (relecture d’Astra).
+- Le délai entre deux recherches de secours varie de 1 à 4 secondes selon la fin de pub prévue. Si le direct tarde à revenir, une relance rapide reste possible. Une ancienne date de fin ne suffit plus à provoquer une requête par seconde indéfiniment.
+- Quand un tour ne trouve aucun secours utilisable, la vidéo vide arrive tout de suite. C’est aussi le cas pour les numéros placés avant le premier segment du secours actif. Sans aucun secours disponible, par exemple si Twitch refuse les jetons, un lecteur bloqué peut encore être rechargé.
+- Chaque fin de pub passe par le contrôle de la page, même après de la vidéo vide. Dans ce cas, le lecteur garde sa place. Si le lecteur a déjà sauté un trou pendant la pub, le contrôle attend 3 secondes après ce saut avant de recharger un lecteur encore bloqué.
+- Une qualité reprise après plus de 6 secondes repart de la fenêtre la plus récente. Elle ne rejoue plus des moments déjà vus avant d’attendre devant un trou.
+
 ## 39.7.0 — 14 décembre 2026
 
 Corrections issues de la relecture complète de la 39.6.0.

@@ -123,21 +123,18 @@ test('a finished ad still listed before two live segments does not discard a cle
     assert.ok(lane.rows.get(41)?.backup);
 });
 
-// 39.2.1: verify effects of filtering, not just the input labels.
-for (const table of [true, false]) {
-    test('no unsolicited opening-ad segment read, table=' + table, async () => {
-        const { scope } = engine();
-        scope.LiveTable = table;
-        scope.tablePollBackup = () => {};
-        scope.BackupPlayerTypes = [];
-        scope.PreferLowQualityBackup = false;
-        const reads = [];
-        scope.fetch = async url => { reads.push(url); return new Response(''); };
-        const text = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n' + adTag + commercial;
-        await scope.processPlaylist(media, text, scope.fetch);
-        assert.deepEqual(reads, []);
-    });
-}
+// 39.2.1: verify effects of filtering, not just the input labels. (40.0.0: one engine, the table; 39.x also ran the 38.5.0 one.)
+test('no unsolicited opening-ad segment read', async () => {
+    const { scope } = engine();
+    scope.tablePollBackup = () => {};
+    scope.BackupPlayerTypes = [];
+    scope.PreferLowQualityBackup = false;
+    const reads = [];
+    scope.fetch = async url => { reads.push(url); return new Response(''); };
+    const text = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n' + adTag + commercial;
+    await scope.processPlaylist(media, text, scope.fetch);
+    assert.deepEqual(reads, []);
+});
 
 test('CUE-OUT and CUE-IN override a misleading live title and restore the following live numbers', () => {
     const { scope, lane } = engine();
@@ -254,95 +251,32 @@ test('the live table avoids building verbose output when debug is off', async ()
     assert.equal(lines.filter(line => line.includes('[AD DEBUG] Live table ')).length, 1);
 });
 
-test('a protected unmarked segment does not spend the missed-ad alert for a real leak', async () => {
+// 40.0.0: the second half (a real leak through the compatibility engine) went with that engine.
+test('a protected unmarked segment does not spend the missed-ad alert', async () => {
     const { scope, stream } = engine();
     stream.TableActive = true;
     const unknown = playlist(10) + commercial;
     await scope.processPlaylist(media, unknown, scope.fetch);
     assert.ok(scope.AdSegmentCache.has('https://fixture.invalid/ad.ts'));
-    const alarms = () => scope.messages.filter(m => m.key === 'MissedAdAlarm').length;
-    assert.equal(alarms(), 0);
-    scope.LiveTable = false;
-    const raw = playlist(15) + commercial.replace('ad.ts', 'another-ad.ts');
-    assert.equal(await scope.processPlaylist(media, raw, scope.fetch), raw);
-    assert.equal(alarms(), 1);
+    assert.equal(scope.messages.filter(m => m.key === 'MissedAdAlarm').length, 0);
 });
 
-for (const fault of ['html', 'empty', 'ended', 'missing URL', 'missing segment', 'unmarked ad']) {
-    test('compatibility mode skips a broken first backup: ' + fault, async () => {
-        const { scope, stream } = engine();
-        stream.TableDisabled = true;
-        scope.BackupPlayerTypes = ['mobile_feed','site'];
-        scope.PreferLowQualityBackup = false;
-        scope.getAccessToken = async () => new Response(null, {status:403});
-        const list = playlist(40).replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/m,'');
-        const marked = list + adTag + commercial;
-        const bodies = { html: '<html>unavailable</html>', empty: '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:40\n',
-            ended: list + '#EXT-X-ENDLIST\n', 'missing segment': '#EXTM3U\n#EXTINF:2,live\n#EXT-X-TWITCH-PREFETCH:hint\n',
-            'unmarked ad': list + commercial };
-        for (const type of scope.BackupPlayerTypes) {
-            stream.BackupEncodingsM3U8Cache[type] = '#EXTM3U\n' +
-                (fault === 'missing URL' && type === 'mobile_feed' ? '' : variant('1920x1080',60,'https://fixture.invalid/'+type));
-            stream.BackupSessionStartedAt[type] = scope.Date.now();
-        }
-        const requests = [];
-        const out = await scope.processPlaylist(media, marked, async url => {
-            requests.push(url);
-            return new Response(url === 'https://fixture.invalid/site' ? list : bodies[fault]);
-        });
-        assert.ok(!requests.includes(null), 'no request for a null URL');
-        assert.equal(stream.ActiveBackupPlayerType,'site');
-        assert.ok(out.includes('/42.ts'));
-        assert.doesNotMatch(out, /ad\.ts|<html>|ENDLIST/);
-    });
-}
-
-test('compatibility mode does not pin an unmarked ad as a clean last resort', async () => {
-    const { scope, stream } = engine();
-    scope.LiveTable = false;
-    scope.BackupPlayerTypes = ['site'];
-    scope.PreferLowQualityBackup = false;
-    scope.getAccessToken = async () => new Response(null, {status:403});
-    stream.BackupEncodingsM3U8Cache.site = '#EXTM3U\n' + variant('1920x1080',60,media);
-    stream.BackupSessionStartedAt.site = scope.Date.now();
-    const list = playlist(40).replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/m,'');
-    await scope.processPlaylist(media, list + adTag + commercial, async () => new Response(list + commercial));
-    assert.equal(stream.ActiveBackupPlayerType, 'site');
-    assert.notEqual(stream.PinnedBackupPlayerType, 'site');
-    assert.ok(scope.AdSegmentCache.has('https://fixture.invalid/ad.ts'));
-});
-
-test('normal live playback checks markers once without running the fallback engine', async () => {
+// 40.0.0: the compatibility engine (38.5.0) and its tests are gone: one engine, the table.
+test('normal live playback checks markers once', async () => {
     const { scope, stream } = engine();
     const tags = scope.hasAdTags;
-    let scans = 0, legacy = 0;
+    let scans = 0;
     scope.hasAdTags = text => { scans++; return tags(text); };
-    const previous = scope.processM3U8;
-    scope.processM3U8 = (...args) => { legacy++; return previous(...args); };
     scope.HasTriggeredPlayerReload = true;
     const text = playlist(21);
     assert.equal(await scope.processPlaylist(media, text, scope.fetch), text);
-    assert.deepEqual([scans,legacy], [1,0]);
+    assert.equal(scans, 1);
     assert.equal(stream.LastSeenAt, scope.Date.now());
     assert.equal(stream.LastPlayerReload, scope.Date.now());
-    assert.equal(stream.LastCleanNativeM3U8, text);
     assert.equal(scope.messages.at(-1).key, 'UpdateAdBlockBanner');
     assert.equal(scope.messages.at(-1).hasAds, false);
     await scope.processPlaylist(media, text + commercial, scope.fetch);
     assert.equal(scope.messages.filter(m => m.key === 'MissedAdAlarm').length, 1);
-    scope.LiveTable = false;
-    await scope.processPlaylist(media, text, scope.fetch);
-    assert.equal(legacy, 1);
-});
-
-test('missing numbers on first live playback select fallback before any ad arrives', async () => {
-    const { scope, stream } = engine();
-    const raw = playlist(40).replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/m, '');
-    assert.equal(await scope.processPlaylist(media, raw, scope.fetch), raw);
-    assert.equal(stream.TableDisabled, true);
-    assert.equal(stream.TableLanes, null);
-    assert.equal(stream.LastCleanNativeM3U8, raw);
-    assert.equal(scope.AdSegmentCache.size, 0);
 });
 
 // 39.2.0: the low-quality stream stays active during an optional quality check.
@@ -538,13 +472,12 @@ test('an unsuitable higher-quality answer never displaces a working low backup',
 });
 
 test('a late quality answer cannot revive a previous break or replace a new session', async () => {
-    for (const mode of ['end', 'generation', 'cache', 'fallback', 'retired', 'newer low']) {
+    for (const mode of ['end', 'generation', 'cache', 'retired', 'newer low']) {
         const { scope, stream, lane, low } = autoplayFixture();
         const read = async () => {
             if (mode === 'end') lane.breakActive = false;
             if (mode === 'generation') lane.generation++;
             if (mode === 'cache') stream.BackupEncodingsM3U8Cache.mobile_feed = null;
-            if (mode === 'fallback') stream.TableDisabled = true;
             if (mode === 'retired') stream.Retired = true;
             if (mode === 'newer low') low.lastLive = 48;
             return new Response(playlist(42));
@@ -556,10 +489,11 @@ test('a late quality answer cannot revive a previous break or replace a new sess
     }
 });
 
-test('fallback warm-up ignores retired streams and late tokens after a break starts', async () => {
+// 40.0.0: one engine. A token that comes after the break started opens its session for the break (the break shares the
+// warm-up's request, see openBackupSession); the next type is left to the break. The 38.5.0 engine dropped it.
+test('warm-up ignores retired streams; a token arriving after a break started opens its session for the break', async () => {
     for (const mode of ['retired', 'break']) {
         const { scope, stream } = engine();
-        stream.TableDisabled = true;
         scope.WarmBackupTypes = ['mobile_feed','site'];
         let release, tokens = 0, masters = 0;
         scope.getAccessToken = async () => {
@@ -575,16 +509,15 @@ test('fallback warm-up ignores retired streams and late tokens after a break sta
         else stream.IsShowingAd = true;
         release(Response.json({ streamPlaybackAccessToken: { value: 'sample', signature: 'sample' } }));
         await pending;
-        assert.deepEqual([tokens,masters,stream.BackupOpening.size], [1,0,0],mode);
-        assert.ok(!stream.BackupEncodingsM3U8Cache.mobile_feed);
+        assert.deepEqual([tokens,masters,stream.BackupOpening.size], mode === 'break' ? [1,1,0] : [1,0,0], mode);
+        assert.equal(!!stream.BackupEncodingsM3U8Cache.mobile_feed, mode === 'break', mode);
         assert.equal(stream.WarmBackupBusy,false);
     }
 });
 
-test('both engines discard an HTML master and can retry after the refresh interval', async () => {
-    for (const table of [true,false]) {
+test('warm-up discards an HTML master and can retry after the refresh interval', async () => {
+    {
         const { scope, stream } = engine();
-        scope.LiveTable = table;
         scope.WarmBackupTypes = ['site'];
         scope.getAccessToken = async () => Response.json({ streamPlaybackAccessToken:{ value:'test',signature:'test' } });
         const warm = scope.keepBackupsReady;
@@ -593,14 +526,13 @@ test('both engines discard an HTML master and can retry after the refresh interv
         scope.advance(scope.WarmBackupCheckMs + 1);
         const ok = '#EXTM3U\n' + variant('1920x1080',60,media);
         await warm(stream, async () => new Response(ok));
-        assert.equal(stream.BackupEncodingsM3U8Cache.site,ok, 'liveTable=' + table);
+        assert.equal(stream.BackupEncodingsM3U8Cache.site,ok);
     }
 });
 
-test('warm-up reads just the master and only refreshes expired sessions in both modes', async () => {
-    for (const table of [true,false]) {
+test('warm-up reads just the master and only refreshes expired sessions', async () => {
+    {
         const { scope, stream } = engine();
-        scope.LiveTable = table;
         scope.WarmBackupTypes = ['site'];
         let tokens = 0, requests = 0;
         scope.getAccessToken = async () => {
@@ -838,8 +770,7 @@ test('URL and Request, query strings, and a failed cached-variant check do not b
     const response = await scope.fetch(new Request(media, { headers: { 'X-Fixture': 'test' } }));
     assert.doesNotMatch(await response.text(), /twitch-maf-ad/);
     scope.AdSegmentCache.set(media, 1);
-    for (const url of [new URL(media), new Request(media)]) await scope.fetch(url);
-    assert.equal(scope.BlankSegmentsServed, 2);
+    for (const url of [new URL(media), new Request(media)]) assert.equal((await scope.fetch(url)).headers.get('content-type'), 'video/mp4', 'blank video');
     assert.equal(reads, 2);
 });
 
@@ -977,23 +908,6 @@ test('a valid answer with an ad between two failures: they are not in a row, the
     assert.ok(reads >= 4, 'read again after the second failure');
     assert.equal(tokens, 0, 'no new session');
     assert.equal(lane.backup?.playerType, 'mobile_feed');
-});
-
-test('numbering lost once the table has served the player: one reload with the switch to the 38.5.0 engine, none before', async () => {
-    const raw = n => playlist(n).replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/m, '');
-    const before = engine();
-    await before.scope.processPlaylist(media, raw(40), before.scope.fetch);
-    assert.equal(before.stream.TableDisabled, true);
-    assert.deepEqual(before.scope.messages.filter(m => m.key === 'ReloadPlayer'), [], 'nothing served by the table yet');
-    const { scope, stream, lane } = engine();
-    stream.TableActive = true;
-    lane.servedTo = 41;
-    lane.lastText = '#EXTM3U\n';
-    assert.equal(await scope.processPlaylist(media, raw(42), scope.fetch), raw(42));
-    assert.equal(stream.TableDisabled, true);
-    assert.deepEqual(scope.messages.filter(m => m.key === 'ReloadPlayer').map(m => m.kind), ['engine-switch']);
-    await scope.processPlaylist(media, raw(43), scope.fetch);
-    assert.equal(scope.messages.filter(m => m.key === 'ReloadPlayer').length, 1, 'once');
 });
 
 test('a number announced ahead keeps the very segment announced after a switch between backups', () => {
@@ -1138,3 +1052,319 @@ for (const between of [true, false]) {
         }
     });
 }
+
+// 40.0.0: a quality the player comes back to after reading another one (Twitch, 14 Dec 2026: 480p during the ad, 720p after).
+test('a quality the player comes back to after a while starts at the newest window, not at its old one', () => {
+    const { scope, stream, lane } = engine();
+    lane.offset = lane.mainK = 1000;
+    lane.discSeq = 0;
+    lane.mainSeenAt = scope.Date.now();
+    scope.tableAbsorb(lane, scope.tableParse(numbered(1100, [100, 101, 102], 'q-')), 'main');
+    assert.deepEqual(domains(scope.tableServe(stream, lane, scope.Date.now(), false).text).map(([u]) => u), ['q-100.ts', 'q-101.ts', 'q-102.ts']);
+    // 20 s on another quality; a break is on and a backup search runs, so a hole would be waited for.
+    scope.advance(20000);
+    lane.mainSeenAt = scope.Date.now();
+    lane.breakActive = lane.backupPolling = true;
+    scope.tableAbsorb(lane, scope.tableParse(numbered(1110, [110, 111, 112], 'q-')), 'main');
+    const text = scope.tableServe(stream, lane, scope.Date.now(), false).text;
+    assert.deepEqual(domains(text).map(([u]) => u), ['q-110.ts', 'q-111.ts', 'q-112.ts']);
+    assert.equal(sequenceOf(text), 1110);
+});
+
+// 40.0.0: a backup in Twitch's own end-of-ad shape (after its last ad: the source live again, a cut, the live number, then
+// live video) is past its ad, even with one live segment listed: its next numbers come on its next read. The same lone
+// live segment without that shape stays an ad (39.6.0's prudence).
+test('a backup in Twitch\'s end-of-ad shape is usable from its first live segment, a lone live segment without it is not', () => {
+    const { scope } = engine();
+    const ad = '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad.ts\n';
+    const head = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1008\n' + adTag + ad + ad + ad + ad;
+    const shaped = head + '#EXT-X-DATERANGE:ID="source-1",CLASS="twitch-stream-source",START-DATE="2026-12-14T00:00:10Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"\n' +
+        '#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:1012\n#EXTINF:2,live\nhttps://fixture.invalid/1012.ts\n' +
+        '#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/1013.ts\n';
+    const parsed = scope.tableParse(shaped);
+    assert.equal(scope.tableBackupHasAd(parsed), false, 'past its ad');
+    assert.equal(parsed.lastLive.n, 1012);
+    const lone = head + '#EXT-X-TWITCH-LIVE-SEQUENCE:1012\n#EXTINF:2,live\nhttps://fixture.invalid/1012.ts\n';
+    assert.equal(scope.tableBackupHasAd(scope.tableParse(lone)), true, 'no end-of-ad shape: still an ad');
+    const noCut = head + '#EXT-X-DATERANGE:ID="source-1",CLASS="twitch-stream-source",START-DATE="2026-12-14T00:00:10Z",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"\n' +
+        '#EXT-X-TWITCH-LIVE-SEQUENCE:1012\n#EXTINF:2,live\nhttps://fixture.invalid/1012.ts\n';
+    assert.equal(scope.tableBackupHasAd(scope.tableParse(noCut)), true, 'no cut: still an ad');
+    const adAfter = shaped.replace('#EXT-X-TWITCH-PREFETCH', ad + '#EXT-X-TWITCH-PREFETCH');
+    assert.equal(scope.tableBackupHasAd(scope.tableParse(adAfter)), true, 'an ad segment after the live one: an ad again');
+});
+
+// 40.0.0: one engine. A live segment Twitch does not number gets its number in the table itself: in line with the numbered
+// segments of the same playlist (MEDIA-SEQUENCE counts ads and live in line), or, in a playlist without any of Twitch's
+// numbers, its MEDIA-SEQUENCE position; a backup numbered otherwise is moved onto the page's numbers by its dates. A live
+// segment is never taken for an ad.
+const t0 = Date.parse('2026-12-14T00:00:00Z');
+// A playlist without Twitch's numbers: MEDIA-SEQUENCE ms, segments at moments first.., an ad at index adAt.
+const sessionList = (ms, first, count, adAt = -1) => '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:' + ms + '\n' + Array.from({ length: count }, (_, k) =>
+    '#EXT-X-PROGRAM-DATE-TIME:' + new Date(t0 + (first + k) * 2000).toISOString() + '\n' +
+    (k === adAt ? '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad-' : '#EXTINF:2,live\nhttps://fixture.invalid/live-') + (first + k) + '.ts\n').join('');
+// The same moments with Twitch's numbers: live number = moment + shift.
+const twitchList = (ms, first, count, shift) => sessionList(ms, first, count).replace('\n#EXT-X-PROGRAM-DATE-TIME', '\n#EXT-X-TWITCH-LIVE-SEQUENCE:' + (first + shift) + '\n#EXT-X-PROGRAM-DATE-TIME');
+
+test('Twitch numbering first appears after startup: keep media positions and publish the Twitch number for the window', async () => {
+    const { scope, stream, lane } = engine();
+    stream.TableActive = true;
+    const poll = text => scope.processPlaylist(media, text, scope.fetch);
+    const first = await poll(sessionList(300, 14, 3));
+    assert.doesNotMatch(first, /TWITCH-LIVE-SEQUENCE/);
+    for (const ms of [301, 302, 315]) {
+        const out = await poll(twitchList(ms, ms - 286, 4, 7000));
+        const firstMoment = Number(out.match(/live-(\d+)\.ts/)[1]);
+        assert.equal(sequenceOf(out), 286 + firstMoment);
+        assert.equal(Number(out.match(/TWITCH-LIVE-SEQUENCE:(\d+)/)[1]), 7000 + firstMoment);
+    }
+    assert.equal(lane.rows.get(318)?.main?.url, 'https://fixture.invalid/live-32.ts');
+    assert.ok(!scope.messages.some(m => m.key === 'ReloadPlayer'));
+});
+
+test('a numbered backup opens first, then the page returns without Twitch numbers', async () => {
+    const { scope, stream, lane } = backupFixture();
+    scope.setTimeout = () => {};
+    const opening = sessionList(100, 20, 2).replaceAll(',live\n', ',Amazon|fixture\n').replaceAll('/live-', '/ad-') + adTag;
+    const first = await scope.processPlaylist(media, opening, async () => new Response(twitchList(800, 20, 2, 7000)));
+    assert.match(first, /TWITCH-LIVE-SEQUENCE:7020\n/);
+    assert.equal(sequenceOf(first), 100);
+    const back = await scope.processPlaylist(media, sessionList(102, 22, 3), scope.fetch);
+    assert.match(back, /live-24\.ts/);
+    assert.doesNotMatch(back, /TWITCH-LIVE-SEQUENCE/);
+    assert.equal(lane.rows.get(7024)?.main?.url, 'https://fixture.invalid/live-24.ts');
+    const numberedAgain = await scope.processPlaylist(media, twitchList(104, 24, 4, 7000), scope.fetch);
+    assert.match(numberedAgain, /TWITCH-LIVE-SEQUENCE:7020\n/);
+    assert.match(numberedAgain, /live-27\.ts/);
+    // The usual end-of-break check is expected. No forced reload or codec switch.
+    assert.deepEqual(scope.messages.filter(m => m.key === 'ReloadPlayer').map(m => m.kind), ['post-ad']);
+});
+
+test('qualities first read on different sides of a numbering change agree on Twitch and media positions', async () => {
+    const { scope, stream } = engine();
+    const other = media + '&low=1';
+    scope.StreamInfosByUrl[other] = stream;
+    stream.Urls[other] = { ...stream.Urls[media], Resolution: '640x360' };
+    stream.TableActive = true;
+    await scope.processPlaylist(media, sessionList(300, 14, 3), scope.fetch);
+    for (const url of [other, media, other]) {
+        const out = await scope.processPlaylist(url, twitchList(301, 15, 4, 7000), scope.fetch);
+        const moment = Number(out.match(/live-(\d+)\.ts/)[1]);
+        assert.equal(sequenceOf(out), 286 + moment);
+        assert.equal(Number(out.match(/TWITCH-LIVE-SEQUENCE:(\d+)/)[1]), 7000 + moment);
+    }
+});
+
+test('a stale end estimate does not keep polling a backup every second after its ad', async () => {
+    const { scope, stream, lane } = backupFixture();
+    scope.BackupPlayerTypes = ['mobile_feed'];
+    const start = scope.Date.now();
+    const reads = [];
+    // At t=0 the ad ends in 0.5 s, then allow 2.5 s for live segments. The next answer still lists that old ad.
+    const old = adTag.replace('ID=', 'START-DATE="' + new Date(start - 9500).toISOString() + '",DURATION=10,ID=');
+    await scope.tablePollBackup(stream, lane, async () => {
+        reads.push(scope.Date.now() - start);
+        return new Response('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n' + old + commercial);
+    });
+    // One fast retry if the first live playlist is late, then normal polling.
+    assert.deepEqual(reads, [0, 3000, 4000, 8000]);
+});
+
+test('cold ad-only opening: a dated unnumbered backup can supply the very first playlist', async () => {
+    const { scope, stream, lane } = backupFixture();
+    // Both streams have moments 20 and 21 at unrelated session positions. The first backup has unrelated dates.
+    const opening = sessionList(100, 20, 2).replaceAll(',live\n', ',Amazon|fixture\n').replaceAll('/live-', '/ad-') + adTag;
+    const reads = [];
+    scope.setTimeout = () => {}; // hold further polls, opening must resolve on the second answer
+    const text = await scope.processPlaylist(media, opening, async url => {
+        reads.push(url);
+        return new Response(url === 'mobile_feed' ? sessionList(500, 60, 2) : sessionList(800, 18, 5));
+    });
+    assert.deepEqual(reads, ['mobile_feed', 'site']);
+    assert.equal(lane.backup?.playerType, 'site');
+    assert.equal(sequenceOf(text), 100);
+    assert.deepEqual(domains(text).map(([url]) => url), ['live-20.ts', 'live-21.ts']);
+    assert.doesNotMatch(text, /TWITCH-LIVE-SEQUENCE/);
+    assert.equal(stream.TableBackupNumbers, 2);
+    assert.ok(scope.AdSegmentCache.has('https://fixture.invalid/ad-20.ts'));
+    const back = await scope.processPlaylist(media, twitchList(102, 22, 3, 7000), scope.fetch);
+    assert.match(back, /live-24\.ts/);
+    assert.doesNotMatch(back, /ad-\d+\.ts/);
+    assert.equal(sequenceOf(back), 100);
+    assert.match(back, /TWITCH-LIVE-SEQUENCE:7020\n/);
+});
+
+test('a live segment without its number gets the in-line one, ad or cut before it', () => {
+    const { scope } = engine();
+    const live = n => '#EXTINF:2,live\nhttps://fixture.invalid/' + n + '.ts\n';
+    const ad = '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad.ts\n';
+    const p = scope.tableParse('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n#EXT-X-TWITCH-LIVE-SEQUENCE:40\n' + live(40) + ad + '#EXT-X-DISCONTINUITY\n' + live(42) +
+        '#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/43.ts\n');
+    assert.deepEqual(Array.from(p.items, i => i.n), [40, null, 42, 43]);
+    assert.equal(p.unnumberedLive, false);
+    assert.equal(p.sessionNumbers, false);
+    assert.equal(p.lastLive.n, 42);
+});
+
+test('a playlist without any of Twitch\'s numbers is numbered by its MEDIA-SEQUENCE position, ads in line', () => {
+    const { scope } = engine();
+    const page = scope.tableParse(sessionList(500, 10, 4, 2) + '#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/live-14.ts\n');
+    assert.deepEqual(Array.from(page.items, i => i.n), [500, 501, null, 503, 504]);
+    assert.equal(page.unnumberedLive, false);
+    assert.equal(page.sessionNumbers, true);
+});
+
+test('a backup numbered by its own session is moved onto the page\'s numbers by date, in a break', async () => {
+    const { scope, stream, lane } = backupFixture();
+    // The page: Twitch's numbers (moment + 7000), then the ad from moment 20.
+    await scope.processPlaylist(media, twitchList(300, 14, 6, 7000), scope.fetch);
+    lane.mainEdge = 7023;
+    await scope.tablePollBackup(stream, lane, async url => new Response(sessionList(9, 18, 6)));
+    assert.equal(lane.backup?.playerType, 'mobile_feed');
+    assert.equal(lane.rows.get(7023)?.backup?.url, 'https://fixture.invalid/live-23.ts');
+    assert.equal(lane.rows.get(7018)?.backup?.url, 'https://fixture.invalid/live-18.ts');
+    assert.ok(![...lane.rows.keys()].some(n => n < 7000), 'no backup row left in its own numbers');
+});
+
+test('a backup whose dates match nothing the page listed is not used', async () => {
+    const { scope, stream, lane } = backupFixture();
+    await scope.processPlaylist(media, twitchList(300, 14, 6, 7000), scope.fetch);
+    lane.mainEdge = 7023;
+    scope.BackupPlayerTypes = ['mobile_feed'];
+    // Its own numbers above the page's: taken as they are, they would raise the table's top far past the stream.
+    await scope.tablePollBackup(stream, lane, async () => new Response(sessionList(90000, 400, 6)));
+    assert.ok(![...lane.rows.values()].some(row => row.backup), 'nothing taken from it');
+    assert.equal(lane.top, 7019);
+});
+
+test('the page losing Twitch\'s numbers, then getting them back: the numbers go on, no switch and no reload', async () => {
+    const { scope, stream, lane } = engine();
+    stream.TableActive = true;
+    const out1 = await scope.processPlaylist(media, twitchList(300, 14, 3, 7000), scope.fetch);
+    assert.match(out1, /#EXT-X-MEDIA-SEQUENCE:300\n/);
+    // Lost: MEDIA-SEQUENCE 301 is moment 15, number 7015 as before.
+    const lost = scope.tableParse(sessionList(301, 15, 4));
+    const out2 = await scope.processPlaylist(media, sessionList(301, 15, 4), scope.fetch);
+    assert.equal(lost.sessionNumbers, true);
+    assert.equal(lane.rows.get(7018)?.main?.url, 'https://fixture.invalid/live-18.ts');
+    assert.match(out2, /live-18\.ts\n?$/);
+    // The player gets Twitch's live number only when the page has it.
+    assert.match(out1, /#EXT-X-TWITCH-LIVE-SEQUENCE:7014\n/);
+    assert.doesNotMatch(out2, /TWITCH-LIVE-SEQUENCE/);
+    // Back: Twitch's numbers again, the same moments the same numbers.
+    const out3 = await scope.processPlaylist(media, twitchList(303, 17, 4, 7000), scope.fetch);
+    assert.match(out3, /#EXT-X-TWITCH-LIVE-SEQUENCE:\d+\n/);
+    assert.equal(lane.numberShift, 0);
+    assert.equal(lane.rows.get(7020)?.main?.url, 'https://fixture.invalid/live-20.ts');
+    assert.equal(stream.TableLanes?.[media], lane, 'the same lane all along');
+    assert.equal(scope.messages.filter(m => m.key === 'ReloadPlayer').length, 0);
+});
+
+test('a live segment that cannot be numbered is never blanked as an ad', () => {
+    const { scope, lane } = engine();
+    // A live segment before any numbered one, in a numbered playlist: no reference in line.
+    const p = scope.tableParse('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:2,live\nhttps://fixture.invalid/x.ts\n' +
+        '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad.ts\n#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:9\n#EXTINF:2,live\nhttps://fixture.invalid/9.ts\n');
+    assert.deepEqual(Array.from(p.items, i => i.n), [null, null, 9]);
+    scope.tableAbsorbBlanks(lane, p, scope.Date.now());
+    assert.equal(scope.AdSegmentCache.has('https://fixture.invalid/x.ts'), false);
+    assert.equal(scope.AdSegmentCache.has('https://fixture.invalid/ad.ts'), true);
+    // Without MEDIA-SEQUENCE nothing has a position: still never a live segment.
+    const bare = scope.tableParse('#EXTM3U\n#EXTINF:2,live\nhttps://fixture.invalid/y.ts\n#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad2.ts\n');
+    scope.tableAbsorbBlanks(lane, bare, scope.Date.now());
+    assert.equal(scope.AdSegmentCache.has('https://fixture.invalid/y.ts'), false);
+    assert.equal(scope.AdSegmentCache.has('https://fixture.invalid/ad2.ts'), true);
+});
+
+test('a stream without Twitch numbers is served by the table, with no switch of engine and no reload', async () => {
+    const { scope, stream } = engine();
+    scope.tablePollBackup = () => {};
+    scope.BackupPlayerTypes = [];
+    const raw = sessionList(40, 40, 3);
+    assert.equal(await scope.processPlaylist(media, raw, scope.fetch), raw);
+    assert.equal(typeof stream.TableLanes?.[media]?.mainK, 'number', 'observed by the table');
+    const out = await scope.processPlaylist(media, sessionList(41, 41, 2, 1) + '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad"\n', scope.fetch);
+    assert.doesNotMatch(out, /ad-42\.ts/, 'the ad never reaches the player');
+    assert.match(out, /live-41\.ts/);
+    assert.ok(!scope.messages.some(m => m.key === 'ReloadPlayer'), 'no reload');
+});
+
+// Astra's review of 40.0.0 (14 Dec 2026): the look-ahead after Twitch's end of an ad is the live stream's only while
+// nothing announces a new ad before it.
+const endOfAd = (signal, hint) => {
+    const at = k => '#EXT-X-PROGRAM-DATE-TIME:' + new Date(t0 + k * 2000).toISOString() + '\n';
+    return '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:103\n' +
+        '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="' + new Date(t0 + 203 * 2000).toISOString() + '",DURATION=6\n' +
+        [203, 204, 205].map(k => at(k) + '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad-' + k + '.ts\n').join('') +
+        '#EXT-X-DATERANGE:ID="source-1",CLASS="twitch-stream-source",START-DATE="' + new Date(t0 + 206 * 2000).toISOString() + '",X-TV-TWITCH-STREAM-SOURCE="live"\n' +
+        '#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:206\n' + signal + '#EXT-X-TWITCH-PREFETCH:' + hint + '\n';
+};
+async function endOfAdServed(signal, hint) {
+    const { scope, stream, lane } = engine();
+    scope.tablePollBackup = () => {};
+    scope.BackupPlayerTypes = [];
+    await scope.processPlaylist(media, twitchList(100, 200, 3, 0), scope.fetch);
+    scope.advance(2000);
+    await scope.processPlaylist(media, twitchList(101, 201, 2, 0) + '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="' +
+        new Date(t0 + 203 * 2000).toISOString() + '",DURATION=6\n#EXT-X-DISCONTINUITY\n#EXT-X-PROGRAM-DATE-TIME:' + new Date(t0 + 203 * 2000).toISOString() +
+        '\n#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad-203.ts\n', scope.fetch);
+    assert.equal(stream.IsShowingAd, true, 'the break is on');
+    scope.advance(2000);
+    const out = await scope.processPlaylist(media, endOfAd(signal, hint), scope.fetch);
+    return { scope, lane, out };
+}
+
+test('the look-ahead after Twitch\'s end of an ad reaches the player during the break (the witness of the next test)', async () => {
+    const live = 'https://fixture.invalid/live-206.ts';
+    const { scope, lane, out } = await endOfAdServed('', live);
+    assert.equal(lane.hints.get(206)?.main?.url, live);
+    assert.match(out, /#EXT-X-TWITCH-PREFETCH:https:\/\/fixture\.invalid\/live-206\.ts/, out);
+    assert.equal(scope.AdSegmentCache.has(live), false);
+});
+
+test('a look-ahead after Twitch\'s end of an ad is no longer the live stream\'s once a new ad, a cue, a cut or an ad address comes before it', async () => {
+    const stitched = '#EXT-X-DATERANGE:ID="stitched-ad-2",CLASS="twitch-stitched-ad",START-DATE="' + new Date(t0 + 206 * 2000).toISOString() + '",DURATION=30\n';
+    for (const [what, signal, hint] of [
+        ['a new stitched ad', stitched, 'https://fixture.invalid/ad-206.ts'],
+        ['a cue', '#EXT-X-CUE-OUT:30\n', 'https://fixture.invalid/ad-206.ts'],
+        ['a second cut', '#EXT-X-DISCONTINUITY\n', 'https://fixture.invalid/ad-206.ts'],
+        ['an ad address', '', 'https://fixture.invalid/adsquared/206.ts']]) {
+        const { scope, lane, out } = await endOfAdServed(signal, hint);
+        assert.equal(lane.hints.get(206), undefined, what + ': taken as live 206');
+        // Whichever playlist the player gets (the table's, or the raw one when the table has nothing), it is blanked.
+        assert.ok(scope.AdSegmentCache.has(hint), what + ': not blanked\n' + out);
+        // Read on its own, the playlist does not end in Twitch's end of an ad.
+        const parsed = scope.tableParse(endOfAd(signal, hint));
+        const item = parsed.items.at(-1);
+        assert.deepEqual([item.n, item.confirmed, item.afterLiveMark], [null, false, false], what);
+    }
+});
+
+test('a stream without Twitch numbers that opens on an ad: blank video for the ad, then the live stream, no reload', async () => {
+    const { scope, stream } = engine();
+    scope.tablePollBackup = () => {};
+    scope.BackupPlayerTypes = [];
+    const ad = '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="' + new Date(t0 + 60 * 2000).toISOString() + '",DURATION=6\n';
+    const ads = (ms, first, count, live = 0) => sessionList(ms, first, count + live, -1).split('#EXT-X-PROGRAM-DATE-TIME').map((part, k) =>
+        k > 0 && k <= count ? part.replace('#EXTINF:2,live\nhttps://fixture.invalid/live-', '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad-') : part).join('#EXT-X-PROGRAM-DATE-TIME') + ad;
+    const outs = [];
+    outs.push(await scope.processPlaylist(media, ads(60, 60, 3), scope.fetch));
+    scope.advance(2000);
+    outs.push(await scope.processPlaylist(media, ads(61, 61, 2, 1), scope.fetch));
+    scope.advance(2000);
+    outs.push(await scope.processPlaylist(media, ads(62, 62, 1, 2), scope.fetch));
+    for (let k = 0; k < 4; k++) {
+        scope.advance(2000);
+        outs.push(await scope.processPlaylist(media, sessionList(63 + k, 63 + k, 3), scope.fetch));
+    }
+    // An ad file never plays as it is: it is left out, or it gets the blank video.
+    for (const out of outs) for (const url of out.match(/https:\/\/fixture\.invalid\/ad-\d+\.ts/g) || []) {
+        assert.ok(scope.AdSegmentCache.has(url), url + ' given unblanked:\n' + out);
+    }
+    // The live stream comes back, in order, to its newest segment.
+    const last = outs.at(-1);
+    assert.match(last, /live-68\.ts\n?$/, last);
+    const lives = outs.flatMap(out => [...out.matchAll(/live-(\d+)\.ts/g)].map(m => Number(m[1])));
+    assert.ok(lives.includes(63), 'the first live segment is given: ' + lives.join(','));
+    assert.ok(!scope.messages.some(m => m.key === 'ReloadPlayer' && m.kind !== 'post-ad'), 'no reload: ' + JSON.stringify(scope.messages.filter(m => m.key === 'ReloadPlayer')));
+    assert.equal(stream.IsShowingAd, false, 'the break is over');
+});

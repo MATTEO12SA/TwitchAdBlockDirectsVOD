@@ -24,6 +24,11 @@ async function noAdReachesThePlayer(fake, text, what) {
 // backup search at all) turn them off; zero-360p.cjs tests them. Without it, the first poll opens them while the test
 // sets its fault, and the result depends on which comes first (39.0.0: seen on GitHub).
 const COLD = { storage: { matteo12sa_warmBackups: 'false' } };
+// 40.0.0: a live segment numbered past the given number: during a break whose page playlist is all ads, it can only come
+// from a backup. The table's window may still list the blank video of the first seconds.
+const numberOf = u => Number(u.match(/-(\d+)\.(?:ts|mp4)/)?.[1]);
+const liveAfter = (text, n) => segments(text).some(u => u.includes('/live-') && numberOf(u) > n);
+const lastLive = text => Math.max(-1, ...segments(text).filter(u => u.includes('/live-')).map(numberOf));
 // A poll timed from the test: the player must get its playlist within ms.
 async function timedPoll(fake, ms) {
     const started = Date.now();
@@ -59,12 +64,13 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                     await noAdReachesThePlayer(fake, during.text, what);
                     await noAdReachesThePlayer(fake, (await timedPoll(fake, 6000)).text, what + ', next poll');
                     assert.deepEqual(fake.pageErrors, [], what);
-                    // The blanked segments went through the player's buffer: the end of the break asks for a full reload.
+                    // 40.0.0: after blank video the break ends with the page's check, keeping the place (the 38.5.0 engine
+                    // asked a full reload).
                     fake.twitch.state.mainAds = false;
                     fake.twitch.state.fail = { gql: {}, backupUsher: 0, backupMedia: 0 };
                     const from = await fake.pollUntilBreakEnds();
-                    assert.notEqual(from, null, what + ': a reload is asked at the end of the break');
-                    assert.ok((await fake.messages(from)).some(m => m.key === 'ReloadPlayer' && m.kind === 'early'), what + ': a full reload (new player, new token)');
+                    assert.notEqual(from, null, what + ': the end of the break is checked');
+                    assert.ok((await fake.messages(from)).some(m => m.key === 'ReloadPlayer' && m.kind === 'post-ad' && m.keepPlace === true), what + ': the check keeps the place');
                 } finally { await fake.close(); }
             }
         });
@@ -73,7 +79,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             const fake = await open();
             try {
                 // The engine's playlist processing breaks (a Twitch format it cannot read, say).
-                await fake.inWorker(() => { self.processM3U8 = async () => { throw new Error('fixture: processing failed'); }; });
+                await fake.inWorker(() => { self.tableParse = () => { throw new Error('fixture: processing failed'); }; });
                 const started = Date.now();
                 const answer = await fake.poll(10000);
                 assert.equal(answer.key, 'fixture-error', 'the player is told: ' + JSON.stringify(answer));
@@ -81,13 +87,19 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
+        // 40.0.0: the table answers the player at once (the search runs on, polled every second), so the next type is
+        // checked on a later poll.
         await t.test('a token that takes 7 s for the first backup type: given up after 5 s, the next type carries the break', async () => {
             const fake = await open(COLD);
             try {
                 fake.twitch.state.fail.gql.mobile_feed = 'slow';
                 fake.twitch.state.mainAds = true;
-                const during = await timedPoll(fake, 9000);
-                assert.ok(allLive(during.text), 'a clean backup reaches the player:\n' + during.text);
+                const first = await timedPoll(fake, 4000);
+                await noAdReachesThePlayer(fake, first.text, 'while the token is slow');
+                await fake.pause(6500);
+                const during = await timedPoll(fake, 4000);
+                await noAdReachesThePlayer(fake, during.text, 'once the next type answers');
+                assert.ok(liveAfter(during.text, lastLive(first.text)), 'a clean backup reaches the player:\n' + during.text);
                 assert.ok(fake.twitch.state.gql.includes('site'), 'the next backup type was asked: ' + fake.twitch.state.gql.join());
             } finally { await fake.close(); }
         });
@@ -95,13 +107,16 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         // A1 (38.2.0): the backup requests to usher and to the playlist server had no time limit (the browser gives up after
         // minutes): one that hung held the player's playlist with it.
         for (const [part, what] of [['hangUsher', 'master'], ['hangMedia', 'media']]) {
-            await t.test(`a backup ${what} playlist that does not answer for the first backup type: given up after 8 s, the next type carries the break`, async () => {
+            await t.test(`a backup ${what} playlist that does not answer for the first backup type: given up after ${what === 'master' ? 5 : 4} s, the next type carries the break`, async () => {
                 const fake = await open(COLD);
                 try {
                     fake.twitch.state.fail[part] = 'mobile_feed';
                     fake.twitch.state.mainAds = true;
-                    const during = await timedPoll(fake, 12000);
-                    assert.ok(allLive(during.text), 'a clean backup reaches the player:\n' + during.text);
+                    const first = await timedPoll(fake, 4000);
+                    await noAdReachesThePlayer(fake, first.text, 'while the backup does not answer');
+                    await fake.pause(6500);
+                    const during = await timedPoll(fake, 4000);
+                    assert.ok(liveAfter(during.text, lastLive(first.text)), 'a clean backup reaches the player:\n' + during.text);
                     await noAdReachesThePlayer(fake, during.text, 'backup ' + what + ' playlist that does not answer');
                     assert.ok(fake.twitch.state.gql.includes('site'), 'the next backup type was asked: ' + fake.twitch.state.gql.join());
                 } finally { await fake.close(); }
@@ -116,12 +131,16 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 fake.twitch.state.mainAds = true;
                 assert.ok(allLive((await timedPoll(fake, 6000)).text), 'the break is carried by a clean backup');
                 fake.twitch.state.fail.hangMainOnce = true;
+                const from = await fake.messageCount();
                 const master = await fake.fetchText(USHER);
                 assert.equal(master.key, 'fixture-fetched', master.text);
                 await fake.pause(300);
                 const sessions = fake.consoleLines.filter(l => /New stream session/.test(l));
                 assert.equal(sessions.length, 1, 'the stream is kept, not started again: ' + sessions.join(' | '));
-                assert.ok(allLive((await timedPoll(fake, 6000)).text), 'the break is still blocked');
+                // 40.0.0: the break goes on (no end announced) and no ad reaches the player; the table's window may end on
+                // a blank number the backup has not listed yet.
+                await noAdReachesThePlayer(fake, (await timedPoll(fake, 6000)).text, 'after the master check');
+                assert.ok(!(await fake.messages(from)).some(m => m.key === 'UpdateAdBlockBanner' && m.hasAds === false), 'the break is still blocked');
             } finally { await fake.close(); }
         });
 
@@ -171,8 +190,10 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         // A41 (38.2.0): an ad's marker leaves the playlist with its first segment, so its last segments can still be
         // listed with no marker (ryanbr's capture of 2 Dec 2026, his 68.5.66). Read as clean, they went to the player
         // as they are, and three such polls ended the break.
-        await t.test('the end of an ad still listed after its marker has left: its segments are blanked, and those polls do not end the break', async () => {
-            const fake = await open();
+        // 40.0.0: the table holds the break while ad segments are listed without two live segments after them (39.x), and
+        // ends it once two follow (the 38.5.0 engine waited for the ad to leave the playlist).
+        await t.test('the end of an ad still listed after its marker has left: no ad reaches the player, the break holds until two live segments follow it', async () => {
+            const fake = await open({ storage: { matteo12sa_debug: '1' } });
             try {
                 fake.twitch.state.mainAds = true;
                 assert.ok(allLive((await timedPoll(fake, 6000)).text), 'the break is carried by a clean backup');
@@ -182,18 +203,24 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 for (let i = 1; i <= 3; i++) {
                     fake.twitch.state.heldAds = i === 1 ? 'all' : true;
                     const tail = await timedPoll(fake, 6000);
-                    assert.ok(segments(tail.text).some(s => s.includes('/ad-')), 'the poll lists the end of the ad:\n' + tail.text);
                     await noAdReachesThePlayer(fake, tail.text, 'end of an ad without its marker, poll ' + i);
+                    if (i === 1) {
+                        await fake.pause(300);
+                        const sent = await fake.messages(from);
+                        assert.ok(!sent.some(m => m.key === 'ReloadPlayer' || (m.key === 'UpdateAdBlockBanner' && m.hasAds === false)),
+                            'the break is still on: ' + JSON.stringify(sent) + '\n' + fake.consoleLines.join('\n'));
+                    }
                 }
-                const sent = await fake.messages(from);
-                assert.ok(!sent.some(m => m.key === 'ReloadPlayer' || (m.key === 'UpdateAdBlockBanner' && m.hasAds === false)), 'the break is still on: ' + JSON.stringify(sent));
                 fake.twitch.state.heldAds = false;
-                assert.notEqual(await fake.pollUntilBreakEnds(), null, 'the break ends once the ad has left the playlist');
+                await timedPoll(fake, 6000);
+                await fake.pause(300);
+                assert.ok((await fake.messages(from)).some(m => m.key === 'ReloadPlayer' && m.kind === 'post-ad'), 'the break ends once live segments follow the ad');
             } finally { await fake.close(); }
         });
 
-        await t.test('a preroll whose playlist opens with ads (LIVE-SEQUENCE numbers a later segment): the backup still gets the live numbering (with matteo12sa_liveMarkerBreakEnd = false: Twitch\'s live mark after the ads ends the break, next test)', async () => {
-            const fake = await open({ storage: { matteo12sa_liveMarkerBreakEnd: 'false' } });
+        await t.test('a preroll whose playlist opens with ads (LIVE-SEQUENCE numbers a later segment): every segment the player gets keeps its own number, from backups numbered 10 lower too', async () => {
+            const numberOf = u => Number(u.match(/-(\d+)\.(?:ts|mp4)/)?.[1]);
+            const fake = await open();
             try {
                 fake.twitch.state.adsFirst = true;
                 fake.twitch.state.backupBehind = 10;
@@ -201,9 +228,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 for (let i = 0; i < 2; i++) {
                     const during = await timedPoll(fake, 6000);
                     assert.ok(allLive(during.text), during.text);
-                    const served = servedBackupFor(fake.twitch, during.text);
-                    assert.ok(served, 'the backup the player got was served by the fake');
-                    assert.equal(sequenceOf(during.text), sequenceOf(served) + 10, 'poll ' + i + ':\n' + during.text);
+                    segments(during.text).forEach((u, k) => assert.equal(sequenceOf(during.text) + k, numberOf(u), 'poll ' + i + ':\n' + during.text));
                 }
             } finally { await fake.close(); }
         });
@@ -263,10 +288,13 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
-        await t.test('HEVC channel: at the ad the player is moved to an AVC ladder, which it can decode', async () => {
+        // 40.0.0: the table first fills the break from a backup in the player's codec; a channel whose backups have no
+        // HEVC (here) moves the player to AVC (38.5.0 engine: always).
+        await t.test('HEVC channel whose backups have no HEVC: at the ad the player is moved to an AVC ladder, which it can decode', async () => {
             const fake = await openFakeTwitch(browser, script);
             try {
                 fake.twitch.state.enhanced = true;
+                fake.twitch.state.enhancedBackups = [];
                 await fake.useVariant('-1440p60.');
                 assert.equal((await fake.poll()).key, 'fixture-playlist');
                 const from = await fake.messageCount();

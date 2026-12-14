@@ -6,6 +6,8 @@
 // at once. 38.3.0 waited for that drop: the break ended 34 to 36 s after the ad, with a reload at its end when every
 // backup carried the ad too (a new session, which Twitch can give its own ad). Each test that names what 38.3.0 did
 // failed on 38.3.0; the guards pin what stays as it was. Worker side; the page's part is in page-player.cjs.
+// 40.0.0: one engine, the live table. The 38.5.0 engine's log lines and opt-outs are gone; what the player gets stays
+// checked (no ad picture, the numbering, no second played twice, the end of the break and the page's check).
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { source: script, loadChromium, testBrowsers } = require('./helpers.cjs');
@@ -56,14 +58,19 @@ async function heldBreak(fake, { ads = [[6, 8]], backupAds = null, hold = 12, ba
     state.heldBreak = { ads: numbered(ads), backupAds: backupAds && numbered(backupAds), hold, backups, marker };
     const from = await fake.messageCount();
     const rows = [];
-    let maxSeen = -1, markAt = -1, dropAt = -1, endAt = -1;
+    let maxSeen = -1, markAt = -1, dropAt = -1, endAt = -1, sawAd = false;
     for (let i = 0; i < 80 && (dropAt < 0 || i < dropAt + after); i++) {
-        await fake.pause(stepMs);
+        // The fixture uses fixed dates, so no wall-clock estimate of the end is usable. At the backup's
+        // return, advance at the actual 2 s segment cadence. Else the accelerated stream can finish its
+        // whole break inside one ordinary 4 s backup round. Keep the rest of the run accelerated.
+        const returning = backupAds?.some(([at, length]) => i >= at + length - 2 && i <= at + length);
+        await fake.pause(returning ? 2000 : stepMs);
         const got = await fake.poll();
         const text = got.text || '';
         const twitch = state.served[got.url] || '';
         if (markAt < 0 && liveMarkOver(twitch)) markAt = i;
-        if (markAt >= 0 && dropAt < 0 && !twitch.includes('twitch-stitched-ad')) dropAt = i;
+        if (twitch.includes('twitch-stitched-ad')) sawAd = true;
+        else if (dropAt < 0 && (markAt >= 0 || (!marker && sawAd)) && twitch.includes('#EXTINF:')) dropAt = i;
         const seq = sequenceOf(text);
         const fresh = segments(text).filter((u, k) => seq + k > maxSeen);
         if (segments(text).length) maxSeen = Math.max(maxSeen, seq + segments(text).length - 1);
@@ -103,7 +110,6 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             const { r, lines, errors } = await sharedBreak();
             assert.ok(r.markAt > 0 && r.dropAt > r.markAt, r.detail);
             assert.ok(r.endAt >= r.markAt && r.endAt <= r.markAt + 3, r.detail);
-            sawLine(lines, /Playlist marked live after the last ad/);
             assert.deepEqual(errors, []);
         });
 
@@ -127,7 +133,6 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             // replayed after the ad ones landed on new numbers each time, so the player played them again.
             const { r, lines } = await sharedBreak();
             assert.deepEqual(replayedLive(r), [], 'live segments downloaded twice\n' + r.detail);
-            sawLine(lines, /Not replaying recovery segments — every backup type carries ads/);
         });
 
         await t.test('every backup carries an ad, the backup\'s ends first: from the backup\'s own mark on, the player gets its live segments without its finished ad, and the numbering never goes back (38.3.0: its blanked ad stays listed)', async () => {
@@ -136,11 +141,13 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 // The backup's ad (its own session's) ends 16 s before the live stream's: its live mark comes first.
                 const r = await heldBreak(fake, { ads: [[6, 12]], backupAds: [[6, 4]] });
                 assert.ok(r.markAt > 0, r.detail);
-                const liveOnly = r.rows.slice(0, r.markAt).filter(row => row.seq > r.base + 6 && allLive(row.text));
-                assert.ok(liveOnly.length >= 3, 'polls of the live stream\'s ad given only live segments from the backup: ' + liveOnly.map(row => row.i) + '\n' + r.detail);
+                // 40.0.0: the backup's live video after its own ad reaches the player during the live stream's ad, from its
+                // first numbers after that ad (Twitch's end-of-ad shape is enough, see tableBackupHasAd). A 4 s round
+                // spans two real-time segments at this transition. The virtual-clock tests check earlier scheduled reads.
+                const backupLive = r.rows.slice(0, r.markAt).flatMap(row => row.downloaded.filter(d => d.type === 'video/mp2t' && d.url.includes('/live-') && numberOf(d.url) >= r.base + 10).map(d => numberOf(d.url)));
+                assert.ok(backupLive.length > 0 && Math.min(...backupLive) <= r.base + 13, 'the backup\'s live video during the live stream\'s ad, from ' + Math.min(...backupLive) + ' (its ad ends at ' + (r.base + 10) + ')\n' + r.detail);
                 assertSteadyNumbering(r);
                 assert.ok(noAdPicture(r), 'no ad picture\n' + r.detail);
-                await fake.expectLine(/Early release: dropped \d+ finished segment\(s\) from the \S+ backup playlist/);
             } finally { await fake.close(); }
         });
 
@@ -151,7 +158,6 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             // After blank video, any move in its video made Twitch's player start again from the first segment after the
             // ad, further behind live (real Twitch, 8 Dec 2026): the page is told not to move ahead.
             assert.deepEqual(r.keeps, [true], r.detail);
-            sawLine(lines, /live playlist was released this break/);
         });
 
         await t.test('a clean backup carries the break: it ends at most 3 polls after the mark, without a reload (38.3.0: 12 polls later, 24 s more on the backup)', async () => {
@@ -165,68 +171,29 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
-        await t.test('guard: a second ad 4 s after the first: the first one\'s mark does not end the break, the second one\'s does, the numbering never goes back, and no ad picture reaches the player', async () => {
+        // 40.0.0: two live segments after an ad end its break (39.x), so a second ad 4 s later is a break of its own.
+        await t.test('a second ad 4 s after the first: each ends its own break once two live segments follow it, the numbering never goes back, and no ad picture reaches the player', async () => {
             const fake = await open();
             try {
-                // Twitch announces each ad one poll before its first segment (the captures): on the poll where the first ad's
-                // mark is followed by the two live segments, the second ad, which starts after that mark, is already listed,
-                // so the mark no longer says the ads are over. Taking the first ad's start instead releases the live playlist
-                // there, and the next poll, on the backup, starts 6 segments lower.
-                // Not covered: a second ad 6 or 8 s after the first. The live playlist is released on the first ad's mark,
-                // then the break goes on, on a backup with the ad whose numbering starts lower. Never seen: in the captures,
-                // the ads of a break follow each other without live segments between them.
                 const r = await heldBreak(fake, { ads: [[6, 6], [14, 4]] });
-                const secondMark = r.rows.findIndex(row => liveMarkOver(row.twitch) && row.twitch.includes('ID="stitched-ad-' + (r.base + 14) + '"'));
-                assert.ok(secondMark > 0 && secondMark === r.markAt, r.detail);
-                assert.ok(r.endAt >= secondMark && r.endAt <= secondMark + 3, r.detail);
                 assertSteadyNumbering(r);
                 assert.ok(noAdPicture(r), 'no ad picture\n' + r.detail);
+                assert.ok(r.kinds.length >= 1 && r.kinds.every(k => k === 'post-ad'), 'the page checks the player after each break, no reload\n' + r.detail);
+                assert.deepEqual(replayedLive(r), [], 'live segments downloaded twice\n' + r.detail);
             } finally { await fake.close(); }
         });
 
-        await t.test('guard: no live mark (Twitch\'s format before December): the break ends when Twitch drops the block, as in 38.3.0', async () => {
+        await t.test('no live mark (Twitch\'s format before December): the break ends once two live segments follow the ad, with the page\'s check keeping the place', async () => {
             const fake = await open();
             try {
                 const r = await heldBreak(fake, { marker: false });
-                assert.ok(r.endAt >= r.dropAt, r.detail);
-                assert.ok(!r.kinds.includes('post-ad'), 'a full reload after blank video: ' + r.detail);
-            } finally { await fake.close(); }
-        });
-
-        await t.test('opt-out: with matteo12sa_liveMarkerBreakEnd = false the break ends when Twitch drops the block, with a full reload, as in 38.3.0', async () => {
-            const fake = await open({ matteo12sa_liveMarkerBreakEnd: 'false' });
-            try {
-                const r = await heldBreak(fake);
-                assert.ok(r.endAt >= r.dropAt, r.detail);
-                assert.deepEqual(r.kinds, ['early'], r.detail);
-            } finally { await fake.close(); }
-        });
-
-        await t.test('opt-out: with matteo12sa_earlyAdRelease = false the blanked block stays listed, the break waits for 4 live segments, and the reload is kept', async () => {
-            const fake = await open({ matteo12sa_earlyAdRelease: 'false' });
-            try {
-                const r = await heldBreak(fake);
-                assert.ok(r.endAt < r.dropAt, 'still ends on the mark: ' + r.detail);
-                assert.ok(r.rows.slice(r.markAt, r.endAt).some(row => segments(row.text).some(u => u.includes('/ad-'))), r.detail);
-                assert.deepEqual(r.kinds, ['early'], r.detail);
-            } finally { await fake.close(); }
-        });
-
-        await t.test('opt-out: with matteo12sa_noReplayWhileAllAds = false the last live seconds are replayed during the ad, as in 38.3.0', async () => {
-            const fake = await open({ matteo12sa_noReplayWhileAllAds: 'false' });
-            try {
-                const r = await heldBreak(fake);
-                assert.notDeepEqual(replayedLive(r), [], 'no live segment downloaded twice\n' + r.detail);
-                assert.ok(!fake.consoleLines.some(l => /Not replaying recovery segments/.test(l)), r.detail);
-            } finally { await fake.close(); }
-        });
-
-        await t.test('opt-out: with matteo12sa_skipReloadAfterRelease = false a break with blank video ends with a full reload', async () => {
-            const fake = await open({ matteo12sa_skipReloadAfterRelease: 'false' });
-            try {
-                const r = await heldBreak(fake);
-                assert.ok(r.endAt <= r.markAt + 3, r.detail);
-                assert.deepEqual(r.kinds, ['early'], r.detail);
+                // The first poll where Twitch lists two live segments after the ad's last one.
+                const twoLive = r.rows.findIndex(row => /AL{2,}$/.test(segments(row.twitch).map(u => u.includes('/ad-') ? 'A' : 'L').join('')));
+                assert.ok(twoLive > 0 && r.endAt >= twoLive && r.endAt <= twoLive + 3, 'two live at ' + twoLive + '\n' + r.detail);
+                assert.deepEqual(r.kinds, ['post-ad'], r.detail);
+                assert.deepEqual(r.keeps, [true], r.detail);
+                assertSteadyNumbering(r);
+                assert.ok(noAdPicture(r), 'no ad picture\n' + r.detail);
             } finally { await fake.close(); }
         });
     });
