@@ -172,7 +172,7 @@ function fakeTwitch() {
     // The playlist of a held break (heldBreak above) at the moment state.seq, whose normal window is state.seq to
     // state.seq + 3. behind: as for media().
     const heldMedia = ({ behind = 0, backup = false } = {}) => {
-        const { hold, marker = true } = state.heldBreak;
+        const { hold, marker = true, lookAhead = 'twitch' } = state.heldBreak;
         const ads = backup && state.heldBreak.backupAds || state.heldBreak.ads;
         const adOf = n => ads.findIndex(([from, length]) => n >= from && n < from + length);
         const start = ads[0][0];
@@ -201,13 +201,29 @@ function fakeTwitch() {
             }
             lines.push('#EXT-X-PROGRAM-DATE-TIME:' + at, a === -1 ? '#EXTINF:2.000,live' : '#EXTINF:2.000,Amazon|fixture-' + a, EDGE + (a === -1 ? 'live-' : 'ad-') + n + '.ts');
         }
-        // The marker comes one poll before the first live segment.
-        if (marker && last === end - 1) lines.push(source(end, -1));
-        for (let n = last + 1; n <= last + 2; n++) lines.push('#EXT-X-TWITCH-PREFETCH:' + EDGE + (adOf(n) === -1 ? 'live-' : 'ad-') + n + '.ts');
-        // An ad's own lines also come one poll before its first segment, after the prefetch lines: its DATERANGE, the source
-        // switching to it and its first quartile (each of ryanbr's 4 captures of 2-3 Dec 2026, at the start of its break).
+        // The look-ahead (#EXT-X-TWITCH-PREFETCH) as in ryanbr's 4 captures of 2-3 Dec 2026: a change of source inside it is
+        // written as in the list itself. Before the first live segment after the ads: the source back to live, a cut and
+        // its live number. Before an ad's first segment: its DATERANGE, the source switching to it, its first quartile and a
+        // cut (each capture, one poll before the break). So a live segment announced ahead always has its number, and an ad
+        // announced ahead never has one.
+        // lookAhead 'unnumbered' (the fake's form before 39.7.0, kept as a harder case): the prefetch lines first, unnumbered
+        // across the change, then the ad's lines after them.
+        const twitchForm = lookAhead !== 'unnumbered';
+        if (!twitchForm && marker && last === end - 1) lines.push(source(end, -1));
+        for (let n = last + 1; n <= last + 2; n++) {
+            const a = adOf(n);
+            if (twitchForm && a === -1 && adOf(n - 1) !== -1) {
+                if (marker) lines.push(source(n, -1));
+                lines.push('#EXT-X-DISCONTINUITY', '#EXT-X-TWITCH-LIVE-SEQUENCE:' + n);
+            } else if (twitchForm && a !== -1 && n === ads[a][0]) {
+                const at = date(n);
+                lines.push(stitchedAd(n, at, { seconds: ads[a][1] * 2, podLength: ads.length, position: a }), source(n, a),
+                    dateRange('quartile-' + n, 'twitch-ad-quartile', at, 'DURATION=2.000,X-TV-TWITCH-AD-QUARTILE="0"'), '#EXT-X-DISCONTINUITY');
+            }
+            lines.push('#EXT-X-TWITCH-PREFETCH:' + EDGE + (a === -1 ? 'live-' : 'ad-') + n + '.ts');
+        }
         const next = ads.findIndex(([from]) => from === last + 1);
-        if (next !== -1) {
+        if (!twitchForm && next !== -1) {
             const at = date(last + 1);
             lines.push(stitchedAd(last + 1, at, { seconds: ads[next][1] * 2, podLength: ads.length, position: next }), source(last + 1, next),
                 dateRange('quartile-' + (last + 1), 'twitch-ad-quartile', at, 'DURATION=2.000,X-TV-TWITCH-AD-QUARTILE="0"'));

@@ -862,3 +862,279 @@ test('GraphQL Request and case-insensitive headers, isolated batch edits and unt
     assert.equal(scope.AuthorizationHeader, 'fixture2');
     assert.equal(sent.at(-1), init.body);
 });
+const sequenceOf = text => Number(text.match(/#EXT-X-MEDIA-SEQUENCE:(\d+)/)[1]);
+
+// 39.7.0: the window's first segment and what the player had just before it (Claude's review of 39.6.0, F and G).
+const numbered = (ms, numbers, prefix) => '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:' + ms + '\n#EXT-X-TWITCH-LIVE-SEQUENCE:' + numbers[0] + '\n' +
+    numbers.map(n => '#EXTINF:2,live\nhttps://fixture.invalid/' + prefix + n + '.ts\n').join('');
+const domains = text => {
+    let domain = Number(text.match(/#EXT-X-DISCONTINUITY-SEQUENCE:(\d+)/)?.[1] || 0);
+    const out = [];
+    for (const line of text.split('\n')) {
+        if (line === '#EXT-X-DISCONTINUITY') domain++;
+        else if (line && line[0] !== '#') out.push([line.replace('https://fixture.invalid/', ''), domain]);
+    }
+    return out;
+};
+
+test('after an opening ad given raw, the table goes on above it: no blank replayed, the discontinuity count never goes back', () => {
+    const { scope, stream, lane } = engine();
+    // Twitch's positions: live number = position - 1000. The ad holds 5000 to 5007, live from 5008.
+    const opening = ms => {
+        const lines = ['#EXTM3U', '#EXT-X-MEDIA-SEQUENCE:' + ms, '#EXT-X-DISCONTINUITY-SEQUENCE:' + (ms < 5003 ? 3 : 4), adTag.trim()];
+        for (let p = ms; p < ms + 4; p++) {
+            if (p === 5008) lines.push('#EXT-X-DISCONTINUITY', '#EXT-X-TWITCH-LIVE-SEQUENCE:' + (p - 1000));
+            lines.push(p < 5008 ? '#EXTINF:2,Amazon|fixture' : '#EXTINF:2,live', 'https://fixture.invalid/' + (p < 5008 ? 'ad-' : 'live-') + p + '.ts');
+        }
+        return lines.join('\n') + '\n';
+    };
+    lane.breakActive = true;
+    let lastRaw = null, table = null;
+    for (let ms = 5000; ms <= 5005 && !table; ms++) {
+        const text = opening(ms), parsed = scope.tableParse(text);
+        if (lane.discSeq === null) lane.discSeq = parsed.discSeq;
+        lane.mainSeenAt = scope.Date.now();
+        lane.mainMs = parsed.mediaSequence;
+        scope.tableAbsorb(lane, parsed, 'main');
+        scope.tableAbsorbBlanks(lane, parsed, scope.Date.now());
+        const out = scope.tableServe(stream, lane, scope.Date.now(), true);
+        if (out) table = out.text;
+        else lastRaw = scope.tableStripped(lane, text, parsed);
+        scope.advance(2000);
+    }
+    assert.ok(lastRaw && table, 'raw playlists first, then the table');
+    assert.equal(sequenceOf(lastRaw), 5004);
+    // The player has positions up to 5007 (ad-5007, domain 4). The table goes on at 5008 with the live stream, in a new domain.
+    assert.deepEqual(domains(table), [['live-5008.ts', 5]]);
+    assert.equal(sequenceOf(table), 5008);
+});
+
+test('a skipped hole between a backup and the page leaves a cut in the count, a hole in one stream does not', () => {
+    const { scope, stream, lane } = engine();
+    lane.offset = lane.mainK = 1000;
+    lane.discSeq = 0;
+    scope.tableAbsorb(lane, scope.tableParse(numbered(1100, [100, 101, 102], 'main-')), 'main');
+    lane.mainSeenAt = scope.Date.now();
+    lane.breakActive = true;
+    scope.tableServe(stream, lane, scope.Date.now(), false);
+    scope.tableAbsorb(lane, scope.tableParse(numbered(9000, [103, 104, 105, 106, 107, 108], 'bk-')), 'backup', 'backup A');
+    scope.tableReach(lane, 110);
+    const during = scope.tableServe(stream, lane, scope.Date.now(), false).text;
+    assert.deepEqual(domains(during).slice(-1), [['bk-108.ts', 1]]);
+    // The break is over; 109 and 110 were ad moments in every stream (no blank out of a break).
+    lane.breakActive = false;
+    lane.backup = null;
+    scope.tableAbsorb(lane, scope.tableParse(numbered(1111, [111, 112], 'main-')), 'main');
+    const after = scope.tableServe(stream, lane, scope.Date.now(), false).text;
+    assert.deepEqual(domains(after), [['main-111.ts', 2], ['main-112.ts', 2]]);
+    // The same stream on both sides of a hole: no cut.
+    scope.tableAbsorb(lane, scope.tableParse(numbered(1115, [115, 116], 'main-')), 'main');
+    const again = scope.tableServe(stream, lane, scope.Date.now(), false).text;
+    assert.deepEqual(domains(again), [['main-115.ts', 2], ['main-116.ts', 2]]);
+});
+
+// 39.7.0: Claude's review of 39.6.0, D, E and I.
+for (const [fault, failures] of [['network', 1], ['504', 1], ['network', 2], ['504', 2]]) {
+    test('a clean backup that fails ' + failures + ' read' + (failures > 1 ? 's in a row is replaced by a new session' : ' keeps its session for the next round') + ' (' + fault + ')', async () => {
+        const { scope, stream, lane } = backupFixture();
+        lane.mainEdge = 100;
+        let tokens = 0, failed = 0;
+        scope.getAccessToken = async () => { tokens++; return new Response('', { status: 500 }); };
+        await scope.tablePollBackup(stream, lane, async url => {
+            if (url === 'site') return new Response('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n' + adTag + commercial);
+            if (failed < failures) {
+                failed++;
+                if (fault === '504') return new Response('', { status: 504 });
+                throw new TypeError('network');
+            }
+            return new Response(playlist(100));
+        });
+        if (failures === 1) {
+            assert.equal(tokens, 0, 'the kept session needs no new token');
+            assert.equal(lane.backup?.playerType, 'mobile_feed');
+            assert.ok(lane.rows.get(100).backup);
+        } else {
+            assert.ok(tokens > 0, 'a new session is asked after a second failure');
+        }
+    });
+}
+
+test('a valid answer with an ad between two failures: they are not in a row, the session is kept', async () => {
+    const { scope, stream, lane } = backupFixture();
+    lane.mainEdge = 100;
+    let tokens = 0, reads = 0;
+    scope.getAccessToken = async () => { tokens++; return new Response('', { status: 500 }); };
+    await scope.tablePollBackup(stream, lane, async url => {
+        if (url === 'site') return new Response('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n' + adTag + commercial);
+        reads++;
+        // The page's playlist keeps coming (the reading stops 12 s after the last one); the break ends after read 5.
+        lane.mainSeenAt = scope.Date.now();
+        if (reads >= 5) lane.breakActive = false;
+        if (reads === 1 || reads === 3) return new Response('', { status: 504 });
+        if (reads === 2) return new Response(playlist(100) + adTag);
+        return new Response(playlist(100));
+    });
+    assert.ok(reads >= 4, 'read again after the second failure');
+    assert.equal(tokens, 0, 'no new session');
+    assert.equal(lane.backup?.playerType, 'mobile_feed');
+});
+
+test('numbering lost once the table has served the player: one reload with the switch to the 38.5.0 engine, none before', async () => {
+    const raw = n => playlist(n).replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/m, '');
+    const before = engine();
+    await before.scope.processPlaylist(media, raw(40), before.scope.fetch);
+    assert.equal(before.stream.TableDisabled, true);
+    assert.deepEqual(before.scope.messages.filter(m => m.key === 'ReloadPlayer'), [], 'nothing served by the table yet');
+    const { scope, stream, lane } = engine();
+    stream.TableActive = true;
+    lane.servedTo = 41;
+    lane.lastText = '#EXTM3U\n';
+    assert.equal(await scope.processPlaylist(media, raw(42), scope.fetch), raw(42));
+    assert.equal(stream.TableDisabled, true);
+    assert.deepEqual(scope.messages.filter(m => m.key === 'ReloadPlayer').map(m => m.kind), ['engine-switch']);
+    await scope.processPlaylist(media, raw(43), scope.fetch);
+    assert.equal(scope.messages.filter(m => m.key === 'ReloadPlayer').length, 1, 'once');
+});
+
+test('a number announced ahead keeps the very segment announced after a switch between backups', () => {
+    const { scope, stream, lane } = engine();
+    lane.offset = lane.mainK = 1000;
+    lane.discSeq = 0;
+    lane.breakActive = true;
+    lane.mainSeenAt = scope.Date.now();
+    scope.tableReach(lane, 46);
+    const low = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:9040\n#EXT-X-TWITCH-LIVE-SEQUENCE:40\n' +
+        [40, 41, 42].map(n => '#EXTINF:2,live\nhttps://fixture.invalid/low-' + n + '.ts\n').join('') +
+        '#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/low-43.ts\n#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/low-44.ts\n';
+    scope.tableAbsorb(lane, scope.tableParse(low), 'backup', 'backup autoplay low');
+    const first = scope.tableServe(stream, lane, scope.Date.now(), false).text;
+    assert.ok(first.includes('#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/low-43.ts'), first);
+    scope.tableAbsorb(lane, scope.tableParse(numbered(9043, [43, 44, 45], 'hi-')), 'backup', 'backup mobile_feed hi');
+    const next = domains(scope.tableServe(stream, lane, scope.Date.now(), false).text);
+    assert.deepEqual(next.map(([u]) => u), ['low-40.ts', 'low-41.ts', 'low-42.ts', 'low-43.ts', 'low-44.ts', 'hi-45.ts']);
+    assert.equal(next[5][1], next[4][1] + 1, 'a cut where the stream changes');
+});
+
+// 39.7.0, Astra's review: a definitive segment of the same backup (a cut, a new MAP) wins over its look-ahead.
+test('the same backup\'s definitive segment keeps its cut and its new MAP over the look-ahead it replaces', () => {
+    const { scope, stream, lane } = engine();
+    lane.offset = lane.mainK = 1000;
+    lane.discSeq = 0;
+    lane.breakActive = true;
+    lane.mainSeenAt = scope.Date.now();
+    scope.tableReach(lane, 46);
+    const head = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:9040\n#EXT-X-TWITCH-LIVE-SEQUENCE:40\n#EXT-X-MAP:URI="initA"\n#EXTINF:2,live\nhttps://fixture.invalid/a40.m4s\n';
+    scope.tableAbsorb(lane, scope.tableParse(head + '#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/a41.m4s\n'), 'backup', 'backup A');
+    assert.match(scope.tableServe(stream, lane, scope.Date.now(), false).text, /PREFETCH:https:\/\/fixture.invalid\/a41.m4s/);
+    const next = head + '#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:41\n#EXT-X-MAP:URI="initB"\n#EXTINF:2,live\nhttps://fixture.invalid/b41.m4s\n';
+    for (let replay = 0; replay < 2; replay++) {
+        scope.tableAbsorb(lane, scope.tableParse(next), 'backup', 'backup A');
+        const text = scope.tableServe(stream, lane, scope.Date.now(), false).text;
+        const body = text.slice(text.indexOf('#EXT-X-MAP'));
+        assert.equal(body.split('\n').filter(line => line && !line.startsWith('#EXT-X-PROGRAM-DATE-TIME') && !line.startsWith('#EXTINF')).join(' | '),
+            '#EXT-X-MAP:URI="initA" | https://fixture.invalid/a40.m4s | #EXT-X-DISCONTINUITY | #EXT-X-MAP:URI="initB" | https://fixture.invalid/b41.m4s', 'replay ' + replay);
+    }
+});
+
+// 39.7.0, Astra's review: the same stream after a skipped hole, with a cut or a new MAP at the first new segment.
+for (const change of ['cut', 'map', 'none']) {
+    test('the same stream after a skipped hole: ' + (change === 'none' ? 'no cut without a change' : 'a cut for its ' + (change === 'cut' ? 'explicit cut' : 'new MAP')), () => {
+        const { scope, stream, lane } = engine();
+        lane.offset = lane.mainK = 1000;
+        lane.discSeq = 0;
+        lane.mainSeenAt = scope.Date.now();
+        const list = (n, map, cut) => '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:' + (1000 + n) + '\n' + (cut ? '#EXT-X-DISCONTINUITY\n' : '') + '#EXT-X-TWITCH-LIVE-SEQUENCE:' + n +
+            '\n#EXT-X-MAP:URI="' + map + '"\n#EXTINF:2,live\nhttps://fixture.invalid/m' + n + '.m4s\n';
+        scope.tableAbsorb(lane, scope.tableParse(list(40, 'initA')), 'main');
+        assert.deepEqual(domains(scope.tableServe(stream, lane, scope.Date.now(), false).text), [['m40.m4s', 0]]);
+        scope.tableAbsorb(lane, scope.tableParse(list(44, change === 'map' ? 'initB' : 'initA', change === 'cut')), 'main');
+        for (let replay = 0; replay < 2; replay++) {
+            assert.deepEqual(domains(scope.tableServe(stream, lane, scope.Date.now(), false).text), [['m44.m4s', change === 'none' ? 0 : 1]], 'replay ' + replay);
+        }
+    });
+}
+
+test('a shorter raw playlist between two longer ones does not lower the domain the table goes on from', () => {
+    const { scope, stream, lane } = engine();
+    const ad = p => '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad-' + p + '.ts\n';
+    const lists = [
+        '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5000\n#EXT-X-DISCONTINUITY-SEQUENCE:3\n' + adTag + ad(5000) + ad(5001) + '#EXT-X-DISCONTINUITY\n' + ad(5002) + ad(5003),
+        '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5001\n#EXT-X-DISCONTINUITY-SEQUENCE:3\n' + adTag + ad(5001),
+        '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5002\n#EXT-X-DISCONTINUITY-SEQUENCE:3\n' + adTag + '#EXT-X-DISCONTINUITY\n' + ad(5002) + ad(5003) +
+            '#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:4004\n#EXTINF:2,live\nhttps://fixture.invalid/live-5004.ts\n'];
+    lane.breakActive = true;
+    let table = null;
+    for (const text of lists) {
+        const parsed = scope.tableParse(text);
+        if (lane.discSeq === null) lane.discSeq = parsed.discSeq;
+        lane.mainSeenAt = scope.Date.now();
+        lane.mainMs = parsed.mediaSequence;
+        scope.tableAbsorb(lane, parsed, 'main');
+        scope.tableAbsorbBlanks(lane, parsed, scope.Date.now());
+        const out = scope.tableServe(stream, lane, scope.Date.now(), true);
+        if (out) table = out.text;
+        else assert.ok(scope.tableStripped(lane, text, parsed), 'given raw');
+    }
+    // The player's last raw segment is ad-5003, in domain 4. The live stream goes on in domain 5.
+    assert.deepEqual(domains(table), [['live-5004.ts', 5]]);
+});
+
+// 39.7.0, cases from Astra's private review file (relecture-39.7.0.cjs): the effective MAP, address and domain of a
+// segment announced ahead or met after a gap, and two HTTP 504 with or without a valid ad-only answer between them.
+for (const [label, next, tag, init, cut, expected, domain] of [
+    ['same session, explicit cut and new map', 41, 'A', 'initB', true, 'b41', 1],
+    ['same session, updated URI only', 41, 'A', 'initA', false, 'b41', 0],
+    ['other backup, changed map', 41, 'B', 'initB', false, 'b41', 1],
+    ['other backup, explicit cut', 41, 'B', 'initA', true, 'b41', 1],
+    ['other backup, compatible announcement', 41, 'B', 'initA', false, 'a41', 0],
+    ['gap, explicit cut only', 44, 'A', 'initA', true, 'b44', 1],
+    ['gap, changed map only', 44, 'A', 'initB', false, 'b44', 1],
+    ['gap, same source and map', 44, 'A', 'initA', false, 'b44', 0],
+    ['gap, three reasons for one cut', 44, 'B', 'initB', true, 'b44', 1]
+]) {
+    test('mapped segment: ' + label, () => {
+        const { scope, stream, lane } = engine();
+        lane.offset = lane.mainK = lane.discSeq = 0;
+        lane.mainSeenAt = scope.Date.now();
+        lane.breakActive = true;
+        const list = (n, name, map, withCut, hint) => '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:' + n + '\n' + (withCut ? '#EXT-X-DISCONTINUITY\n' : '') +
+            '#EXT-X-TWITCH-LIVE-SEQUENCE:' + n + '\n#EXT-X-MAP:URI="' + map + '"\n#EXTINF:2,live\nhttps://fixture.invalid/' + name + '.m4s\n' +
+            (hint ? '#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/a41.m4s\n' : '');
+        const serve = () => scope.tableServe(stream, lane, scope.Date.now(), false).text;
+        scope.tableReach(lane, 40);
+        scope.tableAbsorb(lane, scope.tableParse(list(40, 'a40', 'initA', false, next === 41)), 'backup', 'backup A');
+        if (next === 41) assert.match(serve(), /#EXT-X-TWITCH-PREFETCH:https:\/\/fixture.invalid\/a41\.m4s/);
+        else serve();
+        scope.tableReach(lane, next);
+        scope.tableAbsorb(lane, scope.tableParse(list(next, 'b' + next, init, cut, false)), 'backup', 'backup ' + tag);
+        const text = serve();
+        assert.deepEqual(domains(text).at(-1), [expected + '.m4s', domain]);
+        assert.equal(text.split('\n').filter(l => l.startsWith('#EXT-X-MAP:')).at(-1), '#EXT-X-MAP:URI="' + init + '"');
+        assert.equal(serve(), text, 'same address and domain on replay');
+    });
+}
+
+for (const between of [true, false]) {
+    test('two HTTP 504 ' + (between ? 'with a valid ad-only answer between them keep the session' : 'in a row replace the session'), async () => {
+        const { scope, stream, lane } = backupFixture();
+        lane.mainEdge = 100;
+        let tokens = 0, reads = 0;
+        scope.getAccessToken = async () => { tokens++; return new Response('', { status: 500 }); };
+        const adOnly = () => new Response('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n' + adTag + commercial);
+        await scope.tablePollBackup(stream, lane, async url => {
+            if (url === 'site') return adOnly();
+            reads++;
+            if (reads === 2 && between) return adOnly();
+            if (reads <= (between ? 3 : 2)) return new Response('', { status: 504 });
+            return new Response(playlist(100));
+        });
+        if (between) {
+            assert.equal(tokens, 0, 'a valid playlist breaks the run of failures');
+            assert.ok(reads >= 3);
+            assert.ok(stream.BackupEncodingsM3U8Cache.mobile_feed, 'the session is kept');
+        } else {
+            assert.equal(reads, 2);
+            assert.ok(tokens > 0, 'two failures in a row replace the session');
+        }
+    });
+}

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      39.6.0
+// @version      39.7.0
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '39.6.0';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '39.7.0';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -687,15 +687,34 @@
                             if (e.data.kind === 'post-ad' && playerBufferState.tableBreak && gap && !gap.moved &&
                                 gap.video === getPlayerVideoElement() && !gap.video.buffered.length && gap.video.readyState < 3) {
                                 const path = location.pathname, input = playerBufferState.lastUserInputAt;
-                                const reload = playerBufferState.lastReloadAt, video = gap.video;
-                                setTimeout(() => {
+                                const reload = playerBufferState.lastReloadAt, video = gap.video, keepPlace = e.data.keepPlace === true;
+                                // MATTEO12SA 39.7.0: after the wait, a player that plays again still gets the end-of-break
+                                // check of its delay behind live, but only when Twitch's player knows that delay: with the
+                                // delay unknown that check reloads, and a playing player is not reloaded blind. A player that
+                                // Twitch moved, or that is seeking, is looked at once more. 39.6.0 dropped the check in both
+                                // cases. Still stuck: the check as before.
+                                const check = (time, again) => setTimeout(() => {
                                     if (!ownsPlayer() || location.pathname !== path || playerBufferState.lastUserInputAt !== input ||
                                         playerBufferState.lastReloadAt !== reload || playerBufferState.inAdBreak || playerBufferState.userPauseIntent ||
-                                        !video.isConnected || video !== getPlayerVideoElement() || video.paused || video.ended || video.seeking ||
+                                        !video.isConnected || video !== getPlayerVideoElement() || video.paused || video.ended ||
                                         getPlayerAndState()?.state?.props?.content?.type !== 'live') return;
-                                    if (video.readyState >= 3 || video.currentTime !== gap.time) return;
-                                    doTwitchPlayerTask(false, true, 'post-ad', gap.moved, e.data.keepPlace === true);
+                                    if (video.readyState >= 3 && !video.seeking) {
+                                        // A number only: null or '' would read as 0. The check itself never reloads blind.
+                                        let latency = NaN;
+                                        try {
+                                            const raw = getPlayerAndState()?.player?.getLiveLatency?.();
+                                            if (typeof raw === 'number') latency = raw;
+                                        } catch {}
+                                        if (Number.isFinite(latency) && latency >= 0 && latency < 3600) doTwitchPlayerTask(false, true, 'post-ad', gap.moved, keepPlace, undefined, true);
+                                        return;
+                                    }
+                                    if (video.seeking || video.currentTime !== time) {
+                                        if (again) check(video.currentTime, false);
+                                        return;
+                                    }
+                                    doTwitchPlayerTask(false, true, 'post-ad', gap.moved, keepPlace);
                                 }, PlayerBufferingDelay * 2);
+                                check(gap.time, true);
                                 return;
                             }
                             doTwitchPlayerTask(false, true, e.data.kind, false, e.data.keepPlace === true);
@@ -2705,7 +2724,10 @@
             // After the page's own playlist was given (an opening ad with nothing else): numbers above all it gave, at
             // positions after its own.
             let floor = Math.max(lane.servedTo ?? -Infinity, lane.rawLiveTo ?? -Infinity);
-            if (lane.offset != null) floor = Math.max(floor, lane.rawServedTo - lane.offset);
+            // MATTEO12SA 39.7.0: at the end of an opening ad the offset is still unknown, but the page's numbering
+            // (mainK) already places its raw positions. Without it, the ad's blank numbers were listed again.
+            const rawOffset = lane.offset ?? lane.mainK;
+            if (rawOffset != null) floor = Math.max(floor, lane.rawServedTo - rawOffset);
             start = nextAbove(floor);
         } else if (lane.servedFrom === null) {
             start = top;
@@ -2744,7 +2766,6 @@
         }
         if (resume) {
             if (lane.offset == null) lane.offset = lane.rawServedTo + 1 - lo;
-            lane.rawServedTo = lane.rawLiveTo = null;
         } else if (lane.offset == null) {
             lane.offset = lane.mainK ?? streamInfo.TableOffset ?? (lane.mainMs !== null ? lane.mainMs - lo : 0);
         }
@@ -2752,25 +2773,8 @@
         let maxDur = 0;
         for (let n = lo; n <= hi; n++) maxDur = Math.max(maxDur, durOf(n));
         const ms = lo + lane.offset;
-        // Count actual cuts leaving the window, including a MAP change on the same source.
-        // Iterate the small set of cuts, never a potentially large gap in live numbers.
-        for (const n of lane.cuts) {
-            if (n <= lo) {
-                lane.discSeq++;
-                lane.cuts.delete(n);
-            }
-        }
-        const lines = ['#EXTM3U', '#EXT-X-VERSION:' + Math.max(3, lane.version || 3), '#EXT-X-TARGETDURATION:' + Math.max(lane.targetDuration || 0, Math.ceil(maxDur)),
-            '#EXT-X-MEDIA-SEQUENCE:' + ms];
-        if (lane.discSeq > 0) lines.push('#EXT-X-DISCONTINUITY-SEQUENCE:' + lane.discSeq);
-        lines.push('#EXT-X-TWITCH-LIVE-SEQUENCE:' + lo);
-        const head = lane.mainHead;
-        if (head) {
-            if (Number.isFinite(head.elapsed) && head.firstN !== null) lines.push('#EXT-X-TWITCH-ELAPSED-SECS:' + Math.max(0, head.elapsed + (lo - head.firstN) * 2).toFixed(3));
-            if (Number.isFinite(head.total)) lines.push('#EXT-X-TWITCH-TOTAL-SECS:' + head.total.toFixed(3));
-            lines.push(...head.lines);
-        }
         const used = { main: 0, backup: 0, blank: 0, newBackup: 0, newBlank: 0 };
+        const lines = [];
         let lastMap;
         for (let n = lo; n <= hi; n++) {
             let source = lane.pick.get(n);
@@ -2782,7 +2786,14 @@
                 if (source === 'backup') used.newBackup++;
                 if (source === 'blank') used.newBlank++;
             }
-            const segment = segmentOf(n, source);
+            let segment = segmentOf(n, source);
+            // MATTEO12SA 39.7.0: the exact segment announced ahead, not only its kind of source: after a quality switch
+            // between backups, the row may hold another backup's segment for that number. Its duration and date stay.
+            // Only across two streams: the same stream's definitive segment (a cut, a new MAP, a new address) wins
+            // over its own look-ahead. So does a new stream's segment with an explicit cut or another initialization
+            // (Astra's patch, a cautious rule to check on Twitch's player).
+            const announced = lane.hintPick.get(n) === source ? lane.hints.get(n)?.[source] : null;
+            if (announced && announced.tag !== segment.tag && !segment.cut && announced.map === segment.map && announced.url !== segment.url) segment = { ...announced, dur: segment.dur, pdt: segment.pdt, cut: false };
             used[source]++;
             let tag = lane.tags.get(n);
             if (tag === undefined) lane.tags.set(n, tag = source === 'blank' ? 'blank' : segment.tag || source);
@@ -2803,13 +2814,54 @@
             }
             const newMap = source !== 'blank' && segment.map && segment.map !== lastMap;
             if (cut || (newMap && lastMap !== undefined) || (n > lo && segment.cut)) lane.cuts.add(n);
-            if (lane.cuts.has(n)) lines.push('#EXT-X-DISCONTINUITY');
+            // A cut at lo, before the window's first segment, is counted in DISCONTINUITY-SEQUENCE below, never written.
+            if (n > lo && lane.cuts.has(n)) lines.push('#EXT-X-DISCONTINUITY');
             if (newMap) {
                 lines.push('#EXT-X-MAP:' + segment.map);
                 lastMap = segment.map;
             }
             lines.push('#EXT-X-PROGRAM-DATE-TIME:' + new Date(t).toISOString(), '#EXTINF:' + durOf(n).toFixed(3) + ',live', segment.url);
         }
+        // MATTEO12SA 39.7.0: the window's first segment can follow, for the player, one that is no longer listed: the
+        // last segment of the page's raw playlist (an opening ad), or the last one given before a skipped hole or before
+        // skipTo. A change of stream there is a cut that already left the window: it counts in DISCONTINUITY-SEQUENCE.
+        // Before, the page came back in the backup's or the blank's domain, and after an opening ad the count went back
+        // to the first playlist's.
+        if (resume) {
+            if (lane.rawDomain != null) {
+                const continues = lane.rawLastLive != null && lo === lane.rawLastLive + 1 && lane.tags.get(lo) === 'main';
+                lane.discSeq = Math.max(lane.discSeq ?? 0, lane.rawDomain + (continues ? 0 : 1));
+            }
+            lane.rawServedTo = lane.rawLiveTo = lane.rawDomain = lane.rawLastLive = null;
+        } else if (lane.servedTo !== null && lo > lane.servedTo) {
+            // A change of stream, a cut the stream itself wrote before lo, or a new MAP (Astra's review: the same stream
+            // can restart its encoder across the hole). One cut at most: lane.cuts is a set, and lo is new only once.
+            const prevSource = lane.pick.get(lane.servedTo), firstSource = lane.pick.get(lo);
+            const before = lane.tags.get(lane.servedTo) ?? (prevSource === 'main' ? 'main' : undefined);
+            const first = segmentOf(lo, firstSource);
+            const prev = prevSource && prevSource !== 'blank' ? rows.get(lane.servedTo)?.[prevSource] : null;
+            const newMap = firstSource !== 'blank' && !!prev?.map && !!first?.map && prev.map !== first.map;
+            if ((before !== undefined && before !== lane.tags.get(lo)) || first?.cut || newMap) lane.cuts.add(lo);
+        }
+        // Count actual cuts leaving the window, including a MAP change on the same source.
+        // Iterate the small set of cuts, never a potentially large gap in live numbers.
+        for (const n of lane.cuts) {
+            if (n <= lo) {
+                lane.discSeq++;
+                lane.cuts.delete(n);
+            }
+        }
+        const header = ['#EXTM3U', '#EXT-X-VERSION:' + Math.max(3, lane.version || 3), '#EXT-X-TARGETDURATION:' + Math.max(lane.targetDuration || 0, Math.ceil(maxDur)),
+            '#EXT-X-MEDIA-SEQUENCE:' + ms];
+        if (lane.discSeq > 0) header.push('#EXT-X-DISCONTINUITY-SEQUENCE:' + lane.discSeq);
+        header.push('#EXT-X-TWITCH-LIVE-SEQUENCE:' + lo);
+        const head = lane.mainHead;
+        if (head) {
+            if (Number.isFinite(head.elapsed) && head.firstN !== null) header.push('#EXT-X-TWITCH-ELAPSED-SECS:' + Math.max(0, head.elapsed + (lo - head.firstN) * 2).toFixed(3));
+            if (Number.isFinite(head.total)) header.push('#EXT-X-TWITCH-TOTAL-SECS:' + head.total.toFixed(3));
+            header.push(...head.lines);
+        }
+        lines.unshift(...header);
         // Twitch's look-ahead (2 segments): without it the player sits further from the live edge.
         for (let n = hi + 1; n <= hi + 2; n++) {
             const hint = lane.hints.get(n);
@@ -3086,11 +3138,14 @@
                     continue;
                 }
                 const backup = lane.backup;
-                let parsed = null;
+                let parsed = null, transient = false;
                 try {
                     const response = await fetchPlaylistWithin(realFetch, backup.url, 4000);
                     if (response.status === 200) parsed = tableParse(response.body);
+                    // MATTEO12SA 39.7.0: no answer in time or a server error: maybe a passing fault, not a dead session.
+                    else transient = response.timedOut === true || response.status === 0 || response.status === 429 || response.status >= 500;
                 } catch (err) {
+                    transient = true;
                     vaftLog('[AD DEBUG] Backup network failure: ' + backup.playerType + ' (' + err.name + ')');
                 }
                 if (!current()) break;
@@ -3099,9 +3154,13 @@
                 // A backup may retain the marker after its own ad, or lose it before its last ad segment.
                 const ad = simulatedAd || (parsed && tableBackupHasAd(parsed));
                 const last = parsed?.lastLive?.n;
-                const usable = parsed?.ok && !parsed.ended && !parsed.unnumberedLive && last != null;
+                const valid = parsed?.ok && !parsed.ended && !parsed.unnumberedLive;
+                const usable = valid && last != null;
+                // MATTEO12SA 39.7.0: a valid answer, even an ad alone with no live number, ends a run of read failures
+                // (Astra's review and patch).
+                if (usable || (valid && ad)) lane.readFailures?.delete(backup.playerType);
                 if (usable && !simulatedAd) tableAbsorb(lane, parsed, 'backup', 'backup ' + backup.playerType + ' ' + backup.url);
-                if (ad && parsed?.ok && !parsed.ended && !parsed.unnumberedLive) {
+                if (ad && valid) {
                     if (usable && !simulatedAd && (lane.servedTo === null || last > lane.servedTo)) lane.finishOpening?.();
                     if (!streamInfo.LoggedBackupAdsByType) streamInfo.LoggedBackupAdsByType = new Set();
                     streamInfo.LoggedBackupAdsByType.add(backup.playerType);
@@ -3119,8 +3178,20 @@
                 const behind = lane.mainEdge === null || last < lane.mainEdge;
                 const stale = behind && Date.now() - backup.advancedAt >= 6000;
                 if (!usable || stale) {
-                    vaftLog('[AD DEBUG] Live table: ' + backup.playerType + (stale ? ' stalled' : ' unusable') + ' — next type');
-                    streamInfo.BackupEncodingsM3U8Cache[backup.playerType] = null;
+                    // MATTEO12SA 39.7.0: a passing read failure moves on to the next type too, but keeps the session for
+                    // a later round: a new session asks a new token, and often opens with an ad of its own. A second
+                    // failure in a row, an answer that is no live playlist, or a stalled backup drops it (39.1.0 dropped
+                    // it on the first failure). The session's age limit still applies (tableOpenBackup).
+                    // A failure counts for the session it happened on: a new session starts again from none.
+                    const failures = lane.readFailures || (lane.readFailures = new Map());
+                    const session = streamInfo.BackupEncodingsM3U8Cache[backup.playerType];
+                    const keep = transient && !stale && !!session && failures.get(backup.playerType) !== session;
+                    if (keep) failures.set(backup.playerType, session);
+                    else {
+                        failures.delete(backup.playerType);
+                        streamInfo.BackupEncodingsM3U8Cache[backup.playerType] = null;
+                    }
+                    vaftLog('[AD DEBUG] Live table: ' + backup.playerType + (stale ? ' stalled' : transient ? ' not read' + (keep ? ' (session kept for the next round)' : '') : ' unusable') + ' — next type');
                     lane.backup = null;
                     lane.backupFirst = null;
                     if (streamInfo.ActiveBackupPlayerType === backup.playerType) streamInfo.ActiveBackupPlayerType = null;
@@ -3214,7 +3285,21 @@
     // back for the player.
     function tableStripped(lane, textStr, parsed) {
         if (!Number.isFinite(parsed.mediaSequence) || (lane.lastMs !== null && parsed.mediaSequence < lane.lastMs)) return null;
-        lane.rawServedTo = Math.max(lane.rawServedTo ?? -Infinity, parsed.mediaSequence + parsed.segments - 1);
+        // MATTEO12SA 39.7.0: the discontinuity domain of the last segment the player gets here, and its live number if it
+        // is live. The table's first window continues from them (see tableServe). A shorter playlist that ends before
+        // the end already given leaves them as they are (Astra's review).
+        const end = parsed.mediaSequence + parsed.segments - 1;
+        if (lane.rawServedTo === null || end >= lane.rawServedTo) {
+            let domain = parsed.discSeq, last = null;
+            for (const item of parsed.items) {
+                if (item.hint) continue;
+                if (item.cut) domain++;
+                last = item;
+            }
+            lane.rawDomain = domain;
+            lane.rawLastLive = last ? last.n : null;
+        }
+        lane.rawServedTo = Math.max(lane.rawServedTo ?? -Infinity, end);
         if (parsed.lastLive) lane.rawLiveTo = Math.max(lane.rawLiveTo ?? -Infinity, parsed.lastLive.n);
         lane.lastMs = parsed.mediaSequence;
         return textStr.split(/\r?\n/).filter(line => !(line.startsWith('#EXT-X-DATERANGE') && /twitch-stitched-ad|twitch-ad-quartile/.test(line))).join('\n');
@@ -3271,6 +3356,7 @@
             lane.backupTried.clear();
             lane.backupRounds = 0;
             lane.qualityTurn = 0;
+            lane.readFailures?.clear();
             lane.backupWaitUntil = 0;
             lane.codecMissing = 0;
             lane.progressAt = now;
@@ -3434,6 +3520,10 @@
         const marked = parsed.hasAds || SimulatedAdsDepth > 0;
         if (parsed.unnumberedLive) {
             // Switch before absorbing any video or opening more table sessions, even before the first ad.
+            // MATTEO12SA 39.7.0: a player already given the table's playlists has its numbering and its discontinuity
+            // count, which Twitch's raw playlists do not continue (both can be lower). It starts again on a new player
+            // instance, once: the table stays off for this stream.
+            const tableServed = Object.values(streamInfo.TableLanes || {}).some(lane => lane.servedTo !== null && lane.lastText !== null);
             streamInfo.TableDisabled = true;
             for (const lane of Object.values(streamInfo.TableLanes || {})) lane.finishOpening?.();
             streamInfo.WarmBackupCheckedAt = 0;
@@ -3441,6 +3531,10 @@
             streamInfo.TableLanes = null;
             streamInfo.TableSpent?.clear();
             vaftLog('Numérotation du direct absente, passage au moteur 38.5.0', 'warn');
+            if (tableServed) {
+                streamInfo.LastPlayerReload = Date.now();
+                postMessage({ key: 'ReloadPlayer', kind: 'engine-switch' });
+            }
             return processM3U8(url, textStr, realFetch, streamInfo, marked);
         }
         if (streamInfo.TableActive || marked) {
@@ -3643,16 +3737,23 @@
     // Every mute/unmute done by the script goes through here, so trackUserInput never takes it for the user's.
     function setMutedByScript(video, muted) {
         playerBufferState.lastOwnVolumeChangeAt = Date.now();
+        playerBufferState.lastOwnMuted = muted;// MATTEO12SA 39.7.0: see trackUserInput
         video.muted = muted;
     }
     function trackUserInput() {
         const inPlayer = (el) => !!el && typeof el.closest === 'function' && !!el.closest('.video-player, [data-a-target="video-player"]');
         const isTextField = (el) => !!el && (el.isContentEditable === true || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ''));
-        const markPointer = (e) => { if (inPlayer(e.target)) playerBufferState.lastUserInputAt = Date.now(); };
+        // MATTEO12SA 39.7.0: the kind of the last input too. The wheel is input on the player, but never mutes by itself
+        // (see volumechange).
+        const mark = kind => {
+            playerBufferState.lastUserInputAt = Date.now();
+            playerBufferState.lastUserInputKind = kind;
+        };
+        const markPointer = (e) => { if (inPlayer(e.target)) mark('pointer'); };
         document.addEventListener('pointerdown', markPointer, true);
         document.addEventListener('pointerup', markPointer, true);
         document.addEventListener('pointermove', (e) => { if (e.buttons) markPointer(e); }, true);// volume slider drag
-        document.addEventListener('wheel', markPointer, { capture: true, passive: true });
+        document.addEventListener('wheel', (e) => { if (inPlayer(e.target)) mark('wheel'); }, { capture: true, passive: true });
         // Keys: any key on a focused player control (Enter, Space), Twitch's mute and pause shortcuts outside a text
         // field, and Space or the arrows only while nothing else has the focus: on a focused button, link or list
         // outside the player they act on that control, not on the player.
@@ -3663,18 +3764,31 @@
             const nothingFocused = target === document.body || target === document.documentElement;
             if (inPlayer(target) || (!isTextField(target) && !e.ctrlKey && !e.metaKey && !e.altKey
                 && (playerKeys.includes(e.key) || (nothingFocused && pageKeys.includes(e.key))))) {
-                playerBufferState.lastUserInputAt = Date.now();
+                mark('key');
             }
         }, true);
         document.addEventListener('volumechange', (e) => {
             try {
-                // Cheap tests first: volumechange fires on every step of a volume drag.
                 const now = Date.now();
-                if (now - playerBufferState.lastOwnVolumeChangeAt < 1000 || now - playerBufferState.lastUserInputAt > UserInputWindowMs) return;
                 const target = e.target;
+                // MATTEO12SA 39.7.0: the volume of the player's own video at its previous change, whatever its element (a
+                // reload can bring a new one).
+                let previousVolume;
+                if (target instanceof HTMLVideoElement && target === getOwnPlayerVideo()) {
+                    previousVolume = playerBufferState.ownVolume;
+                    playerBufferState.ownVolume = target.volume;
+                }
+                // MATTEO12SA 39.7.0: within 1 s of the script's own mute or unmute, only that state is the script's. The
+                // other one, right after the viewer's input, is the viewer's (a mute just after the script's unmute).
+                if ((now - playerBufferState.lastOwnVolumeChangeAt < 1000 && target?.muted === playerBufferState.lastOwnMuted) ||
+                    now - playerBufferState.lastUserInputAt > UserInputWindowMs) return;
                 if (!(target instanceof HTMLVideoElement) || playerBufferState.userMuteIntent === target.muted) return;
                 // The player's own <video> (a separate ad video is not always marked yet, e.g. on a VOD).
                 if (target !== getOwnPlayerVideo()) return;
+                // MATTEO12SA 39.7.0: after the mouse wheel alone, a change of mute that keeps the volume is not the
+                // viewer's: the wheel never mutes, and Twitch's re-mute after a reload keeps the volume. A volume wheel
+                // (FFZ) changes the volume on its way to 0. Previous volume unknown: in doubt, the viewer's, as before.
+                if (playerBufferState.lastUserInputKind === 'wheel' && previousVolume !== undefined && target.volume === previousVolume && target.volume > 0) return;
                 playerBufferState.userMuteIntent = target.muted;
                 vaftLog('[AD DEBUG] User ' + (target.muted ? 'muted' : 'unmuted') + ' the player — ' + (target.muted ? 'reloads keep it muted' : 'silent re-mute recovery active again'));
             } catch {}
@@ -4427,7 +4541,8 @@
     // Pause/play or fully reload the Twitch player, preserving quality/volume settings
     // MATTEO12SA 38.4.0: afterHoleJump: the end-of-break check made again 3 s after a move past a hole, which moves no more.
     // keepPlace: the end of a break whose live playlist was released after blank video: no move ahead (see releaseReturn).
-    function doTwitchPlayerTask(isPausePlay, isReload, reloadKind, afterHoleJump, keepPlace, reason) {
+    // MATTEO12SA 39.7.0: noBlindReload: a playing player whose delay behind live cannot be read is left alone.
+    function doTwitchPlayerTask(isPausePlay, isReload, reloadKind, afterHoleJump, keepPlace, reason, noBlindReload) {
         if (isReload && skipRepairOffline()) return;// MATTEO12SA 38.2.0
         const playerAndState = getPlayerAndState();
         if (!playerAndState) {
@@ -4490,7 +4605,7 @@
         // MATTEO12SA: a recovery reload is wanted even when playback looks fine ('untracked-ads': it plays a playlist the
         // engine does not filter, and a new instance asks for the master again through the engine).
         const isRecoveryReload = reloadKind === 'worker-recovery' || reloadKind === 'error-recovery' || reloadKind === 'untracked-ads' ||
-            reloadKind === 'codec-restore' || reloadKind === 'forced-ad-end';
+            reloadKind === 'codec-restore' || reloadKind === 'forced-ad-end' || reloadKind === 'engine-switch';
         // The AVC master belongs to this worker. Recreate the source on the same player to keep it.
         if (isReload && !isRecoveryReload && reloadKind !== 'codec-avc') {
             // Skip reload if the player is already healthy — avoids disrupting smooth playback.
@@ -4554,6 +4669,10 @@
                     } catch (e) {}
                 }
                 if (!latencyKnown) {
+                    if (noBlindReload) {
+                        vaftLog('[AD DEBUG] Latency unreadable — the playing player is left alone');
+                        return;
+                    }
                     if (reloadKind === 'post-ad') reason = 'retard inconnu après la pub';
                     vaftLog('[AD DEBUG] Latency unknown (seekable unavailable) — proceeding with reload');
                 } else if (latencySec > 7) {
@@ -4631,8 +4750,13 @@
             playerBufferState.lastReloadPath = location.pathname;// MATTEO12SA
             const reloadId = playerBufferState.reloadId = (playerBufferState.reloadId || 0) + 1;
             const channel = playerBufferState.channelName;
-            const stillCurrent = () => reloadId === playerBufferState.reloadId && samePage() &&
-                (!channel || channel === playerBufferState.channelName) && !playerBufferState.userPausedByInput;
+            // MATTEO12SA 39.7.0: the sound and the saved settings are put back for this reload on this page and channel,
+            // whatever the viewer clicks meanwhile: the viewer's own mute is kept by userMuteIntent, and a setting the
+            // viewer changes is kept below. Before, a click or the mouse wheel on the player during the reload left it
+            // muted. Moves in the video still give way to the viewer (stillCurrent).
+            const sameReload = () => reloadId === playerBufferState.reloadId && path === location.pathname &&
+                (!channel || channel === playerBufferState.channelName);
+            const stillCurrent = () => sameReload() && samePage() && !playerBufferState.userPausedByInput;
             playerBufferState.adStallStartAt = 0;// clear stale stall timer so post-reload readyState=0 isn't attributed to pre-reload stall
             playerBufferState.userPauseIntent = false;
             playerBufferState.userPausedByInput = false;// MATTEO12SA: the new <video> may never fire 'play' on the old flag
@@ -4660,6 +4784,7 @@
                 'worker-recovery': 'blocage absent du lecteur',
                 'error-recovery': 'lecteur en erreur',
                 'untracked-ads': 'pub sur un flux non suivi',
+                'engine-switch': 'numérotation du direct perdue, changement de moteur',
                 'early': 'récupération du lecteur après une pub'
             })[reloadKind] || 'lecture bloquée';
             vaftLog('Rechargement du lecteur (' + why + ', ' + (hardReload ? 'complet' : 'léger') + ')', 'info');
@@ -4707,7 +4832,7 @@
                             document.removeEventListener('canplay', listener, true);
                             document.removeEventListener('playing', listener, true);
                             document.removeEventListener('loadeddata', listener, true);
-                            if (!stillCurrent()) return;
+                            if (!sameReload()) return;
                             try {
                                 const cur = getPlayerVideoElement();
                                 if (cur && !playerBufferState.userMuteIntent) {// MATTEO12SA: not if the user muted meanwhile
@@ -4745,7 +4870,7 @@
                         setTimeout(() => {
                             try {
                                 const cur = getPlayerVideoElement();
-                                if (!stillCurrent()) return;
+                                if (!sameReload()) return;
                                 if (cur && cur.muted) {
                                     if (playerBufferState.userMuteIntent) {// MATTEO12SA: the user muted it, possibly after the reload started
                                         vaftLog('[AD DEBUG] Hard reload backstop SKIPPED — muted by the user');
@@ -4790,11 +4915,24 @@
             {
                 setTimeout(() => {
                     try {
-                        if (!stillCurrent()) return;
-                        // Restore only if storage still contains the value we wrote before setSrc.
-                        // A newer selection (or a removal) by the viewer always takes precedence.
+                        if (!sameReload()) return;
+                        // MATTEO12SA 39.7.0: each setting goes back to its value before the reload. A value the script
+                        // wrote before setSrc (the quality playing) and still there is replaced by the viewer's. A value
+                        // changed during the reload is Twitch's own reset (the sound muted for the reload, the low latency or
+                        // mini player toggles), undone unless the viewer acted on the player since: then it may be theirs,
+                        // and it is kept. 39.1.0 to 39.6.0 put back the quality only. Read through the page's own storage
+                        // (the hook's copy), as Twitch reads it.
+                        const viewerActed = inputAt !== playerBufferState.lastUserInputAt;
                         for (const [key, value] of savedSettings) {
-                            if (value !== null && localStorage.getItem(key) === beforeReload.get(key) && value !== beforeReload.get(key)) {
+                            const current = localStorage.getItem(key), before = beforeReload.get(key);
+                            if (current === value) continue;
+                            if (current === before) {
+                                // The script's own write before setSrc, still there: the viewer's value back, or none
+                                // if the viewer had none (a fixed quality never chosen stays unsaved; Astra's review).
+                                if (value === null) localStorage.removeItem(key);
+                                else localStorage.setItem(key, value);
+                            } else if (!viewerActed && value !== null) {
+                                // A key Twitch creates during the reload is kept: it may be a real preference.
                                 localStorage.setItem(key, value);
                             }
                         }
@@ -4809,7 +4947,7 @@
                         // Only a large drift on the same live player warrants a seek. Never change playbackRate.
                         const reloadedContentType = getPlayerAndState()?.state?.props?.content?.type;
                         const isKnownNotLive = reloadedContentType !== undefined && reloadedContentType !== 'live';
-                        if (playerVideo && !playerVideo.paused && !isKnownNotLive && playerVideo.buffered.length > 0 && playerVideo.readyState >= 3) {
+                        if (stillCurrent() && playerVideo && !playerVideo.paused && !isKnownNotLive && playerVideo.buffered.length > 0 && playerVideo.readyState >= 3) {
                             const liveEdge = playerVideo.buffered.end(playerVideo.buffered.length - 1);
                             const drift = liveEdge - playerVideo.currentTime;
                             if (hardReload && drift > 5 && Number.isFinite(liveEdge) && liveEdge < 3600) {
@@ -4974,6 +5112,7 @@
                 MediaSession.prototype.setActionHandler = maskAsNative(function(action, handler) {
                     const counted = typeof handler === 'function' ? function() {
                         playerBufferState.lastUserInputAt = Date.now();
+                        playerBufferState.lastUserInputKind = 'media';// MATTEO12SA 39.7.0
                         return handler.apply(this, arguments);
                     } : handler;
                     return setActionHandler.call(this, action, counted);

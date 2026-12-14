@@ -89,6 +89,61 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 await until(twitchMute, 'the end-of-break reload', p => p.setSrc.length > 0);
                 await until(twitchMute, 'the sound comes back after Twitch\'s silent re-mute', p => p.muted === false, 6000);
             } finally { await twitchMute.close(); }
+            // 39.7.0: the mouse wheel over the player during the reload (the viewer scrolls the page) is no mute of the
+            // viewer's. 39.1.0 to 39.6.0 stopped putting the sound back after any click or wheel on the player then.
+            const scrolled = await openPlayer(browser);
+            try {
+                await drive(scrolled, { reloadMutes: true });
+                await adBreak(scrolled);
+                await endBreak(scrolled);
+                await until(scrolled, 'the end-of-break reload', p => p.setSrc.length > 0);
+                await scrolled.page.evaluate(() => document.querySelector('video').dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 })));
+                await until(scrolled, 'the sound comes back after a scroll over the player during the reload', p => p.muted === false, 6000);
+            } finally { await scrolled.close(); }
+            // 39.7.0 (Astra's review): Twitch's re-mute comes more than 1 s after the script's own mute, with the mouse
+            // wheel over the player just before it. The wheel never mutes: the sound comes back.
+            const late = await openPlayer(browser);
+            try {
+                await drive(late, { reloadMutes: true, reloadMuteDelay: 800 });
+                await adBreak(late);
+                await endBreak(late);
+                await until(late, 'the end-of-break reload', p => p.setSrc.length > 0);
+                await late.page.evaluate(() => document.querySelector('video').dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 })));
+                await late.pause(2000);
+                await until(late, 'the sound comes back after a late re-mute following a scroll', p => p.muted === false, 5000);
+            } finally { await late.close(); }
+        });
+
+        await t.test('quality: a fixed quality the viewer never saved is not left saved after the reload', async () => {
+            const fake = await openPlayer(browser);
+            try {
+                await drive(fake, { auto: false, group: '720p60' });
+                await fake.page.evaluate(() => localStorage.removeItem('video-quality'));
+                await adBreak(fake);
+                await endBreak(fake);
+                await until(fake, 'the end-of-break reload', p => p.setSrc.length > 0);
+                await fake.pause(3500);
+                assert.deepEqual(await savedQuality(fake), { read: null, stored: null }, 'the quality the script set for the reload is taken back');
+            } finally { await fake.close(); }
+        });
+
+        await t.test('settings: one Twitch resets during the reload is put back, unless the viewer acted on the player meanwhile', async () => {
+            for (const viewerActs of [false, true]) {
+                const fake = await openPlayer(browser);
+                try {
+                    await fake.page.evaluate(() => localStorage.setItem('lowLatencyModeEnabled', 'true'));
+                    await adBreak(fake);
+                    await endBreak(fake);
+                    await until(fake, 'the end-of-break reload', p => p.setSrc.length > 0);
+                    await fake.page.evaluate(viewerActs => {
+                        if (viewerActs) document.querySelector('.video-player').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+                        localStorage.setItem('lowLatencyModeEnabled', 'false');
+                    }, viewerActs);
+                    await fake.pause(3500);
+                    const stored = await fake.page.evaluate(() => Storage.prototype.getItem.call(localStorage, 'lowLatencyModeEnabled'));
+                    assert.equal(stored, viewerActs ? 'false' : 'true', viewerActs ? 'the viewer\'s newer choice is kept' : 'Twitch\'s reset is undone');
+                } finally { await fake.close(); }
+            }
         });
 
         await t.test('pause: a player the viewer paused is not restarted, even right after a nudge of the script', async () => {
@@ -455,7 +510,8 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
 
     });
 
-    test(`${name}: A35 buffered live recovery`, { timeout: 60000 }, async t => {
+    // 39.7.0: eleven cases of 3 to 7 s each.
+    test(`${name}: A35 buffered live recovery`, { timeout: 120000 }, async t => {
         const browser = await chromium.launch({ executablePath, headless: true });
         t.after(() => browser.close());
 
@@ -483,6 +539,33 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                     } else {
                         await until(fake, 'a reload if no data comes back', p => p.setSrc.length === 1, 3500);
                     }
+                    assert.deepEqual(fake.pageErrors, []);
+                } finally { await fake.close(); }
+            });
+        }
+
+        // 39.7.0: a player that plays again by itself during the wait still gets the end-of-break check of its delay behind
+        // live (it moves ahead in the video it has downloaded), but only when Twitch's player knows that delay. 39.6.0
+        // dropped the check, and the delay piled up during the stall stayed.
+        // Astra's review: a delay still too high after the move reloads (the 7 s rule of 38.3.0); one that cannot be read
+        // (undefined, null, an exception), or that becomes unreadable between the check and the decision ('flaky'), or a
+        // pause does nothing.
+        for (const latency of [9, 20, undefined, null, 'throw', 'flaky', 'paused']) {
+            await t.test('A35: the player plays again by itself during the wait, delay ' + (typeof latency === 'number' ? latency + ' s' : String(latency)), async () => {
+                const fake = await openPlayer(browser, { storage: { matteo12sa_liveTable: 'true' } });
+                try {
+                    await adBreak(fake);
+                    await drive(fake, { stalled: true, readyState: 2, networkState: 2, ranges: [] });
+                    await fake.pause(1800);
+                    await endBreak(fake);
+                    await until(fake, 'the break ends', p => !p.banner || !p.banner.shown);
+                    const seeksBefore = (await player(fake)).seeks;
+                    await drive(fake, { stalled: false, readyState: 4, networkState: 1, ranges: null, latency: latency === 'paused' ? 9 : latency });
+                    if (latency === 'paused') await fake.page.evaluate(() => window.__browserPause());
+                    await fake.pause(3000);
+                    const after = await player(fake);
+                    assert.equal(after.setSrc.length, latency === 20 ? 1 : 0, latency === 20 ? 'still 13 s behind after the move: reloaded' : 'a playing player is not reloaded');
+                    assert.equal(after.seeks - seeksBefore, latency === 9 ? 1 : 0, latency === 9 ? 'moved ahead in the downloaded video' : 'no move');
                     assert.deepEqual(fake.pageErrors, []);
                 } finally { await fake.close(); }
             });

@@ -1,5 +1,19 @@
 # Journal des versions
 
+## 39.7.0 — 14 décembre 2026
+
+Corrections issues de la relecture complète de la 39.6.0.
+
+- Après une pub d’ouverture donnée telle quelle, le moteur à table reprend au premier segment du direct. Il ne rejoue plus les segments vides déjà donnés, et le compteur de coupures (`EXT-X-DISCONTINUITY-SEQUENCE`) ne recule plus.
+- Quand un trou est sauté entre un flux de secours et le direct, ou après la vidéo vide, le changement de flux est signalé au lecteur. C’est aussi le cas dans un même flux qui reprend après le trou avec une coupure ou une nouvelle initialisation. Une liste brute plus courte ne fait plus reculer ce compte.
+- Après un rechargement complet, le son revient même après un clic ou un coup de molette sur le lecteur pendant l’écran noir. Un coup de molette seul ne compte plus comme une sourdine voulue, même si Twitch recoupe le son tardivement. Une sourdine voulue reste respectée, y compris juste après la remise du son par le script.
+- Après un rechargement, le son coupé, le volume, la faible latence et le mini-lecteur reprennent leur valeur d’avant si Twitch les a changés. Un réglage modifié par la personne pendant le rechargement est conservé. Une qualité fixée par le script pour le rechargement n’est plus laissée enregistrée quand la personne n’en avait aucune.
+- Si le lecteur repart seul pendant l’attente de fin de pub, le contrôle du retard sur le direct a quand même lieu, avec la règle des 7 s de la 38.3.0. Le script ne recharge jamais un lecteur qui joue quand ce retard est illisible.
+- Une lecture ratée d’un flux de secours propre (délai dépassé, erreur réseau ou serveur) passe au flux suivant mais garde la session pour le tour suivant. Une deuxième panne d’affilée sur la même session la remplace. Toute réponse valide entre les deux, même une pub, remet le compte à zéro.
+- Si la numérotation du direct disparaît après que le moteur à table a servi le lecteur, le passage au moteur de compatibilité recharge le lecteur une fois.
+- Quand le script passe à un autre flux de secours, un segment déjà annoncé à l’avance garde l’adresse annoncée si les deux flux ont la même initialisation et sans coupure. Sinon, et toujours dans un même flux, le segment définitif l’emporte. Cette règle prudente reste à vérifier sur le lecteur de Twitch.
+- Le faux Twitch des tests écrit le début et la fin des pubs comme le vrai Twitch (captures du 3 décembre). L’ancienne forme reste testée comme cas difficile. Les tests de relecture d’Astra sont repris. Quinze nouveaux défauts volontaires vérifient ces corrections.
+
 ## 39.6.0 — 13 décembre 2026
 
 - Sur un direct numéroté sans pub, le script réserve les 1,8 premières secondes à la lecture. Il prépare ensuite les secours à la réception de la liste suivante. Une pub déclenche la recherche immédiatement.

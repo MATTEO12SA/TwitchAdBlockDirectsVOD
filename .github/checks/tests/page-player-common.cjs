@@ -10,7 +10,8 @@ const chromium = loadChromium();
 
 // The fake player. window.__player holds what the test drives (readyState, stalled, paused, auto quality...) and what
 // it reads (setSrc calls, play/pause calls, seeks). setSrc behaves like a reload: the video empties, then plays again
-// 400 ms later, muted if reloadMutes (Twitch's silent re-mute after a new player instance).
+// 400 ms later, muted if reloadMutes (Twitch's silent re-mute after a new player instance). reloadMuteDelay (39.7.0):
+// the new instance starts with the sound on, as a new <video> does, and Twitch mutes it that many ms later.
 const playerPage = (content = 'live') => `<!doctype html><title>Fake Twitch</title>
 <style>body{margin:0}.video-player{position:relative;width:640px;height:360px}video{width:640px;height:300px;display:block}</style>
 <div id="root"><div class="video-player" data-a-target="video-player"><video></video>
@@ -59,14 +60,27 @@ const playerPage = (content = 'live') => `<!doctype html><title>Fake Twitch</tit
         getBufferDuration: () => s.stalled ? 0.1 : s.ahead,
         // Twitch's player says how far behind live it plays (latency: set by a test, else unknown), and whether it is in
         // low latency (lowLatency: false for the normal mode).
-        getLiveLatency: () => s.latency, isLiveLowLatency: () => s.lowLatency !== false,
+        // 'throw': unreadable; 'flaky': 9 s once, then unreadable (39.7.0).
+        getLiveLatency: () => {
+            if (s.latency === 'flaky') { s.latency = 'throw'; return 9; }
+            if (s.latency === 'throw') throw new Error('latency unavailable');
+            return s.latency;
+        },
+        isLiveLowLatency: () => s.lowLatency !== false,
         isPaused: () => s.paused, play: () => video.play(), pause: () => video.pause(), isAutoQualityMode: () => s.auto,
         getState: () => s.paused ? 'Idle' : s.readyState >= 3 ? 'Playing' : 'Buffering', load() {} };
     const playerState = {
         setSrc(options) {
             s.setSrc.push(Object.assign({}, options, { at: Date.now() }));
             s.readyState = 0;
-            setTimeout(() => { s.readyState = 4; s.stalled = false; if (s.reloadMutes) video.muted = true; }, 400);
+            setTimeout(() => {
+                s.readyState = 4;
+                s.stalled = false;
+                if (s.reloadMutes && s.reloadMuteDelay) {
+                    video.muted = false;
+                    setTimeout(() => { video.muted = true; }, s.reloadMuteDelay);
+                } else if (s.reloadMutes) video.muted = true;
+            }, 400);
         },
         setInitialPlaybackSettings() {},
         props: { get content() { return { type: s.content }; } }

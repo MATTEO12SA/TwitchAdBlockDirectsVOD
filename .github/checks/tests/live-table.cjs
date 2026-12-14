@@ -419,6 +419,10 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 const held = r.rows.slice(endAt + 3).filter(row => row.rewritten && /CLASS="twitch-stitched-ad"/.test(row.twitch));
                 assert.ok(endAt > 0 && held.length > 0, 'polls after the break\'s end with the finished ad still listed\n' + r.detail);
                 assert.ok(held.some(row => prefetches(row.text).length > 0), 'the live look-ahead, while Twitch still lists the finished ad\n' + r.detail);
+                // 39.7.0: Twitch announces the first live segments after an ad with their number (a cut, then
+                // EXT-X-TWITCH-LIVE-SEQUENCE, then the prefetch lines). They are live video for the player, never the blank.
+                const back = r.rows.flatMap(row => row.downloaded).filter(d => d.url.includes('/live-') && numberOf(d.url) >= firstLive && numberOf(d.url) <= firstLive + 1);
+                assert.ok(back.length === 2 && back.every(d => d.type === 'video/mp2t'), 'the first live segments after the ad are live video\n' + r.detail);
                 assert.deepEqual(fake.pageErrors, []);
             } finally { await fake.close(); }
         });
@@ -455,7 +459,9 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 const state = fake.twitch.state;
                 const first = await fake.poll();
                 const base = state.seq + 1;
-                state.heldBreak = { ads: [[base + 6, 8]], hold: 12, backups: false, marker: true };
+                // The fake's former look-ahead (lookAhead 'unnumbered'): the ad's first segments named ahead with no cut
+                // before them, so under live numbers. Twitch writes a cut first (fake-twitch.cjs); this is the harder case.
+                state.heldBreak = { ads: [[base + 6, 8]], hold: 12, backups: false, marker: true, lookAhead: 'unnumbered' };
                 // A slow backup (4 s): a backup's look-ahead, picked first, would stand for the ad's numbers and hide the
                 // page's. Without it, the page's is the only one the table could give.
                 state.backupDelayMs = 4000;

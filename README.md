@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo.
 
-**Version 39.6.0** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 39.7.0** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 **[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](#nouveautés) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
@@ -26,9 +26,9 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Une meilleure image pendant la pub.** Si le direct tombe en 360p, le script peut retrouver le 720p dès qu’il est disponible sans pub.
-- **Priorité au démarrage.** Si le direct commence sans pub, le script laisse la vidéo démarrer avant de préparer les secours. Si une pub commence, la recherche démarre tout de suite.
-- **Reprise après un gel.** Quand la suite du direct est déjà chargée, le script peut franchir un trou dans la vidéo sans recharger le lecteur.
+- **Le son revient après un rechargement.** Même si tu cliques sur le lecteur ou fais défiler la page pendant l’écran noir. Le volume, la faible latence et le mini-lecteur gardent aussi ton réglage.
+- **Une fin de pub plus propre.** Après une pub au début du direct, la vidéo reprend sans rejouer de vidéo vide. Le lecteur est prévenu à chaque changement de flux.
+- **Des flux de secours mieux gardés.** Un secours qui répond une fois trop lentement n’est plus abandonné tout de suite, ce qui évite souvent une nouvelle pub.
 
 [Voir l’historique complet des versions](.github/CHANGELOG.md)
 
@@ -73,7 +73,7 @@ Sur Twitch, appuie sur **F12** et ouvre **Console**. Les lignes du script commen
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 39.6.0 chargé` | Le script est actif. |
+| `Twitch Ad Block 39.7.0 chargé` | Le script est actif. |
 | `Pub détectée sur … (mid-roll)` | Twitch envoie une pub. |
 | `Pub bloquée, flux de secours : mobile_feed` | La pub est remplacée par un flux sans pub. |
 | `Fin de la pub (37 s de blocage)` | Le direct normal reprend. |

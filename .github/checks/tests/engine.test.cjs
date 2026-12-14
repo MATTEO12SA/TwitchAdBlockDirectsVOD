@@ -171,10 +171,19 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Share a bounded opening wait, release it on usable backup video and check buffered gaps
 //      sooner during numbered breaks. Follow the same stalled video briefly across the end.
 //      Defer speculative backup preparation until a clean poll at least 1.8 s after the first.
+//  33. 39.7.0: continue the table above an opening ad given raw (mainK places the raw positions) and from the
+//      raw playlist's last discontinuity domain; count a change of stream before the window's first segment after
+//      a skip, also within one stream for an explicit cut or a new MAP; a shorter raw playlist leaves the domain.
+//      Keep a backup session after one passing read failure, until a second one in a row on that same session (any
+//      valid answer ends the run). Reload once on a mid-stream switch to the compatibility engine. Give a number
+//      announced ahead the very segment announced only across two streams with the same MAP and no explicit cut.
+//      Restore sound and settings per reload rather than per input; the wheel alone never mutes; take back the
+//      script's own quality write. Keep the end-of-break delay check when the player recovers by itself, only with
+//      a delay read as a number, and never reload blind there.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '40c3518bd830749d5f26166116360302ba4ee555ab3e8f340debc2507f5ade62');
+        '6f37d33a05eabd723a602d37bb9ed41a89cf6f1b66b334e2050a85a0d1252516');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -609,6 +618,8 @@ test('user input: a mute set by the user survives the next reload, a Twitch mute
     const chat = { tagName: 'TEXTAREA', closest: () => null };
     const button = { tagName: 'BUTTON', closest: () => null };
     const mute = value => { video.muted = value; handlers.volumechange({ target: video }); };
+    // As setMutedByScript: the time and the state the script set.
+    const ownMute = value => { playerBufferState.lastOwnVolumeChangeAt = clock.now; playerBufferState.lastOwnMuted = value; mute(value); };
 
     // Twitch mutes on its own (no input): not the user's.
     mute(true); assert.equal(playerBufferState.userMuteIntent, false);
@@ -621,12 +632,27 @@ test('user input: a mute set by the user survives the next reload, a Twitch mute
     // Typing in chat, a click elsewhere on the page, or the script's own pre-mute: not the user's mute.
     clock.now += 10000; handlers.keydown({ target: chat, key: 'm' }); handlers.keydown({ target: outside, key: 'F12' }); handlers.keydown({ target: outside, key: 'm', ctrlKey: true }); handlers.pointerdown({ target: outside }); mute(true);
     assert.equal(playerBufferState.userMuteIntent, false);
-    mute(false); handlers.pointerdown({ target: inPlayer }); playerBufferState.lastOwnVolumeChangeAt = clock.now; mute(true);
+    mute(false); handlers.pointerdown({ target: inPlayer }); ownMute(true);
     assert.equal(playerBufferState.userMuteIntent, false);
     // The script's own unmute right after a click on the player is not the user's unmute either.
     clock.now += 5000; handlers.pointerdown({ target: inPlayer }); mute(true); assert.equal(playerBufferState.userMuteIntent, true);
-    clock.now += 500; playerBufferState.lastOwnVolumeChangeAt = clock.now; mute(false);
+    clock.now += 500; ownMute(false);
     assert.equal(playerBufferState.userMuteIntent, true, "the script's own unmute does not clear the user's mute");
+    // 39.7.0: within that second, the other state after the viewer's input is the viewer's (Astra's review of A).
+    clock.now += 5000; handlers.pointerdown({ target: inPlayer }); mute(false);
+    assert.equal(playerBufferState.userMuteIntent, false, 'the viewer unmutes with the button');
+    clock.now += 5000; ownMute(false); clock.now += 300; handlers.pointerdown({ target: inPlayer }); mute(true);
+    assert.equal(playerBufferState.userMuteIntent, true, "a mute right after the script's unmute is the viewer's");
+    // 39.7.0, after the mouse wheel alone: a mute that keeps the volume is Twitch's re-mute after a reload, not the
+    // viewer's; a volume wheel (FFZ) taken down to 0 is the viewer's (Astra's review of A).
+    video.volume = 0.5;
+    clock.now += 5000; handlers.pointerdown({ target: inPlayer }); mute(false);
+    assert.equal(playerBufferState.userMuteIntent, false);
+    clock.now += 5000; handlers.wheel({ target: inPlayer }); clock.now += 1200; mute(true);
+    assert.equal(playerBufferState.userMuteIntent, false, "Twitch's re-mute after a scroll over the player");
+    clock.now += 5000; handlers.wheel({ target: inPlayer }); video.volume = 0; mute(true);
+    assert.equal(playerBufferState.userMuteIntent, true, 'a volume wheel taken down to 0');
+    video.volume = 1;
 
     // 38.0.8: Space and the arrows act on a focused control outside the player, so they only count with nothing
     // focused; "m" and "k" are Twitch's shortcuts wherever the focus is, outside a text field.
