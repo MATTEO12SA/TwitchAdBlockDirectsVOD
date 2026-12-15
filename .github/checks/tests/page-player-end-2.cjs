@@ -25,28 +25,22 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             }
             return endAndCollect(fake, { afterEnd: () => fake.page.evaluate(() => window.simulateAds(0)) });
         };
-        for (const [what, depths, native] of [
-            ['no clean backup at the start of the break, one at its end', [9, 1], false],
-            ['the backup changes type during the break', [1, 2], false],
-            ['the same backup type for the whole break', [1, 1], true]]) {
-            await t.test(`guard: ${what}: ${native ? 'no reload' : 'a full reload, as in 38.2.0; the next break, carried by one backup, ends without one'}`, async () => {
+        // 40.0.0: one engine, the live table: whatever carried the break, the player's numbering goes on, so the break ends
+        // with the page's check only (no reload while the player plays). The 38.5.0 engine reloaded when no single clean
+        // backup carried the whole break.
+        for (const [what, depths] of [
+            ['no clean backup at the start of the break, one at its end', [9, 1]],
+            ['the backup changes type during the break', [1, 2]],
+            ['the same backup type for the whole break', [1, 1]]]) {
+            await t.test(`${what}: the end-of-break check only, no reload`, async () => {
                 const fake = await openPlayer(browser, debug);
                 try {
                     await drive(fake, { latency: 2.5 });
                     const r = await simulatedBreak(fake, depths);
                     // On failure: the whole journal of the case (what each poll of the break gave the player).
                     const detail = run => JSON.stringify(run.kinds) + '\n' + fake.consoleLines.join('\n');
-                    if (native) {
-                        assert.deepEqual(r.kinds, ['post-ad'], detail(r));
-                        assert.deepEqual(r.player.setSrc, [], detail(r));
-                    } else {
-                        assert.ok(r.kinds.includes('early') && !r.kinds.includes('post-ad'), detail(r));
-                        assert.deepEqual(r.player.setSrc, [FULL_RELOAD], detail(r));
-                        assert.ok(r.lines.includes('No single clean backup carried the whole break — reload kept'), detail(r));
-                        await fake.pause(3000);
-                        const next = await simulatedBreak(fake, [1, 1]);
-                        assert.deepEqual(next.kinds, ['post-ad'], detail(next));
-                    }
+                    assert.deepEqual(r.kinds, ['post-ad'], detail(r));
+                    assert.deepEqual(r.player.setSrc, [], detail(r));
                     assert.deepEqual(fake.pageErrors, []);
                 } finally { await fake.close(); }
             });
@@ -55,7 +49,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         // The end of an ad still listed after its marker left (A41): its segments are blanked; a player that downloaded
         // them has holes in its video and keeps the reload.
         for (const download of [true, false]) {
-            await t.test(`the end of the ad stays listed, its blank segments ${download ? 'downloaded: the reload is kept, and the next clean break ends without one (38.2.0: a reload each time)' : 'never downloaded: no reload (38.2.0: a reload)'}`, async () => {
+            await t.test(`the end of the ad stays listed, its blank segments ${download ? 'downloaded: the end-of-break check keeps the place, no reload (38.5.0 engine: a reload)' : 'never downloaded: no reload (38.2.0: a reload)'}`, async () => {
                 const fake = await openPlayer(browser, debug);
                 try {
                     const served = [];
@@ -69,24 +63,19 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                         }
                         fake.twitch.state.heldAds = false;
                     } });
-                    if (download) {
-                        assert.ok(served.length > 0, 'blank segments were downloaded');
-                        assert.ok(r.kinds.includes('early') && !r.kinds.includes('post-ad'), JSON.stringify(r.kinds));
-                        assert.equal(r.player.setSrc.length, 1);
-                        assert.ok(logged(r, /blank segment\(s\) given to the player this break — reload kept/), r.lines.join('\n'));
-                        // Only this break's blank segments count: the next clean break ends without a reload.
-                        await fake.pause(3000);
-                        const next = await breakThenEnd(fake, { latency: 2.5 });
-                        assert.deepEqual(next.kinds, ['post-ad'], next.lines.join('\n'));
-                    } else {
-                        assert.deepEqual(r.kinds, ['post-ad']);
-                        assert.deepEqual(r.player.setSrc, []);
-                    }
+                    // The table lists none of those ad segments after the break (nothing to download); the 38.5.0 engine
+                    // listed them blanked.
+                    assert.ok(served.every(s => s.type !== 'video/mp2t'), 'no ad picture');
+                    assert.deepEqual(r.kinds, ['post-ad'], r.lines.join('\n'));
+                    assert.deepEqual(r.player.setSrc, [], r.lines.join('\n'));
                 } finally { await fake.close(); }
             });
         }
 
-        await t.test('HEVC stream moved to AVC for the break: one reload during the break (38.2.0: two), and one at its end to bring HEVC back', async () => {
+        // 40.0.0: the table fills the break from a backup's HEVC variant (the backups have the stream's ladder), so the
+        // player is not moved to AVC: no reload at all (38.5.0 engine: one to AVC, one back to HEVC). A stream whose backups
+        // lack its codec is moved to AVC and back: live-table.cjs follows that through the master and the variants.
+        await t.test('HEVC stream with HEVC backups: no reload during the break, the end-of-break check only', async () => {
             // The stream is HEVC from the player's first request (the engine keeps the first master).
             const fake = await openFakeTwitch(browser, script, { ...debug, page: playerPage(), worker: false });
             try {
@@ -96,18 +85,12 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 await fake.pause(1500);
                 await drive(fake, { latency: 2.5 });
                 fake.twitch.state.mainAds = true;
-                await until(fake, 'the reload to AVC at the start of the break', p => p.setSrc.length >= 1, 10000);
-                // The reloaded player now plays the AVC variant the modified master puts in place of the HEVC one.
-                await fake.useVariant('-chunked.');
+                await until(fake, 'the banner shows during the break', p => p.banner && p.banner.shown, 10000);
                 await fake.pause(4000);
-                const during = (await player(fake)).setSrc;
-                // 38.2.0: the poll that asked the AVC reload also stripped the whole HEVC playlist with nothing cached, and
-                // a full early reload followed at once (a new session, often a new ad).
-                assert.equal(during.length, 1, 'one reload during the break: ' + JSON.stringify(during));
-                await fake.expectLine(/Early reload held — the player was reloaded less than 3 s ago/);
+                assert.deepEqual((await player(fake)).setSrc, [], 'no reload during the break');
                 const r = await endAndCollect(fake);
-                assert.ok(!r.kinds.includes('post-ad'), 'no end without reload on a player moved to AVC: ' + JSON.stringify(r.kinds));
-                assert.ok(r.player.setSrc.length > during.length, 'a reload at the end of the break');
+                assert.deepEqual(r.kinds, ['post-ad'], r.lines.join('\n'));
+                assert.deepEqual(r.player.setSrc, [], r.lines.join('\n'));
             } finally { await fake.close(); }
         });
 
@@ -115,7 +98,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             const fake = await openPlayer(browser, { storage: { matteo12sa_debug: '1', matteo12sa_nativeAdEnd: 'false' } });
             try {
                 const r = await breakThenEnd(fake, { latency: 2.5 });
-                assert.deepEqual(r.kinds, ['early']);
+                assert.deepEqual(r.kinds, ['forced-ad-end']);
                 assert.deepEqual(r.player.setSrc, [FULL_RELOAD]);
             } finally { await fake.close(); }
         });
@@ -155,15 +138,14 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             });
         }
 
-        await t.test('guard: the 360p backup (autoplay) carried the break: a full reload brings the quality back', async () => {
+        await t.test('the 360p backup (autoplay) carried the break: the page\'s own quality comes back with no reload (38.5.0 engine: a full reload)', async () => {
             const fake = await openPlayer(browser, { storage: { ...debug.storage, ...COLD } });
             try {
                 // Every Source type is refused: the engine falls back to the 360p one.
                 fake.twitch.state.fail.gql = { mobile_feed: 500, site: 500, popout: 500, mobile_web: 500, embed: 500 };
                 const r = await breakThenEnd(fake, { latency: 2.5 });
-                assert.ok(logged(r, /End-of-break reload: autoplay \(360p\)/), r.lines.join('\n'));
-                assert.deepEqual(r.kinds, ['early']);
-                assert.deepEqual(r.player.setSrc, [FULL_RELOAD]);
+                assert.deepEqual(r.kinds, ['post-ad'], r.lines.join('\n'));
+                assert.deepEqual(r.player.setSrc, [], r.lines.join('\n'));
             } finally { await fake.close(); }
         });
     });

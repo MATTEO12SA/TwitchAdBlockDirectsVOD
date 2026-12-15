@@ -1,5 +1,16 @@
 # Journal des versions
 
+## 40.0.2 — 16 décembre 2026
+
+Le moteur de la 40.0.0 revient avec une protection contre le blocage après une pub. La correction des VOD de la 40.0.1 est conservée.
+
+- Si un secours passe à son tour en pub et que le lecteur cesse de demander la suite, il pouvait rester bloqué sans jamais détecter la fin de la coupure. Après six secondes sans nouvelle liste et sans lecture, le script vérifie la dernière qualité suivie. Cette vérification ne déplace pas la lecture.
+- Si la pub continue, le script attend. Quand deux segments de direct sont de nouveau disponibles, il peut relancer le lecteur encore bloqué. Si les vérifications restent sans réponse pendant 30 secondes, il tente aussi une relance. Cette protection intervient au maximum une fois toutes les deux minutes et respecte les pauses volontaires.
+- La surveillance tient compte d’une pause automatique du lecteur pendant la coupure. Une pause au clavier, à la souris ou via les commandes multimédias reste prioritaire.
+- Quand une autre qualité a vu le même retour du direct, sa dernière liste incomplète pouvait retarder la fin du blocage de six secondes. Deux segments de direct sur la qualité en cours suffisent si les deux listes reprennent au même numéro après les pubs.
+- La qualité Auto vise le 720p au démarrage et le script privilégie les secours de meilleure qualité. Une qualité plus basse reste possible selon les flux et la connexion.
+- Deux essais reproduisent le passage du secours mobile à la pub, avec et sans poursuite des demandes du lecteur. Une vraie coupure sur un compte connecté reste à confirmer.
+
 ## 40.0.1 — 15 décembre 2026
 
 Retour au moteur de la 39.7.0, avec une seule correction en plus.

@@ -4,7 +4,7 @@
   "scripts": {
     "check": "node --check ../../vaft.user.js",
     "test": "node --test tests/release.test.cjs tests/engine.test.cjs tests/stability.test.cjs tests/vod.test.cjs tests/client-ads.test.cjs tests/alarm.test.cjs",
-    "test:browser": "node --test tests/page-player.cjs tests/page-player-end-2.cjs tests/page-player-end.cjs tests/page-player-mark.cjs tests/held-break.cjs tests/live-faults.cjs tests/live-engine.cjs tests/zero-360p.cjs tests/live-table.cjs tests/native-xhr.cjs",
+    "test:browser": "node --test tests/page-player.cjs tests/page-player-end-2.cjs tests/page-player-end.cjs tests/page-player-mark.cjs tests/page-player-recovery.cjs tests/held-break.cjs tests/live-faults.cjs tests/live-engine.cjs tests/zero-360p.cjs tests/live-table.cjs tests/native-xhr.cjs",
     "test:mutants": "node mutants.cjs",
     "test:mutants:full": "node mutants.cjs --full",
     "test:quick": "npm run check && npm test && npm run test:mutants"
