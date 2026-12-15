@@ -1,5 +1,16 @@
 # Journal des versions
 
+## 40.0.1 — 15 décembre 2026
+
+Retour au moteur de la 39.7.0, avec une seule correction en plus.
+
+- **Retour en arrière :** avec la 40.0.0, le direct pouvait rester figé après une pub au milieu du direct, alors que tous les flux de secours avaient des pubs (signalé le jour même). La 40.0.1 reprend tel quel le code de la 39.7.0 pour le direct, les secours, la qualité et le démarrage. Les changements de la 40.0.0 décrits plus bas ne sont plus dans le script, sauf le suivant.
+- **Gardé : pub incrustée des VOD quand on est connecté.**
+  - Le problème : depuis décembre 2026, Twitch sert une VOD à un compte connecté comme un direct, avec la pub incrustée dans la vidéo. La 39.7.0 prenait ce flux pour un direct perdu : elle rechargeait le lecteur pour rien, et la pub passait quand même (relevé d’un spectateur, 15 décembre).
+  - La correction : le script retire les morceaux de pub et garde ceux de la vidéo, avec leurs vrais numéros, sans recharger le lecteur. Si la liste ne contient encore que de la pub, l’image attend la vidéo au lieu de montrer la pub. Elle ne touche que les VOD, pas le direct.
+  - Retour en arrière : `localStorage.setItem('matteo12sa_stripVodAds', 'false')` dans la console, puis recharger.
+- Le numéro 40.0.1 permet à Violentmonkey de remplacer automatiquement la 40.0.0.
+
 ## 40.0.0 — 15 décembre 2026
 
 Un seul moteur gère tous les directs, la première image du direct arrive en 720p, et la pub incrustée des VOD est retirée.

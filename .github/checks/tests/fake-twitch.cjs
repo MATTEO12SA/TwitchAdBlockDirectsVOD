@@ -436,8 +436,9 @@ async function openFakeTwitch(browser, script, { storage = {}, before = [], page
     await context.addInitScript(() => {
         Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
     });
-    // The test's localStorage values (40.0.0: the table is the only engine, no switch for it).
-    await context.addInitScript(values => { for (const [k, v] of Object.entries(values)) localStorage.setItem(k, v); }, { ...storage });
+    // 39.0.0: the live table is switched off unless a test asks for it (matteo12sa_liveTable: 'true', live-table.cjs):
+    // these tests check the 38.5.0 engine, which the table falls back to on a stream without live numbers.
+    await context.addInitScript(values => { for (const [k, v] of Object.entries(values)) localStorage.setItem(k, v); }, { matteo12sa_liveTable: 'false', ...storage });
     for (const content of before) await context.addInitScript({ content });
     await context.addInitScript({ content: script });
     const page = await context.newPage();
@@ -502,7 +503,7 @@ async function openFakeTwitch(browser, script, { storage = {}, before = [], page
         download: async urls => (await ask({ key: 'fixture-segments', urls }, ['fixture-segments'])).out,
         // Messages the engine sent to the page, from the given index on (each phase looks at its own).
         messages: (from = 0) => page.evaluate(from => window.__fixture.messages.slice(from)
-            .filter(m => !String(m?.key).startsWith('fixture-')).map(m => ({ key: m.key, hasAds: m.hasAds, kind: m.kind, keepPlace: m.keepPlace, allBackupsAdLaden: m.allBackupsAdLaden, isStrippingAdSegments: m.isStrippingAdSegments, activeBackupPlayerType: m.activeBackupPlayerType })), from),
+            .filter(m => !String(m?.key).startsWith('fixture-')).map(m => ({ key: m.key, hasAds: m.hasAds, kind: m.kind, keepPlace: m.keepPlace, allBackupsAdLaden: m.allBackupsAdLaden, isStrippingAdSegments: m.isStrippingAdSegments })), from),
         messageCount: () => page.evaluate(() => window.__fixture.messages.length),
         pause: ms => page.waitForTimeout(ms),
         // Console lines arrive asynchronously: resolves true when one matches, false after the delay.
@@ -523,9 +524,9 @@ async function openFakeTwitch(browser, script, { storage = {}, before = [], page
             return null;
         },
         // The engine's own state in the player's worker (its top-level names), for the memory checks.
-        inWorker: async (fn, arg) => {
+        inWorker: async fn => {
             const worker = page.workers().find(w => w.url().startsWith('blob:'));
-            return worker ? worker.evaluate(fn, arg) : undefined;
+            return worker ? worker.evaluate(fn) : undefined;
         },
         close: () => context.close()
     };

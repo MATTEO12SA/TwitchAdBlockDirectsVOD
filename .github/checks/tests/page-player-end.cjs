@@ -111,23 +111,20 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
-        // 40.0.0: blank video ends with the page's check, keeping the place (38.4.0), and no reload while the player plays.
-        // The 38.5.0 engine reloaded after a break no backup could carry.
-        await t.test('no backup (tokens refused, ad segments blanked): the end-of-break check keeps the place, no reload', async () => {
+        await t.test('guard: no backup (tokens refused, ad segments blanked): a full reload as before', async () => {
             const fake = await openPlayer(browser, { storage: { ...debug.storage, ...COLD } });
             try {
                 const r = await breakThenEnd(fake, { latency: 2.5, tokens: 500 });
-                assert.deepEqual(r.kinds, ['post-ad'], r.lines.join('\n'));
-                assert.deepEqual(r.player.setSrc, [], r.lines.join('\n'));
+                assert.ok(r.kinds.includes('early') && !r.kinds.includes('post-ad'), JSON.stringify(r.kinds));
+                assert.ok(r.player.setSrc.some(c => c.isNewMediaPlayerInstance), JSON.stringify(r.player.setSrc));
             } finally { await fake.close(); }
         });
 
-        await t.test('every backup has ads (blank video during the break): the end-of-break check keeps the place, no reload', async () => {
+        await t.test('guard: every backup has ads (frozen picture during the break): no end without reload', async () => {
             const fake = await openPlayer(browser, debug);
             try {
                 const r = await breakThenEnd(fake, { latency: 2.5, backupAds: true });
-                assert.deepEqual(r.kinds, ['post-ad'], r.lines.join('\n'));
-                assert.deepEqual(r.player.setSrc, [], r.lines.join('\n'));
+                assert.ok(!r.kinds.includes('post-ad'), JSON.stringify(r.kinds));
             } finally { await fake.close(); }
         });
     });

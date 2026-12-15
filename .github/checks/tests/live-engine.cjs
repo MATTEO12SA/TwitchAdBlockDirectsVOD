@@ -58,11 +58,37 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             const from = await fake.pollUntilBreakEnds();
             assert.notEqual(from, null, 'a player reload is asked at break end');
             assert.ok((await fake.messages(from)).some(m => m.key === 'UpdateAdBlockBanner' && m.hasAds === false), 'banner switched off');
-            await fake.expectLine(/^Fin de la pub \(\d+(?:\.\d)? s de blocage\)$/);
+            await fake.expectLine(/^Fin de la pub \(\d+\.\d s de blocage\)$/);
         });
 
-        // 40.0.0: the 38.1.0 renumbering of a backup by date or by its own numbers belonged to the 38.5.0 engine. The
-        // live table places every backup segment by Twitch's live number (live-table.cjs follows the numbering).
+        await t.test('a backup numbered below the live stream is renumbered onto it by the live sequence, the same way on every poll', async () => {
+            await fake.pause(1600);
+            // A midroll that starts after 2 live segments; the backups number the stream 10 lower and date it 1.6 s later
+            // (by date, 38.1.0 gave them one number too many).
+            twitch.state.backupBehind = 10;
+            twitch.state.backupSkewMs = 1600;
+            twitch.state.mainAdsFrom = 2;
+            twitch.state.mainAds = true;
+            try {
+                for (let i = 0; i < 3; i++) {
+                    if (i) await fake.pause(300);
+                    const during = await fake.poll();
+                    assert.ok(allLive(during.text), 'still the clean backup:\n' + during.text);
+                    const served = servedBackupFor(twitch, during.text);
+                    assert.ok(served, 'the backup the player got was served by the fake');
+                    // The fake numbers the backup 10 lower for the same moments: the player gets the live numbering back.
+                    assert.equal(sequenceOf(during.text), sequenceOf(served) + 10, 'poll ' + (i + 1) + ':\n' + during.text);
+                    // Twitch's live sequence is already the page's: it stays as served (38.1.0 moved it too).
+                    assert.equal(sequenceOf(during.text, 'TWITCH-LIVE-SEQUENCE'), sequenceOf(served, 'TWITCH-LIVE-SEQUENCE'));
+                }
+            } finally {
+                twitch.state.mainAds = false;
+                twitch.state.backupBehind = 0;
+                twitch.state.backupSkewMs = 0;
+                twitch.state.mainAdsFrom = 0;
+                await fake.pollUntilBreakEnds();
+            }
+        });
 
         await t.test('when every backup also has ads: blank video for each ad segment, sessions kept, no reload mid-break', async () => {
             // Past the 1.5 s that follow a player reload, when the engine only probes one backup type.
@@ -116,9 +142,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 const withMarker = await fake.poll();
                 assert.match(twitch.state.served[withMarker.url], /twitch-maf-ad/);
                 assert.doesNotMatch(withMarker.text, /twitch-maf-ad/);
-                // The table's window may be longer than Twitch's: every segment Twitch listed is given, live.
-                for (const s of segments(twitch.state.served[withMarker.url])) assert.ok(segments(withMarker.text).includes(s), s + ' given');
-                assert.ok(allLive(withMarker.text), withMarker.text);
+                assert.deepEqual(segments(withMarker.text), segments(twitch.state.served[withMarker.url]));
                 await fake.expectLine(/^Pub en incrustation empêchée sur fixture_channel/);
                 // The marker announces Twitch's own overlay ad, not a stitched break: no backup, no banner, no reload.
                 await fake.poll();
@@ -129,7 +153,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             }
         });
 
-        // 40.0.0: a VOD served like a live stream to a logged-in viewer (December 2026), its pre-roll stitched in.
+        // 40.0.1: a VOD served like a live stream to a logged-in viewer (December 2026), its pre-roll stitched in.
         await t.test('a VOD served like a live stream: its stitched pre-roll is taken out, without a reload', async () => {
             const from = await fake.messageCount();
             const master = await fake.fetchText(USHER_VOD);
@@ -186,18 +210,16 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             assert.ok(!fake.consoleLines.some(l => /^Une pub semble passer/.test(l)), 'no false alarm:\n' + fake.consoleLines.join('\n'));
         });
 
-        // 40.0.0: once a stream has had a break, the live table gives the player only numbered live segments: ad segments
-        // under a marker the script does not know are blanked, so they are no leak to report (the alarm of a leak before any
-        // break is in stability.test.cjs). The 38.5.0 engine passed them on and only reported them.
-        await t.test('ad segments with an unknown marker are blanked, and no leak is reported', async () => {
+        await t.test('missed-ad alarm: ad segments with an unknown marker are reported, and left as they are', async () => {
             twitch.state.unmarked = true;
             try {
-                const lines = fake.consoleLines.length;
-                const got = await fake.poll();
-                const ads = segments(got.text).filter(s => s.includes('/ad-'));
-                for (const d of ads.length ? await fake.download(ads) : []) assert.notEqual(d.type, 'video/mp2t', 'an ad segment is blank: ' + d.url);
-                await fake.pause(1500);
-                assert.ok(!fake.consoleLines.slice(lines).some(l => /^Une pub semble passer/.test(l)), fake.consoleLines.slice(lines).join('\n'));
+                const leaked = await fake.poll();
+                assert.equal(leaked.text, twitch.state.served[leaked.url], 'detection only: the playlist reaches the player as served');
+                // The worker's clue reaches the page's alarm, which writes the whole report.
+                await fake.expectLine(/^Une pub semble passer sans être bloquée : copie ces lignes pour la signaler$/);
+                // The unknown marker is named, and only it: Twitch's "timestamp" line is known since 38.2.0 (backlog A39).
+                await fake.expectLine(/^Indice : la playlist de fixture_channel a des segments qui ne sont pas du direct, sans annonce de pub connue du script \(titres : Amazon\|… ; annonces inconnues : twitch-renamed-ad\)$/);
+                await fake.expectLine(/^Page : direct \/fixture_channel — script \d+\.\d+\.\d+ — coupure pub gérée par le script : non — pubs fixes : /);
             } finally {
                 twitch.state.unmarked = false;
             }
@@ -236,10 +258,16 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             }
         });
 
-        await t.test('opt-out: the untracked-playlist reload can be switched off', async () => {
-            const optOut = await openFakeTwitch(browser, script, { storage: { matteo12sa_untrackedReload: 'false' } });
+        await t.test('opt-out: the backup renumbering and the untracked-playlist reload can be switched off', async () => {
+            const optOut = await openFakeTwitch(browser, script, { storage: { matteo12sa_alignBackupSequence: 'false', matteo12sa_untrackedReload: 'false' } });
             try {
                 await optOut.poll();
+                optOut.twitch.state.backupBehind = 10;
+                optOut.twitch.state.mainAds = true;
+                const during = await optOut.poll();
+                const served = servedBackupFor(optOut.twitch, during.text);
+                assert.ok(served, during.text);
+                assert.equal(sequenceOf(during.text), sequenceOf(served), 'numbered as served');
                 const from = await optOut.messageCount();
                 await optOut.fetchText(WEAVER + 'stray-chunked.m3u8');
                 assert.ok(!(await optOut.messages(from)).some(m => m.key === 'ReloadPlayer'), 'no untracked reload');

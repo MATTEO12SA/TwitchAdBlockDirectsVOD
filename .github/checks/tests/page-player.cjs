@@ -471,7 +471,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         });
 
         await t.test('39.1: codec reloads on the page, then an old timer must not unmute the next channel', async () => {
-            const fake = await openPlayer(browser);
+            const fake = await openPlayer(browser, { storage: { matteo12sa_liveTable: 'true' } });
             try {
                 await fake.postAsEngine({ key: 'ReloadPlayer', kind: 'codec-avc' });
                 await until(fake, 'move to AVC', p => p.setSrc.length === 1);
@@ -494,7 +494,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         });
 
         await t.test('39.1: a failed automatic play is recovered once, on the same live player', async () => {
-            const fake = await openPlayer(browser);
+            const fake = await openPlayer(browser, { storage: { matteo12sa_liveTable: 'true' } });
             try {
                 await fake.page.evaluate(() => {
                     const video = document.querySelector('video');
@@ -517,7 +517,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
 
         for (const action of ['pause', 'still empty']) {
             await t.test('A35: empty buffer after the break, ' + action, async () => {
-                const fake = await openPlayer(browser);
+                const fake = await openPlayer(browser, { storage: { matteo12sa_liveTable: 'true' } });
                 try {
                     await adBreak(fake);
                     await drive(fake, { stalled: true, readyState: 2, networkState: 2, ranges: [] });
@@ -552,7 +552,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         // pause does nothing.
         for (const latency of [9, 20, undefined, null, 'throw', 'flaky', 'paused']) {
             await t.test('A35: the player plays again by itself during the wait, delay ' + (typeof latency === 'number' ? latency + ' s' : String(latency)), async () => {
-                const fake = await openPlayer(browser);
+                const fake = await openPlayer(browser, { storage: { matteo12sa_liveTable: 'true' } });
                 try {
                     await adBreak(fake);
                     await drive(fake, { stalled: true, readyState: 2, networkState: 2, ranges: [] });
@@ -572,7 +572,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         }
 
         await t.test('A35: keep playable data, then recover the same stall across the end of a break', async () => {
-            const fake = await openPlayer(browser);
+            const fake = await openPlayer(browser, { storage: { matteo12sa_liveTable: 'true' } });
             try {
                 await adBreak(fake);
                 const t0 = await fake.page.evaluate(() => {
@@ -597,7 +597,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         });
 
         await t.test('A35: during a break, a backup stuck at a hole in its buffer jumps past the hole, without a reload', async () => {
-            const fake = await openPlayer(browser);
+            const fake = await openPlayer(browser, { storage: { matteo12sa_liveTable: 'true' } });
             try {
                 await adBreak(fake);
                 const { t0, seeksBefore } = await fake.page.evaluate(() => ({ t0: window.__player.time, seeksBefore: window.__player.seeks.length }));

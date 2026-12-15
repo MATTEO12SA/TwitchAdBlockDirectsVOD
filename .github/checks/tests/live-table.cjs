@@ -4,8 +4,8 @@
 // Twitch numbers each live segment once for the whole broadcast (#EXT-X-TWITCH-LIVE-SEQUENCE), the same on every
 // session; from a stream's first ad on, the player gets a playlist written from a table of these numbers (the page's
 // segment, a backup's when the ad took its place, a blank video when no stream has it). The idea is scamorza/
-// TwitchAdBlock's "live-sequence ledger" (MIT licence), read, not copied. 40.0.0: the table is the only engine (the
-// liveTable switch and the 38.5.0 engine are gone).
+// TwitchAdBlock's "live-sequence ledger" (MIT licence), read, not copied. The fake switches the table off unless a test
+// asks for it: every test here sets matteo12sa_liveTable = 'true'.
 // What the player must get, whatever the backups carry: no ad it plays (each new segment it downloads, and each one
 // announced ahead in a playlist the engine wrote, is live video or the engine's blank), each listed segment under its own
 // number (MEDIA-SEQUENCE + index = the segment's number, the fake's offset being 0), a numbering that never goes back, one
@@ -120,10 +120,10 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
     test(`${name}: live-number table (39.2.0)`, { timeout: 300000 }, async t => {
         const browser = await chromium.launch({ executablePath, headless: true });
         t.after(() => browser.close());
-        const open = (storage = {}) => openFakeTwitch(browser, script, { storage: { matteo12sa_debug: '1', ...storage } });
+        const open = (storage = {}) => openFakeTwitch(browser, script, { storage: { matteo12sa_debug: '1', matteo12sa_liveTable: 'true', ...storage } });
 
         await t.test('a classic player worker passed as a URL object is intercepted once', async () => {
-            const fake = await openFakeTwitch(browser, script, { worker: 'URL' });
+            const fake = await openFakeTwitch(browser, script, { worker: 'URL', storage: { matteo12sa_liveTable: 'true' } });
             try {
                 fake.twitch.state.mainAds = true;
                 const first = await fake.poll();
@@ -148,11 +148,9 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 } finally { await fake.close(); }
             });
         }
-        // 40.0.0: no switch to the 38.5.0 engine any more (39.1.0 to 39.7.0): the table numbers the lists itself, and moves
-        // the backups onto the page's numbers by date.
-        for (const mode of ['from the start', 'mid-break']) {
+        for (const mode of ['automatic', 'manual', 'mid-break']) {
             await t.test('unnumbered lists, first backup down, recovery: ' + mode, async () => {
-                const fake = await open({ matteo12sa_warmBackups: 'false' });
+                const fake = await open({ matteo12sa_liveTable: String(mode !== 'manual'), matteo12sa_warmBackups: 'false' });
                 try {
                     const state = fake.twitch.state;
                     state.withoutLiveNumbers = mode !== 'mid-break';
@@ -167,16 +165,9 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                         state.withoutLiveNumbers = true;
                     }
                     state.mainAdsFrom = 2;
-                    // The table answers at once; the backup comes within a few polls (the fake's backups list the same
-                    // segment addresses as the page: the engine says which one it uses).
-                    const active = () => fake.inWorker(() => Object.values(StreamInfos)[0].ActiveBackupPlayerType);
-                    let during = await fake.poll();
-                    for (let i = 0; i < 8 && (await active()) !== 'site'; i++) {
-                        await fake.pause(300);
-                        during = await fake.poll();
-                    }
-                    assert.equal(await active(), 'site', fake.consoleLines.slice(-30).join('\n'));
-                    assert.ok(segments(during.text).at(-1)?.includes('/live-'), during.text);
+                    const during = await fake.poll();
+                    if (mode !== 'manual') assert.equal(await fake.inWorker(() => Object.values(StreamInfos)[0].TableDisabled), true);
+                    assert.ok(segments(during.text).length, during.text);
                     assert.doesNotMatch(during.text, /twitch-stitched-ad|\/ad-|TWITCH-LIVE-SEQUENCE/);
                     assert.ok(state.gql.includes('site'), state.gql.join(','));
                     assert.ok((await fake.download(segments(during.text))).every(item => item.type === 'video/mp2t'));
@@ -187,8 +178,6 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                         assert.doesNotMatch(after.text, /\/ad-/);
                     }
                     assert.equal(await fake.inWorker(() => Object.values(StreamInfos)[0].IsShowingAd), false);
-                    // The end of the break is checked on the page (post-ad), which does not reload a playing player.
-                    assert.deepEqual((await fake.messages(0)).filter(m => m.key === 'ReloadPlayer' && m.kind !== 'post-ad'), [], 'no reload');
                     assert.deepEqual(fake.pageErrors, []);
                 } finally { await fake.close(); }
             });
@@ -202,14 +191,9 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 await fake.poll();
                 state.mainAds = true;
                 state.mainAdsFrom = 2;
-                const active = () => fake.inWorker(() => Object.values(StreamInfos)[0].ActiveBackupPlayerType);
-                let during = await fake.poll();
-                for (let i = 0; i < 8 && (await active()) !== 'site'; i++) {
-                    await fake.pause(300);
-                    during = await fake.poll();
-                }
-                assert.equal(await active(), 'site');
-                assert.ok(segments(during.text).at(-1)?.includes('/live-'), during.text);
+                const during = await fake.poll();
+                assert.equal(await fake.inWorker(() => Object.values(StreamInfos)[0].ActiveBackupPlayerType), 'site');
+                assert.ok(segments(during.text).length);
                 assert.doesNotMatch(during.text, /twitch-stitched-ad|\/ad-/);
                 assert.deepEqual(fake.pageErrors, []);
             } finally { await fake.close(); }
@@ -226,13 +210,9 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 const without = fake.twitch.state.served[clean].replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/m, '');
                 fake.twitch.state.nextMainBody = without;
                 const out = await fake.poll();
-                // 40.0.0: the table goes on (the same moments keep their numbers), no switch of engine.
-                assert.equal(await fake.inWorker(() => Object.values(Object.values(StreamInfos)[0].TableLanes || {}).length > 0), true);
-                const live = segments(without);
-                assert.deepEqual(segments(out.text).slice(-live.length), live, out.text);
-                assert.equal(await fake.inWorker(urls => urls.some(url => AdSegmentCache.has(url)), live), false, 'no live file taken for an ad');
+                assert.equal(out.text, without);
+                assert.equal(await fake.inWorker(() => Object.values(StreamInfos)[0].TableDisabled), true);
                 assert.ok((await fake.download(segments(out.text))).every(item => item.type === 'video/mp2t'));
-                assert.deepEqual((await fake.messages(0)).filter(m => m.key === 'ReloadPlayer' && m.kind !== 'post-ad'), [], 'no reload (the break before ends with its check)');
             } finally { await fake.close(); }
         });
         await t.test('no early end on an unmarked ad tail, forced reload once, opt-out keeps display markers', async () => {
@@ -462,13 +442,10 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 const listedAt = r.rows.findIndex(row => segments(row.twitch).some(u => u.includes('/live-') && numberOf(u) >= firstLive));
                 const givenAt = r.rows.findIndex(row => row.numbers.some(n => n >= firstLive));
                 assert.ok(listedAt > 0 && givenAt >= 0 && givenAt <= listedAt + 2, 'live after the ad: listed by Twitch at poll ' + listedAt + ', given at poll ' + givenAt + '\n' + r.detail);
-                // Keep the first known good segment available.
+                // Keep the first known good segment available, while future URLs still need confirmation.
                 assert.ok(r.rows[listedAt].numbers.includes(firstLive), 'first live segment delayed\n' + r.detail);
-                // 40.0.0: in Twitch's end of an ad (the source live again, a cut, the live number), the look-ahead is the live
-                // stream's: the first live segment is announced ahead before Twitch lists it, and no ad is ever announced.
-                const announcedAt = r.rows.findIndex(row => prefetches(row.text).some(u => u.includes('/live-') && numberOf(u) === firstLive));
-                assert.ok(announcedAt >= 0 && announcedAt < listedAt, 'announced ahead at poll ' + announcedAt + ', listed at poll ' + listedAt + '\n' + r.detail);
-                assert.ok(r.rows.every(row => prefetches(row.text).every(u => u.includes('/live-'))), 'only live look-ahead\n' + r.detail);
+                if (r.rows[listedAt].numbers.at(-1) === firstLive)
+                    assert.equal(prefetches(r.rows[listedAt].text).length, 0, 'wait for confirmation before announcing future segments');
                 const endAt = r.rows.findIndex(row => segments(row.twitch).filter(u => u.includes('/live-') && numberOf(u) >= firstLive).length >= 2);
                 assert.ok(endAt > 0 && r.rows.slice(endAt, endAt + 2).some(row => row.numbers.length && segments(row.text).every(u => u.includes('/live-')) && row.numbers[0] >= firstLive),
                     'only live video after the break\'s end (poll ' + endAt + ')\n' + r.detail);
@@ -625,5 +602,15 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
+        await t.test('switched off (matteo12sa_liveTable = false): the 38.5.0 engine, which gives the backup\'s own playlist', async () => {
+            const fake = await open({ matteo12sa_liveTable: 'false' });
+            try {
+                await fake.poll();
+                fake.twitch.state.mainAds = true;
+                const got = await fake.poll();
+                const backupBody = Object.entries(fake.twitch.state.served).find(([u, body]) => u.includes('/backup-') && segments(body).join() === segments(got.text).join());
+                assert.ok(backupBody, 'the player got a backup playlist as served:\n' + got.text);
+            } finally { await fake.close(); }
+        });
     });
 }
