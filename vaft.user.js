@@ -143,6 +143,7 @@
         scope.KeepBackupSessions = true;// keep an ad-laden backup session instead of asking a new token (and a new preroll) on every poll
         scope.BackupSessionMaxAdAgeMs = 60 * 1000;// a session that has carried ads this long is replaced by a new token
         scope.UntrackedReload = true;// reload the player when an untracked live playlist carries ads, see planUntrackedAdReload
+        scope.StripVodAds = true;// MATTEO12SA 40.0.0: take the stitched ads out of a VOD served like a live stream, see stripVodAds
         scope.NativeAdEnd = true;// MATTEO12SA 38.3.0: a break ends with the page's check, not a reload, see tableBreakEnded
         // MATTEO12SA 38.5.0, "zero 360p" (scamorza/TwitchAdBlock 2.3.0, MIT licence, for the backup viewer of its own; ryanbr/
         // TwitchAdSolutions 68.5.126, MIT licence, for tokens without the login): since December 2026 Twitch decides the ad
@@ -156,6 +157,8 @@
         scope.AnonymousRefusedAt = Object.create(null);// worker side: per player type, when Twitch last refused its backup token asked as a viewer of its own
         scope.UntrackedAdReloadAskedAt = 0;// worker side: last reload asked for an untracked playlist
         scope.PictureByPicturePlaylists = new Set();// variants of Twitch's mini player: never tracked, on purpose
+        scope.VodPlaylists = new Set();// MATTEO12SA 40.0.0: variants of the VOD masters (addresses without query), see untrackedPlaylist
+        scope.VodAdsLogged = new Set();// MATTEO12SA 40.0.0: the VOD ads already logged, see untrackedPlaylist
     }
     // MATTEO12SA 39.1.0: the URL index also holds audio-only variants, which have no resolution.
     function retireStream(streamInfo) {
@@ -388,6 +391,8 @@
                     ${removeClientAdSlotMarkers.toString()}
                     ${reportUnmarkedAdSegments.toString()}
                     ${planUntrackedAdReload.toString()}
+                    ${stripVodAds.toString()}
+                    ${untrackedPlaylist.toString()}
                     ${getMatchedAdSignifiers.toString()}
                     ${videoCodecFamily.toString()}
                     ${sendPlaylistState.toString()}
@@ -441,6 +446,7 @@
                     RemoveClientAdSlotMarkers = ${RemoveClientAdSlotMarkers};
                     KeepBackupSessions = ${KeepBackupSessions};
                     UntrackedReload = ${UntrackedReload};
+                    StripVodAds = ${StripVodAds};
                     NativeAdEnd = ${NativeAdEnd};
                     BackupPlayerTypes = ${JSON.stringify(BackupPlayerTypes)};// MATTEO12SA 38.5.0: without mobile_feed when switched off
                     BackupAsOwnViewer = ${BackupAsOwnViewer};
@@ -521,6 +527,9 @@
                     injectedBlobUrl = URL.createObjectURL(new Blob([newBlobStr]));
                     super(injectedBlobUrl, options);
                 }
+                // MATTEO12SA 40.0.0: wait until React has attached the player being constructed.
+                clearTimeout(primeLiveQuality.timer);
+                primeLiveQuality.timer = setTimeout(primeLiveQuality, 0);
                 // The latest blob can belong to a secondary player. Update all surviving workers.
                 for (const ref of twitchWorkers) if (!ref.deref()) twitchWorkers.delete(ref);
                 if (typeof WeakRef === 'function') twitchWorkers.add(new WeakRef(this));
@@ -1036,6 +1045,128 @@
     }
     function hasAdTags(textStr) {
         return AdSignifiers.some((s) => s && textStr.includes(s));
+    }
+    // MATTEO12SA 40.0.0: since December 2026 Twitch serves a VOD to a logged-in viewer like a live stream: the usher /vod/
+    // master has one variant on *.playlist.ttvnw.net/v1/vod/, a window that moves (no ENDLIST, no PLAYLIST-TYPE), and the
+    // ads are stitched in the live way (twitch-stitched-ad, segments titled "Amazon"; a viewer's capture, 15 Dec 2026).
+    // Without an account a VOD is still one index-dvr.m3u8 whose ad the page asks for (see the VOD module). Taken for a live
+    // stream the engine had lost, that playlist was reloaded for nothing, and the pre-roll played. It is served instead
+    // with one run of content segments under their true numbers: the content after the last ad, else the content just
+    // before the last ad block (the player waits at its end), else none yet (the player waits for the content). As in the
+    // table, a cut on the first segment served counts in DISCONTINUITY-SEQUENCE and is not written, and the dropped time
+    // is added to ELAPSED-SECS. Twitch's session lines and the last EXT-X-MAP of the dropped segments are kept. Returns
+    // null when no segment is an ad (titled other than live, or untitled at a known ad address). Serialized into the worker.
+    function stripVodAds(textStr) {
+        const header = [];
+        const entries = [];
+        let tags = [];
+        let mediaSequence = 0, discontinuitySequence = 0, inHeader = true;
+        for (const raw of textStr.split('\n')) {
+            const line = raw.trim();
+            if (!line) continue;
+            if (line.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
+                mediaSequence = parseInt(line.slice(22), 10) || 0;
+            } else if (line.startsWith('#EXT-X-DISCONTINUITY-SEQUENCE:')) {
+                discontinuitySequence = parseInt(line.slice(30), 10) || 0;
+            } else if (inHeader && /^#(?:EXTM3U|EXT-X-(?:VERSION|TARGETDURATION|PLAYLIST-TYPE|INDEPENDENT-SEGMENTS|START|IVS-|TWITCH-(?!PREFETCH)))/.test(line)) {
+                header.push(line);
+            } else if (line[0] === '#') {
+                inHeader = false;
+                tags.push(line);
+            } else {
+                inHeader = false;
+                const info = tags.findLast(tag => tag.startsWith('#EXTINF:'));
+                const title = info && info.includes(',') ? info.slice(info.indexOf(',') + 1).trim() : '';
+                entries.push({ tags, uri: line, seconds: info ? parseFloat(info.slice(8)) || 0 : 0,
+                    ad: title ? !title.startsWith('live') : AdSegmentURLPatterns.some(pattern => line.includes(pattern)) });
+                tags = [];
+            }
+        }
+        if (!entries.some(entry => entry.ad)) return null;
+        // The run served: [from, to).
+        let last = entries.length - 1;
+        while (!entries[last].ad) last--;
+        let from = last + 1, to = entries.length;
+        if (from === to) {
+            to = last;
+            while (to > 0 && entries[to - 1].ad) to--;
+            from = to;
+            while (from > 0 && !entries[from - 1].ad) from--;
+        }
+        const adLine = tag => tag.startsWith('#EXT-X-DATERANGE:') && /twitch-stitched-ad|twitch-ad-quartile/.test(tag);
+        const stitched = entries.flatMap(entry => entry.tags).find(adLine);
+        let cuts = discontinuitySequence;
+        let dropped = 0;
+        let map = null;
+        const carried = [];
+        for (const entry of entries.slice(0, from)) {
+            dropped += entry.seconds;
+            for (const tag of entry.tags) {
+                if (tag === '#EXT-X-DISCONTINUITY') cuts++;
+                else if (tag.startsWith('#EXT-X-MAP:')) map = tag;
+                else if (tag.startsWith('#EXT-X-DATERANGE:') && !/twitch-stitched-ad|twitch-ad-quartile|twitch-stream-source|X-TV-TWITCH-AD-/.test(tag)) carried.push(tag);
+            }
+        }
+        const lines = [];
+        entries.slice(from, to).forEach((entry, i) => {
+            let kept = entry.tags.filter(tag => !adLine(tag));
+            if (i === 0) {
+                if (kept.includes('#EXT-X-DISCONTINUITY')) {
+                    cuts++;
+                    kept = kept.filter(tag => tag !== '#EXT-X-DISCONTINUITY');
+                }
+                if (map && !kept.some(tag => tag.startsWith('#EXT-X-MAP:'))) kept.unshift(map);
+                kept.unshift(...carried);
+            }
+            lines.push(...kept, entry.uri);
+        });
+        // Twitch's look-ahead only after the content served at the end, and not after a new ad's line.
+        const lookAhead = to === entries.length && !tags.some(adLine);
+        lines.push(...tags.filter(tag => !adLine(tag) && (lookAhead || !tag.startsWith('#EXT-X-TWITCH-PREFETCH:'))));
+        // Twitch's live number in the header is the window's first segment's: gone with it (the first one served has its own).
+        const head = header.filter(line => !(from > 0 || from === to) || !line.startsWith('#EXT-X-TWITCH-LIVE-SEQUENCE:')).map(line =>
+            line.startsWith('#EXT-X-TWITCH-ELAPSED-SECS:') && Number.isFinite(parseFloat(line.slice(27))) ?
+                '#EXT-X-TWITCH-ELAPSED-SECS:' + (parseFloat(line.slice(27)) + dropped).toFixed(3) : line);
+        const at = head.findIndex(line => line.startsWith('#EXT-X-TARGETDURATION:')) + 1 || Math.min(1, head.length);
+        head.splice(at, 0, '#EXT-X-MEDIA-SEQUENCE:' + (mediaSequence + from), ...(cuts > 0 ? ['#EXT-X-DISCONTINUITY-SEQUENCE:' + cuts] : []));
+        return {
+            text: head.concat(lines).join('\n') + '\n',
+            adUrls: entries.filter(entry => entry.ad).map(entry => entry.uri),
+            id: stitched?.match(/ID="([^"]*)"/)?.[1] || '',
+            roll: stitched?.match(/X-TV-TWITCH-AD-ROLL-TYPE="([^"]*)"/)?.[1] || ''
+        };
+    }
+    // MATTEO12SA: a playlist the engine does not track. The variants of a VOD master are remembered; a VOD playlist has its
+    // stitched ads taken out (stripVodAds) and is never reloaded; a live one with ads asks for a player reload with a new
+    // token (planUntrackedAdReload). Serialized into the worker.
+    function untrackedPlaylist(url, textStr, now) {
+        const path = url.split(/[?#]/, 1)[0];
+        if (StripVodAds && path.startsWith('https://usher.ttvnw.net/vod/')) {
+            if (VodPlaylists.size > 50) VodPlaylists.clear();
+            for (const line of textStr.split('\n')) {
+                if (line.startsWith('https://')) VodPlaylists.add(line.trim().split(/[?#]/, 1)[0]);
+            }
+            return textStr;
+        }
+        if (StripVodAds && (VodPlaylists.has(path) || path.includes('/v1/vod/'))) {
+            const served = hasAdTags(textStr) ? stripVodAds(textStr) : null;
+            if (!served) return textStr;
+            AdSegmentCache.forEach((at, key, map) => { if (at < now - 120000) map.delete(key); });
+            for (const adUrl of served.adUrls) AdSegmentCache.set(adUrl, now);
+            const key = served.id || served.adUrls[0];
+            if (!VodAdsLogged.has(key)) {
+                if (VodAdsLogged.size > 50) VodAdsLogged.clear();
+                VodAdsLogged.add(key);
+                const roll = { PREROLL: 'pré-roll', MIDROLL: 'mid-roll', POSTROLL: 'post-roll' }[served.roll];
+                vaftLog('Pub de VOD retirée' + (roll ? ' (' + roll + ')' : ''), 'info');
+            }
+            return served.text;
+        }
+        if (planUntrackedAdReload(url, textStr, now)) {
+            vaftLog('[AD DEBUG] Untracked playlist carries ads — asking for a player reload so the stream is registered again');
+            postMessage({ key: 'ReloadPlayer', kind: 'untracked-ads' });
+        }
+        return textStr;
     }
     function getMatchedAdSignifiers(textStr) {
         return AdSignifiers.filter((s) => textStr.includes(s));
@@ -1723,9 +1854,22 @@
         const want = streamInfo.Urls[lane.url];
         if (!want) return false;
         const types = tableBackupTypes();
+        // MATTEO12SA 40.0.0: a regular session may also offer only 360p. Try the other regular
+        // sessions first. Keep the low variant available without fetching its media playlist yet.
+        const preferHigher = FullQualityFirst && Number(want.Resolution?.split('x')[1]) > 360;
+        let fallback = null;
+        const use = ({ playerType, variant, index, kept, age }) => {
+            lane.backup = { playerType, url: variant.url, resolution: variant.resolution, index, lastLive: null, advancedAt: Date.now() };
+            lane.backupFirst = null;
+            lane.backupTried.add(playerType);
+            (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
+            vaftLog('[AD DEBUG] Live table: backup ' + playerType + ' at ' + variant.resolution + (kept ? ' (session kept ready, ' + Math.round(age / 1000) + ' s old)' : ' (session opened now)'));
+            return true;
+        };
         for (let index = 0; index < types.length; index++) {
             const playerType = types[index];
             if (!active()) return false;
+            if (fallback && playerType === 'autoplay') break;
             if (lane.backupTried.has(playerType)) continue;
             lane.backupTried.add(playerType);
             try {
@@ -1744,16 +1888,18 @@
                     vaftLog('[AD DEBUG] Live table: ' + playerType + ' has no ' + videoCodecFamily(want.Codecs) + ' variant');
                     continue;
                 }
-                lane.backup = { playerType, url: variant.url, resolution: variant.resolution, index, lastLive: null, advancedAt: Date.now() };
-                lane.backupFirst = null;
-                (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
-                vaftLog('[AD DEBUG] Live table: backup ' + playerType + ' at ' + variant.resolution + (kept ? ' (session kept ready, ' + Math.round(age / 1000) + ' s old)' : ' (session opened now)'));
-                return true;
+                if (preferHigher && playerType !== 'autoplay' && Number(variant.resolution.split('x')[1]) <= 360) {
+                    // Its master is cached. Reconsider it if a better session turns out to carry an ad.
+                    lane.backupTried.delete(playerType);
+                    fallback ??= { playerType, variant, index, kept, age, master };
+                    continue;
+                }
+                return use({ playerType, variant, index, kept, age });
             } catch (err) {
                 vaftLog('[AD DEBUG] Live table: ' + playerType + ' error: ' + err.message);
             }
         }
-        return false;
+        return !!fallback && active() && streamInfo.BackupEncodingsM3U8Cache[fallback.playerType] === fallback.master && use(fallback);
     }
     // A player in HEVC or AV1 cannot play the blank video (AVC): the page's master is turned to AVC and the player
     // reloaded onto it, as 38.5.0 did at every break of such a stream (scamorza/TwitchAdBlock and ryanbr saw Twitch's
@@ -1781,7 +1927,7 @@
     async function tableCheckQuality(streamInfo, lane, low, realFetch) {
         const now = Date.now();
         const want = streamInfo.Urls[lane.url];
-        if (!FullQualityFirst || !want || low.playerType !== 'autoplay' || low.resolution === want.Resolution ||
+        if (!FullQualityFirst || !want || low.resolution === want.Resolution ||
             !lane.breakActive || streamInfo.QualityCheck || now < (streamInfo.NextQualityCheck || 0)) return;
         const height = resolution => Number(String(resolution).split('x')[1]);
         const lowHeight = height(low.resolution);
@@ -1828,7 +1974,7 @@
             lane.backup = { playerType, url: choice.url, resolution: choice.resolution, index: BackupPlayerTypes.indexOf(playerType),
                 lastLive: parsed.lastLive.n, advancedAt: Date.now() };
             lane.backupFirst = parsed.firstLive.n;
-            lane.backupTried.delete('autoplay');
+            lane.backupTried.delete(low.playerType);
             delete streamInfo.BackupSessionAdSince[playerType];
             streamInfo.ActiveBackupPlayerType = playerType;
             vaftLog('Secours de meilleure qualité disponible (' + height(choice.resolution) + 'p, ' + playerType + ')', 'ok');
@@ -1973,7 +2119,7 @@
                     streamInfo.ActiveBackupPlayerType = backup.playerType;
                     streamInfo.AllBackupsAdLaden = false;
                     lane.roundFoundNothing = false;
-                    if (backup.playerType === 'autoplay') {
+                    if (backup.playerType === 'autoplay' || Number(backup.resolution.split('x')[1]) <= 360) {
                         if (!backup.checkAfter) backup.checkAfter = Date.now() + 4000;
                         if (Date.now() >= backup.checkAfter) tableCheckQuality(streamInfo, lane, backup, realFetch);
                     }
@@ -2255,14 +2401,7 @@
     // scans the markers once. 40.0.0: one engine, the table, for every live playlist.
     async function processPlaylist(url, textStr, realFetch) {
         const streamInfo = StreamInfosByUrl[url];
-        if (!streamInfo) {
-            // MATTEO12SA: a playlist the engine does not track, reloaded when it carries ads (see planUntrackedAdReload).
-            if (planUntrackedAdReload(url, textStr, Date.now())) {
-                vaftLog('[AD DEBUG] Untracked playlist carries ads — asking for a player reload so the stream is registered again');
-                postMessage({ key: 'ReloadPlayer', kind: 'untracked-ads' });
-            }
-            return textStr;
-        }
+        if (!streamInfo) return untrackedPlaylist(url, textStr, Date.now());// MATTEO12SA: a playlist the engine does not track
         streamInfo.LastSeenAt = Date.now();
         if (HasTriggeredPlayerReload) {
             HasTriggeredPlayerReload = false;
@@ -2674,6 +2813,33 @@
         }
     }
     // Poll the player state to detect and fix buffering caused by ad stream switching
+    // MATTEO12SA 40.0.0: give Auto an initial estimate before it chooses its first variant. No quality
+    // is pinned, and the player keeps its complete ladder for manual selection and bandwidth adaptation.
+    const primedLivePlayers = new WeakSet();
+    function primeLiveQuality(attempt = 0) {
+        try {
+            if (navigator.connection?.saveData || /^(slow-)?2g$/.test(navigator.connection?.effectiveType)) return;
+            // Claude, 14 Dec 2026: the browser's own estimate of the line (Mbit/s, capped at 10) bounds the first guess. A
+            // slow line keeps Twitch's cautious start rather than waiting for a first 720p segment (a frozen start).
+            const downlink = Number(navigator.connection?.downlink);
+            const bitrate = downlink > 0 ? Math.min(4500000, Math.round(downlink * 700000)) : 4500000;
+            if (bitrate < 1500000) return;
+            const { player, state } = getPlayerAndState() || {};
+            const type = state?.props?.content?.type;
+            if (!player || !type) {
+                if (attempt < 5) primeLiveQuality.timer = setTimeout(() => primeLiveQuality(attempt + 1), 100);
+                return;
+            }
+            if (type !== 'live' || primedLivePlayers.has(player) || player.isAutoQualityMode?.() !== true ||
+                typeof player.setAutoInitialBitrate !== 'function' || player.getQuality?.()?.group) return;
+            const saved = localStorage.getItem('video-quality');
+            const group = saved && JSON.parse(saved)?.default;
+            if (group && group !== 'auto') return;
+            primedLivePlayers.add(player);
+            player.setAutoInitialBitrate(bitrate);
+            vaftLog('[AD DEBUG] Auto initial bitrate ' + bitrate + ' set for live playback');
+        } catch {}
+    }
     function monitorPlayerBuffering() {
         // MATTEO12SA: arm a fallback tick first, so an exception anywhere below cannot end the monitor for the rest of the
         // page; the normal tick scheduled at the end replaces it (Helli24 v68.12.1 schedules the successor first too).
@@ -3985,6 +4151,10 @@
         if (localStorage.getItem('matteo12sa_untrackedReload') === 'false') {
             UntrackedReload = false;
             vaftLog('[AD DEBUG] Untracked-playlist reload disabled via localStorage');
+        }
+        if (localStorage.getItem('matteo12sa_stripVodAds') === 'false') {// MATTEO12SA 40.0.0
+            StripVodAds = false;
+            vaftLog('[AD DEBUG] Stitched VOD ads left in via localStorage — a VOD served like a live stream is handled as in 39.7.0');
         }
         if (localStorage.getItem('matteo12sa_nativeAdEnd') === 'false') {// MATTEO12SA 38.3.0
             NativeAdEnd = false;

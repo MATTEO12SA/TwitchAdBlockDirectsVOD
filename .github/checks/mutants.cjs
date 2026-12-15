@@ -183,6 +183,11 @@ const MUTANTS = [
     ['vod-rien-bloque', 'plus aucune pub VOD n\'est bloquée', [['if (params.get(\'rt\') !== \'vast3\' || !', 'if (true || params.get(\'rt\') !== \'vast3\' || !']]],
     ['vod-midroll-oublie', 'les mid-rolls VOD passent', [['![\'preroll\', \'midroll\'].includes(params.get(\'bp\'))', '![\'preroll\'].includes(params.get(\'bp\'))']]],
     ['vod-trop-large', 'le filtre VOD touche aussi le direct', [['[\'ARCHIVE\', \'HIGHLIGHT\'].includes(details?.v)', 'true']]],
+    // 40.0.0: a VOD served like a live stream to a logged-in viewer (stripVodAds, untrackedPlaylist).
+    ['vod-incrustee-passe', 'la pub incrustée d\'une VOD servie comme un direct n\'est plus retirée (et le lecteur est rechargé)', [['if (StripVodAds && (VodPlaylists.has(path) || path.includes(\'/v1/vod/\'))) {', 'if (false) {']], ['tests/engine.test.cjs']],
+    ['vod-incrustee-maitre-oublie', 'les variantes d\'un maître de VOD ne sont plus retenues', [['if (line.startsWith(\'https://\')) VodPlaylists.add(', 'if (false) VodPlaylists.add(']], ['tests/engine.test.cjs']],
+    ['vod-incrustee-coupure', 'la coupure du premier segment gardé n\'est plus comptée dans DISCONTINUITY-SEQUENCE', [['                    cuts++;\n                    kept = kept.filter(tag => tag !== \'#EXT-X-DISCONTINUITY\');', '                    kept = kept.filter(tag => tag !== \'#EXT-X-DISCONTINUITY\');']], ['tests/engine.test.cjs']],
+    ['vod-incrustee-numero', 'les segments gardés d\'une VOD perdent leur vrai numéro', [['\'#EXT-X-MEDIA-SEQUENCE:\' + (mediaSequence + from)', '\'#EXT-X-MEDIA-SEQUENCE:\' + mediaSequence']], ['tests/engine.test.cjs']],
     // Client-side ads.
     ['pub-pause-passe', 'la pub à la pause n\'est plus refusée', [['if (!href.includes(\'PAUSE_ADS\')) return false;', 'return false;']]],
     ['gestionnaire-accepte', 'le gestionnaire de pubs de Twitch n\'est plus refusé', [['try { manager.decline(DeclineReason, { sendEvent: false }); } catch {}', 'try { void DeclineReason; } catch {}']]],
@@ -206,6 +211,7 @@ const groups = {
         'numero-twitch-invente', 'fin-de-pub-du-secours-ignoree', 'qualite-ancienne-fenetre', 'retour-sans-numeros-perdu',
         'annonce-apres-nouvelle-pub', 'annonce-sous-cue', 'annonce-apres-coupure', 'annonce-adresse-pub',
         'numero-interne-publie', 'ouverture-date-ignoree', 'fin-perimee', 'secours-relu-tard', 'retour-page-sans-numero'],
+    engine: ['vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
     alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette']

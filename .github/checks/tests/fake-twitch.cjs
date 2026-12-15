@@ -19,6 +19,45 @@ const EDGE = 'https://fixture.j.cloudfront.hls.ttvnw.net/v1/segment/';
 const USHER = 'https://usher.ttvnw.net/api/v2/channel/hls/' + CHANNEL + '.m3u8?allow_source=true&play_session_id=fixturepagesession&p=4242&token=main&sig=fixture';
 // The older address, which the player no longer asks but Twitch still serves (#EXT-X-TWITCH-INFO, #EXT-X-MEDIA groups).
 const USHER_V1 = USHER.replace('/api/v2/channel/', '/api/channel/');
+// A VOD as Twitch serves it to a logged-in viewer since December 2026 (a viewer's capture, 15 Dec 2026; without an
+// account a VOD is still one index-dvr.m3u8 with ENDLIST, its ad asked by the page): the usher /vod/ master has one
+// variant on *.playlist.ttvnw.net/v1/vod/, a window that moves like a live one (no ENDLIST, no PLAYLIST-TYPE), and the
+// ads are stitched in the live way. The capture: 10 segments, 8 of a pre-roll titled "Amazon", a cut, 2 titled "live",
+// no EXT-X-MAP (TS segments), no look-ahead. Fictional values.
+const USHER_VOD = 'https://usher.ttvnw.net/vod/v2/1234567890.m3u8?allow_source=true&playlist_include_framerate=true&sig=fixture&token=vod';
+const VOD_WEAVER = 'https://fixture.playlist.ttvnw.net/v1/vod/';
+const vodMaster = () => ['#EXTM3U', '#EXT-X-SESSION-DATA:DATA-ID="NODE",VALUE="fixture"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS="avc1.64002A,mp4a.40.2",FRAME-RATE=60.000',
+    VOD_WEAVER + 'fixture-vod.m3u8?token=vod', ''].join('\n');
+// first: the window's first number; before / ads / after: content segments, then ad segments (3.75 s each), then content.
+function vodMedia({ first = 0, before = 0, ads = 8, after = 2, roll = 'PREROLL' } = {}) {
+    const at = n => new Date(Date.UTC(2026, 11, 15, 14, 0, 0) + n * 2000).toISOString();
+    const lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:6', '#EXT-X-MEDIA-SEQUENCE:' + first,
+        '#EXT-X-TWITCH-LIVE-SEQUENCE:' + (before || !ads ? first : first + ads),
+        '#EXT-X-TWITCH-ELAPSED-SECS:' + (first * 2).toFixed(3), '#EXT-X-TWITCH-TOTAL-SECS:5400.000',
+        '#EXT-X-IVS-TOTALDURATION:5400.000', '#EXT-X-IVS-CONTENT-OFFSET:' + (first * 2).toFixed(3),
+        '#EXT-X-DATERANGE:ID="playlist-creation-' + first + '",CLASS="timestamp",START-DATE="' + at(first) + '",END-ON-NEXT=YES,X-SERVER-TIME="1796000000.00"',
+        '#EXT-X-DATERANGE:ID="playlist-session-' + first + '",CLASS="twitch-session",START-DATE="' + at(first) + '",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="fixture"'];
+    let n = first;
+    const segment = (title, seconds, name) => lines.push('#EXT-X-PROGRAM-DATE-TIME:' + at(n), '#EXTINF:' + seconds.toFixed(3) + ',' + title, EDGE + name + '-' + n + '.ts');
+    for (let i = 0; i < before; i++, n++) segment('live', 2, 'vod');
+    for (let i = 0; i < ads; i++, n++) {
+        if (i === 0) {
+            lines.push('#EXT-X-DATERANGE:ID="stitched-ad-' + n + '",CLASS="twitch-stitched-ad",START-DATE="' + at(n) + '",DURATION=' + (ads * 3.75).toFixed(3) +
+                ',X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0",X-TV-TWITCH-AD-ROLL-TYPE="' + roll + '",X-TV-TWITCH-AD-AD-SESSION-ID="fixture"',
+                '#EXT-X-DATERANGE:ID="source-' + n + '",CLASS="twitch-stream-source",START-DATE="' + at(n) + '",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="Amazon|fixture"');
+            if (before) lines.push('#EXT-X-DISCONTINUITY');
+        }
+        if (i % 3 === 0) lines.push('#EXT-X-DATERANGE:ID="quartile-' + n + '",CLASS="twitch-ad-quartile",START-DATE="' + at(n) + '",DURATION=3.750,X-TV-TWITCH-AD-QUARTILE="' + (i / 3) + '"');
+        segment('Amazon|fixture', 3.75, 'vod-ad');
+    }
+    for (let i = 0; i < after; i++, n++) {
+        if (i === 0 && ads) lines.push('#EXT-X-DATERANGE:ID="source-' + n + '",CLASS="twitch-stream-source",START-DATE="' + at(n) + '",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"',
+            '#EXT-X-DISCONTINUITY', '#EXT-X-TWITCH-LIVE-SEQUENCE:' + n);
+        segment('live', 2, 'vod');
+    }
+    return lines.join('\n') + '\n';
+}
 
 function fakeTwitch() {
     // mainAds / backupAds: the live (page) playlist / every backup playlist carries a stitched ad. backupAdsTypes (38.5.0):
@@ -240,6 +279,8 @@ function fakeTwitch() {
         const reply = (body, contentType = 'application/vnd.apple.mpegurl', status = 200) =>
             route.fulfill({ status, contentType, body, headers: { 'Access-Control-Allow-Origin': '*' } }).catch(() => {});
         if (request.isNavigationRequest()) return reply(handle.page || '<!doctype html><title>Fake Twitch</title>', 'text/html');
+        if (url.hostname === 'usher.ttvnw.net' && url.pathname.startsWith('/vod/')) return reply(vodMaster());
+        if (url.href.startsWith(VOD_WEAVER)) return reply(vodMedia(state.vod));
         if (url.hostname === 'usher.ttvnw.net') {
             const v2 = url.pathname.startsWith('/api/v2/');
             if (url.searchParams.get('player_type') === 'picture-by-picture') return reply(master('pbyp', v2));
@@ -491,4 +532,4 @@ async function openFakeTwitch(browser, script, { storage = {}, before = [], page
     return fake;
 }
 
-module.exports = { CHANNEL, WEAVER, USHER, USHER_V1, fakeWorkerCode, openFakeTwitch, segments, prefetches, allLive, sequenceOf, servedBackupFor };
+module.exports = { CHANNEL, WEAVER, USHER, USHER_V1, USHER_VOD, VOD_WEAVER, vodMaster, vodMedia, fakeWorkerCode, openFakeTwitch, segments, prefetches, allLive, sequenceOf, servedBackupFor };

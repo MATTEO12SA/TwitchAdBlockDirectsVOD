@@ -33,6 +33,65 @@ function engine() {
     return { scope, stream, lane: scope.tableLane(stream, media) };
 }
 
+test('only an uncommitted Auto live player gets an initial bitrate, once and without a quality switch', () => {
+    for (const mode of ['auto','manual','saved','vod','started','save-data','slow','missing','throws','unknown','line-5','line-2','line-10']) {
+        const { scope } = engine();
+        const calls = [];
+        const player = {
+            isAutoQualityMode: () => mode !== 'manual',
+            getQuality: () => ({ group: mode === 'started' ? '720p60' : '' }),
+            setQuality: () => calls.push('forced'),
+            setAutoQualityMode: () => calls.push('changed Auto'),
+            setAutoInitialBitrate: b => { if (mode === 'throws') throw Error('unavailable'); calls.push(b); }
+        };
+        if (mode === 'missing') delete player.setAutoInitialBitrate;
+        scope.navigator = { connection: { saveData: mode === 'save-data', effectiveType: mode === 'slow' ? '2g' : '4g',
+            ...(mode.startsWith('line-') && { downlink: Number(mode.slice(5)) }) } };
+        scope.primedLivePlayers = new WeakSet();
+        scope.localStorage = { getItem: () => mode === 'saved' ? '{"default":"360p30"}' : mode === 'unknown' ? '{' : null,
+            setItem: () => calls.push('storage') };
+        scope.getPlayerAndState = () => ({ player, state: { props: { content: { type: mode === 'vod' ? 'vod' : 'live' } } } });
+        scope.primeLiveQuality();
+        scope.primeLiveQuality();
+        // Claude, 14 Dec 2026: the browser's own estimate of the line (Mbit/s) bounds the first guess; a slow line keeps
+        // Twitch's cautious start instead of a first 720p segment it would wait for.
+        const expected = { auto: [4500000], 'line-10': [4500000], 'line-5': [3500000] }[mode] || [];
+        assert.deepEqual(calls, expected, mode);
+    }
+});
+
+test('a regular backup offering only 360p waits behind 720p, then remains usable if 720p carries ads', async () => {
+    const { scope, stream, lane } = backupFixture();
+    stream.BackupEncodingsM3U8Cache.mobile_feed = '#EXTM3U\n' + variant('640x360', 60, 'low');
+    stream.BackupEncodingsM3U8Cache.site = '#EXTM3U\n' + variant('1280x720', 60, 'high');
+    const open = () => scope.tableOpenBackup(stream, lane, scope.fetch, lane.generation);
+    assert.ok(await open());
+    assert.equal(lane.backup.url,'high');
+    assert.ok(!lane.backupTried.has('mobile_feed'));
+    stream.BackupSessionAdSince.site = scope.Date.now();
+    lane.backup = null;
+    assert.ok(await open());
+    assert.equal(lane.backup.url,'low');
+    assert.ok(lane.backupTried.has('mobile_feed'));
+    lane.backup.lastLive = 42;
+    const reads = [];
+    await scope.tableCheckQuality(stream, lane, lane.backup, async url => {
+        reads.push(url);
+        return new Response(playlist(41));
+    });
+    assert.deepEqual(reads, ['high']);
+    assert.equal(lane.backup.url, 'high');
+    assert.ok(!lane.backupTried.has('mobile_feed'));
+});
+
+test('a player already at 360p can still match that quality on its first backup', async () => {
+    const { scope, stream, lane } = backupFixture();
+    stream.Urls[media].Resolution = '640x360';
+    stream.BackupEncodingsM3U8Cache.mobile_feed = '#EXTM3U\n' + variant('640x360', 60, 'low');
+    assert.ok(await scope.tableOpenBackup(stream, lane, scope.fetch, lane.generation));
+    assert.equal(lane.backup.url, 'low');
+});
+
 test('prefer 720p30 over 360p60 for a 1080p60 player, fps still breaks ties', () => {
     const { scope, stream } = engine();
     const text = '#EXTM3U\n' + variant('640x360', 60, 'low') + variant('1280x720', 30, 'better');

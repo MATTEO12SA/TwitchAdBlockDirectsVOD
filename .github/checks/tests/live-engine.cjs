@@ -10,7 +10,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { source: script, loadChromium, testBrowsers } = require('./helpers.cjs');
-const { WEAVER, USHER, openFakeTwitch, segments, prefetches, allLive, sequenceOf, servedBackupFor } = require('./fake-twitch.cjs');
+const { WEAVER, USHER, USHER_VOD, VOD_WEAVER, openFakeTwitch, segments, prefetches, allLive, sequenceOf, servedBackupFor } = require('./fake-twitch.cjs');
 const chromium = loadChromium();
 
 for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
@@ -127,6 +127,20 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally {
                 twitch.state.maf = false;
             }
+        });
+
+        // 40.0.0: a VOD served like a live stream to a logged-in viewer (December 2026), its pre-roll stitched in.
+        await t.test('a VOD served like a live stream: its stitched pre-roll is taken out, without a reload', async () => {
+            const from = await fake.messageCount();
+            const master = await fake.fetchText(USHER_VOD);
+            assert.equal(master.key, 'fixture-fetched', master.text);
+            assert.match(master.text, /\/v1\/vod\/fixture-vod\.m3u8/);
+            const vod = await fake.fetchText(VOD_WEAVER + 'fixture-vod.m3u8?token=vod');
+            assert.equal(vod.key, 'fixture-fetched', vod.text);
+            assert.doesNotMatch(vod.text, /Amazon|twitch-stitched-ad|twitch-ad-quartile/);
+            assert.deepEqual(vod.text.split('\n').filter(line => line.startsWith('https://')).map(line => line.split('/').pop()), ['vod-8.ts', 'vod-9.ts']);
+            await fake.expectLine(/^Pub de VOD retirée \(pré-roll\)/);
+            assert.ok(!(await fake.messages(from)).some(m => m.key === 'ReloadPlayer'), 'no reload for a VOD');
         });
 
         await t.test('untracked playlists: one with ads gets one reload, a VOD and the mini player get none', async () => {

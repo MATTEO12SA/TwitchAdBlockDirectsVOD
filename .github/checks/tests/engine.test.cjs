@@ -205,7 +205,7 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'd109397da4511b4148217f7663a8d7ae882a6b3f21a35da553c4ebff294a1723');
+        'c3b5e5fcba194677e74e01b8f92d398184c366e73f53375ce688969cda7cb4cc');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -740,4 +740,96 @@ test('untracked playlists: ads get a reload, at most one per 30 s and two per 10
     assert.equal(allow(t + 100000), false);
     assert.equal(logs.length, 3, 'the warning is not repeated');
     assert.equal(allow(t + 692000), true, 'ten minutes later, a reload again');
+});
+
+// 40.0.0: since December 2026 Twitch serves a VOD to a logged-in viewer like a live stream, its ads stitched in the live
+// way (a viewer's capture, 15 Dec 2026). 39.7.0 took that playlist for a live stream it had lost: a reload for nothing,
+// and the pre-roll played.
+test('a VOD served like a live stream: its stitched ads are removed with true numbers, and it is never reloaded', () => {
+    const { USHER_VOD, VOD_WEAVER, vodMaster, vodMedia } = require('./fake-twitch.cjs');
+    const names = ['declareOptions', 'hasAdTags', 'planUntrackedAdReload', 'stripVodAds', 'untrackedPlaylist'];
+    const pieces = names.map(grab);
+    assert.deepEqual(names.filter((name, i) => !pieces[i]), [], 'engine functions not found');
+    const posted = [];
+    const logs = [];
+    const context = vm.createContext({ postMessage: message => posted.push(message), vaftLog: (text, level) => { if (level) logs.push(text); } });
+    vm.runInContext(pieces.join('\n') + '\ndeclareOptions(globalThis);', context);
+    const strip = text => vm.runInContext('stripVodAds', context)(text);
+    const untracked = (url, text, now = 10000000) => vm.runInContext('untrackedPlaylist', context)(url, text, now);
+    const uris = text => text.split(/\r?\n/).filter(line => line && !line.startsWith('#'));
+    const value = (text, name) => text.match(new RegExp('^#EXT-X-' + name + ':(.*)$', 'm'))?.[1];
+    // The discontinuity number of a segment, as a player counts it: DISCONTINUITY-SEQUENCE, plus each cut up to it.
+    const cutsBefore = (text, uri) => {
+        const lines = text.split(/\r?\n/);
+        return Number(value(text, 'DISCONTINUITY-SEQUENCE') || 0) + lines.slice(0, lines.indexOf(uri)).filter(line => line === '#EXT-X-DISCONTINUITY').length;
+    };
+    const segment = name => 'https://fixture.j.cloudfront.hls.ttvnw.net/v1/segment/' + name + '.ts';
+
+    // The capture's shape: a pre-roll of 8 segments, a cut, 2 content segments. Served: the content alone under its own
+    // number, the cut counted in DISCONTINUITY-SEQUENCE, the dropped time in ELAPSED-SECS, Twitch's session line kept.
+    const preroll = vodMedia();
+    const served = strip(preroll);
+    assert.ok(served, 'a VOD playlist with a stitched ad is changed');
+    assert.deepEqual(uris(served.text), [segment('vod-8'), segment('vod-9')]);
+    assert.equal(value(served.text, 'MEDIA-SEQUENCE'), '8');
+    assert.equal(cutsBefore(served.text, segment('vod-8')), cutsBefore(preroll, segment('vod-8')), 'the same discontinuity number as in Twitch\'s playlist');
+    assert.equal(value(served.text, 'TWITCH-ELAPSED-SECS'), '30.000');
+    assert.deepEqual(served.text.match(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*$/gm), ['#EXT-X-TWITCH-LIVE-SEQUENCE:8'], 'Twitch\'s live number, once');
+    assert.doesNotMatch(served.text, /Amazon|twitch-stitched-ad|twitch-ad-quartile|X-TV-TWITCH-AD-/);
+    assert.match(served.text, /CLASS="twitch-session"/);
+    assert.equal(served.text.split('\n')[0], '#EXTM3U');
+    assert.deepEqual([served.roll, served.id, served.adUrls.length], ['PREROLL', 'stitched-ad-0', 8]);
+
+    // The window moves on: the same content segment keeps its number and its discontinuity number.
+    const later = vodMedia({ first: 3, ads: 5, after: 4 });
+    const servedLater = strip(later).text;
+    assert.deepEqual(uris(servedLater), [8, 9, 10, 11].map(n => segment('vod-' + n)));
+    assert.equal(value(servedLater, 'MEDIA-SEQUENCE'), '8');
+    assert.equal(cutsBefore(servedLater, segment('vod-8')), cutsBefore(served.text, segment('vod-8')));
+
+    // A mid-roll with content after it: that content, numbered as in Twitch's playlist.
+    const midroll = vodMedia({ first: 100, before: 2, ads: 3, after: 2, roll: 'MIDROLL' });
+    const servedMid = strip(midroll);
+    assert.deepEqual(uris(servedMid.text), [segment('vod-105'), segment('vod-106')]);
+    assert.equal(value(servedMid.text, 'MEDIA-SEQUENCE'), '105');
+    assert.equal(cutsBefore(servedMid.text, segment('vod-105')), cutsBefore(midroll, segment('vod-105')));
+    assert.equal(servedMid.roll, 'MIDROLL');
+    assert.equal(value(servedMid.text, 'TWITCH-LIVE-SEQUENCE'), '105', 'not the number of a segment taken out');
+    // A mid-roll at the end of the window: the content before it, without Twitch's look-ahead (an ad segment's).
+    const coming = vodMedia({ first: 100, before: 4, ads: 2, after: 0, roll: 'MIDROLL' }) + '#EXT-X-TWITCH-PREFETCH:' + segment('vod-ad-106') + '\n';
+    const servedComing = strip(coming).text;
+    assert.deepEqual(uris(servedComing), [100, 101, 102, 103].map(n => segment('vod-' + n)));
+    assert.equal(value(servedComing, 'MEDIA-SEQUENCE'), '100');
+    assert.doesNotMatch(servedComing, /PREFETCH|DISCONTINUITY/);
+    // After the last ad, the look-ahead is the content's: kept.
+    const prefetched = strip(preroll + '#EXT-X-TWITCH-PREFETCH:' + segment('vod-10') + '\n').text;
+    assert.match(prefetched, /^#EXT-X-TWITCH-PREFETCH:.*vod-10\.ts$/m);
+    // Nothing but ads yet: no segment, the player waits for the content.
+    const adsOnly = strip(vodMedia({ ads: 8, after: 0 })).text;
+    assert.deepEqual(uris(adsOnly), []);
+    assert.equal(value(adsOnly, 'MEDIA-SEQUENCE'), '0');
+    assert.match(adsOnly, /^#EXT-X-TARGETDURATION:6$/m);
+    assert.doesNotMatch(adsOnly, /LIVE-SEQUENCE/);
+    // An ad marker without any ad segment, or segments without titles: nothing to take out, the playlist is left as served.
+    assert.equal(strip(vodMedia({ ads: 0, after: 3 }) + '#EXT-X-DATERANGE:ID="stitched-ad-9",CLASS="twitch-stitched-ad",START-DATE="2026-12-15T14:00:06.000Z"\n'), null);
+    assert.equal(strip(preroll.replace(/^(#EXTINF:[\d.]+),.*$/gm, '$1,')), null);
+
+    // In the worker: the variants of a VOD master are remembered (any address), a /v1/vod/ playlist is one, and neither
+    // ever asks for a reload. The ad's segments are answered with a blank video, and the ad logged once.
+    assert.equal(untracked(USHER_VOD, vodMaster()), vodMaster(), 'the master passes as served');
+    assert.doesNotMatch(untracked(VOD_WEAVER + 'fixture-vod.m3u8?token=other', preroll), /Amazon/);
+    assert.doesNotMatch(untracked(VOD_WEAVER + 'another-vod.m3u8', preroll), /Amazon/, 'a /v1/vod/ playlist without its master');
+    const dvr = 'https://vod-cdn.example/abc/chunked/index-dvr.m3u8';
+    untracked('https://usher.ttvnw.net/vod/v2/42.m3u8?token=x', '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n' + dvr + '?x=1\n');
+    assert.doesNotMatch(untracked(dvr, preroll), /Amazon/, 'a variant of a VOD master');
+    assert.deepEqual(posted, [], 'no reload for a VOD');
+    assert.ok(vm.runInContext('AdSegmentCache', context).has(segment('vod-ad-0')));
+    assert.deepEqual(logs, ['Pub de VOD retirée (pré-roll)']);
+    // A live playlist the engine lost still gets its reload.
+    const stray = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXT-X-DATERANGE:ID="a",CLASS="twitch-stitched-ad",START-DATE="x"\n#EXTINF:2.000,Amazon|1\nhttps://cdn.example/a.ts\n';
+    untracked('https://video-weaver.example/v1/playlist/stray.m3u8', stray);
+    assert.deepEqual(posted.map(m => m.key + ':' + m.kind), ['ReloadPlayer:untracked-ads']);
+    // Switched off (localStorage matteo12sa_stripVodAds = false): served as before.
+    vm.runInContext('StripVodAds = false', context);
+    assert.match(untracked(VOD_WEAVER + 'fixture-vod.m3u8', preroll), /Amazon/);
 });

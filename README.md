@@ -1,8 +1,8 @@
 # Twitch Ad Block Directs & VOD
 
-Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo.
+Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.0 en test** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.0** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 Les liens d’installation ci-dessous donnent la version stable publiée sur `main`.
 
@@ -28,9 +28,9 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Démarrage pendant une pub.** Quand Twitch ne donne pas les numéros du direct, le script peut retrouver la vidéo de secours grâce à l’heure des segments.
-- **Retour au direct.** Le script vérifie les sources de secours à la fin prévue de leur pub. Il peut reprendre dès le premier segment si Twitch confirme le retour au direct.
-- **Reprise du lecteur.** Après la pub, le script vérifie que la vidéo avance et tente de la relancer avant de recharger le lecteur. Si toutes les sources sont en pub, l’image peut encore rester figée.
+- **720p dès la première image.** En qualité Auto, le direct démarre en 720p au lieu de 360p, sans attendre plus longtemps. Un choix de qualité fait à la main reste respecté.
+- **Pub incrustée dans les VOD.** Quand on est connecté, Twitch colle maintenant la pub dans la vidéo des rediffusions. Le script retire ces morceaux de pub sans recharger le lecteur.
+- **Retour plus rapide après une pub.** Un seul moteur gère tous les directs. Quand toutes les sources sont en pub, l’image revient environ 2 s plus tôt à la fin, mais elle peut encore rester figée pendant la pub.
 
 [Voir l’historique complet des versions](.github/CHANGELOG.md)
 
@@ -84,6 +84,7 @@ Sur Twitch, appuie sur **F12** et ouvre **Console**. Les lignes du script commen
 | `Pub en incrustation empêchée sur …` | La pub qui rétrécit le stream est retirée. |
 | `Pubs fixes refusées à la source (dont la pub à la pause)` | Les pubs fixes sont refusées. |
 | `Pub VOD bloquée (…)` | Une pub de rediffusion est filtrée. |
+| `Pub de VOD retirée (…)` | Une pub incrustée dans une rediffusion est retirée de la vidéo. |
 
 > [!WARNING]
 > **`Une pub semble passer sans être bloquée : copie ces lignes pour la signaler`** (en orange) : une pub est peut-être passée, souvent après un changement de Twitch. Copie cette ligne et les suivantes dans un [signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues).

@@ -1,8 +1,8 @@
 # Journal des versions
 
-## 40.0.0 — 14 décembre 2026
+## 40.0.0 — 15 décembre 2026
 
-Version en cours de validation. Un seul moteur gère tous les directs.
+Un seul moteur gère tous les directs, la première image du direct arrive en 720p, et la pub incrustée des VOD est retirée.
 
 - L’ancien moteur, celui de la 38.5.0, est retiré avec ses réglages : `matteo12sa_liveTable`, `matteo12sa_alignBackupSequence`, `matteo12sa_removeBlankedAdMarkers`, `matteo12sa_liveMarkerBreakEnd`, `matteo12sa_earlyAdRelease`, `matteo12sa_skipReloadAfterRelease`, `matteo12sa_noReplayWhileAllAds`, ainsi que les réglages hérités `twitchAdSolutions_reloadPlayerAfterAd`, `reloadCooldownSeconds`, `earlyReloadPollThreshold`, `fastAutoplayFirstTry` et `pinBackupPlayerType`.
 - Quand Twitch ne numérote pas la vidéo du direct, le moteur à table la numérote lui-même, d’après un segment numéroté plus haut ou d’après sa place dans la liste. Il ne change plus de moteur et ne recharge plus le lecteur, comme le faisait la 39.7.0. Si Twitch perd ses numéros puis les retrouve, les mêmes moments gardent les mêmes numéros.
@@ -13,6 +13,13 @@ Version en cours de validation. Un seul moteur gère tous les directs.
 - Quand un tour ne trouve aucun secours utilisable, la vidéo vide arrive tout de suite. C’est aussi le cas pour les numéros placés avant le premier segment du secours actif. Sans aucun secours disponible, par exemple si Twitch refuse les jetons, un lecteur bloqué peut encore être rechargé.
 - Chaque fin de pub passe par le contrôle de la page, même après de la vidéo vide. Dans ce cas, le lecteur garde sa place. Si le lecteur a déjà sauté un trou pendant la pub, le contrôle attend 3 secondes après ce saut avant de recharger un lecteur encore bloqué.
 - Une qualité reprise après plus de 6 secondes repart de la fenêtre la plus récente. Elle ne rejoue plus des moments déjà vus avant d’attendre devant un trou.
+- **Première image du direct en 720p :** en qualité Auto, le lecteur démarre en 720p au lieu de 360p. Mesuré sur 16 démarrages : 14 en 720p, contre aucun avec la 39.7.0, et l’image arrive au même moment, à quelques centièmes de seconde près. Un choix de qualité fait à la main, l’économiseur de données ou une connexion lente gardent le démarrage habituel de Twitch.
+- **Secours en 360p seulement :** pendant une pub, une session de secours qui n’offre que du 360p passe après une session qui offre mieux. Elle reste en réserve si les autres ont des pubs, et le script continue alors de chercher mieux.
+- **Pub au début d’une VOD quand on est connecté :**
+  - Le problème : depuis décembre 2026, Twitch sert une VOD à un compte connecté comme un direct, avec la pub incrustée dans la vidéo. La 39.7.0 prenait ce flux pour un direct perdu. Elle rechargeait le lecteur pour rien, et la pub passait quand même (relevé d’un spectateur, 15 décembre).
+  - La correction : le script retire les morceaux de pub et garde ceux de la vidéo, avec leurs vrais numéros, sans recharger le lecteur. Si la liste ne contient encore que de la pub, l’image attend la vidéo au lieu de montrer la pub.
+  - Sans compte, une VOD reste une liste complète, et sa pub est toujours bloquée comme avant.
+  - Retour en arrière : `localStorage.setItem('matteo12sa_stripVodAds', 'false')` dans la console, puis recharger.
 
 ## 39.7.0 — 14 décembre 2026
 
