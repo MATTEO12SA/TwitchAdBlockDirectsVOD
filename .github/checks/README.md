@@ -1,15 +1,15 @@
 # Validation et contribution
 
-## 40.0.2 — Choisir un contrôle
+## 40.0.3 — Choisir un contrôle
 
 Depuis ce dossier, avec Node 22 ou plus récent. Les tests travaillent sur des données locales et un lecteur simulé.
 
 | Commande | Utilisation |
 |---|---|
-| `npm run test:quick` | Après une modification. Syntaxe, tests Node et 63 défauts volontaires. |
+| `npm run test:quick` | Après une modification. Syntaxe, tests Node et 65 défauts volontaires. |
 | `npm run test:browser` | Avant publication, en complément. Lecteur, réseau et moteur dans un navigateur. Environ 3 à 4 min en local. |
 | `npm run test:mutants` | Échantillon seul. Vérifie que chaque défaut provoque deux fois l’échec d’au moins un même test nommé. |
-| `npm run test:mutants:full` | Audit ponctuel des 159 défauts, navigateur inclus. Peut prendre plusieurs heures. |
+| `npm run test:mutants:full` | Audit ponctuel des 161 défauts, navigateur inclus. Peut prendre plusieurs heures. |
 
 Le lancement manuel sur GitHub utilise aussi l’échantillon. Les contrôles automatiques sur `main` et les demandes de fusion gardent la syntaxe, les tests Node et le navigateur.
 
@@ -24,11 +24,11 @@ Sous Windows, les tests cherchent aussi Edge et Chrome. Les variables `VAFT_TEST
 
 ### Lire les résultats
 
-- Les 188 tests Node couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
+- Les 189 tests Node couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
 - Pour reproduire la panne de reprise, lancer `node --test tests/page-player-recovery.cjs tests/held-break.cjs`. Le secours mobile fonctionne d’abord, puis passe en pub. Dans un cas le lecteur arrête ses demandes, dans l’autre il continue. On vérifie respectivement une seule relance après confirmation du direct et une reprise sans rechargement.
 - Depuis la 40, le faux Twitch sert aussi une VOD comme Twitch la sert à un compte connecté : une liste `/v1/vod/` qui avance comme un direct, avec la pub incrustée (forme relevée le 15 décembre). La pub doit être retirée, les vrais numéros gardés et le lecteur jamais rechargé. Quatre défauts volontaires vérifient ce test.
 - Les tests navigateur couvrent notamment les requêtes natives, la continuité des segments et la qualité pendant les coupures. Leur nombre varie selon les navigateurs disponibles.
-- La passe rapide vérifie la détection de 63 défauts et la syntaxe des 159 transformations. Seul l’audit complet mesure la détection des 159 défauts.
+- La passe rapide vérifie la détection de 65 défauts et la syntaxe des 161 transformations. Seul l’audit complet mesure la détection des 161 défauts.
 - Dans `stability.test.cjs`, la 40 vérifie les annonces de segments après une coupure, la reprise entre deux qualités, les deux sens de changement de numérotation et le démarrage sur une pub avec des secours dont les dates concordent ou divergent. Une horloge simulée vérifie aussi le nombre de lectures quand une heure de fin de pub périmée reste annoncée.
 - Le groupe A35 exerce la reprise devant un trou, la pause volontaire, le retour de la vidéo après la fin de la coupure et le rechargement si le tampon reste vide. Pour le rejouer seul avec le navigateur configuré, utiliser `node --test --test-name-pattern=A35 tests/page-player.cjs`. Vérifier que les onze cas sont exécutés, dont la reprise spontanée pendant l’attente : retard de 9 ou 20 s, illisible (absent, nul, erreur, illisible au moment de décider) et pause.
 - Depuis la 39.7.0, le faux Twitch écrit le début et la fin des pubs comme les captures du 3 décembre : une coupure et le numéro du direct avant les segments annoncés d’avance. L’ancienne forme reste un cas difficile (`lookAhead: 'unnumbered'`). Chaque correction de la 39.7.0 a un test qui échoue sans elle : reprise après une pub d’ouverture, coupure après un trou sauté (même flux compris), liste brute plus courte, session de secours gardée après une panne passagère, rechargement au changement de moteur, segment annoncé d’avance (MAP et coupure comprises), son après un clic ou une molette, qualité fixée par le script, réglages après un rechargement, contrôle du retard après une reprise spontanée. Les cas de la relecture d’Astra sont repris dans `stability.test.cjs`.

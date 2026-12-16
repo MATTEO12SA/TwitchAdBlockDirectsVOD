@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.2** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.3** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 Les liens d’installation ci-dessous donnent la version stable publiée sur `main`.
 
@@ -28,7 +28,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Reprise après une pub.** Si le lecteur se fige et cesse de demander la suite de la vidéo, le script vérifie si le direct est revenu et peut relancer le lecteur.
+- **Reprise après une pub.** Si le lecteur se fige et cesse de demander la suite, le script vérifie si le direct est revenu. Il peut relancer la lecture et évite un deuxième rechargement au moment où l’image revient.
 - **Meilleure qualité au démarrage.** En mode Auto, le script vise le 720p dès la première image si la connexion le permet. Il respecte la qualité choisie à la main.
 - **Rediffusions.** Le script retire aussi les segments de pub qu’il reconnaît dans la vidéo, sans recharger le lecteur.
 
@@ -74,7 +74,7 @@ Sur Twitch, appuie sur **F12** et ouvre **Console**. Les lignes du script commen
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.2 chargé` | Le script est actif. |
+| `Twitch Ad Block 40.0.3 chargé` | Le script est actif. |
 | `Aucun flux de secours sans pub pour l'instant…` | Tous les secours essayés sont indisponibles ou en pub. L’image peut attendre le retour du direct. |
 | `Pub détectée sur … (mid-roll)` | Twitch envoie une pub. |
 | `Pub bloquée, flux de secours : mobile_feed` | La pub est remplacée par un flux sans pub. |

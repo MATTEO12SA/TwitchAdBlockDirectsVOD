@@ -26,6 +26,10 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 } else {
                     await until(fake, 'automatic pause recovered', p => !p.paused && p.setSrc.length === 1, 12000);
                     await fake.expectLine(/direct disponible, lecteur bloqué après la pub/);
+                    await fake.poll();
+                    await until(fake, 'early end received during restart', p => !p.banner.shown);
+                    await fake.pause(1600);
+                    assert.equal((await player(fake)).setSrc.length, 1, fake.consoleLines.join('\n'));
                 }
                 assert.deepEqual(fake.pageErrors, []);
             } finally { await fake.close(); }
@@ -52,10 +56,18 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             await until(fake, 'recover even without another player poll', p => p.setSrc.length === 1, 12000);
             await fake.expectLine(/direct disponible, lecteur bloqué après la pub/);
             assert.equal((await player(fake)).setSrc[0].isNewMediaPlayerInstance, true);
-            await fake.autoPoll(300);
+            // A late post-ad can arrive after the new instance already plays.
+            // Waiting for that state makes the Chromium timing race deterministic.
+            await fake.page.waitForFunction(() => window.__player.readyState >= 3 && !window.__player.stalled);
+            await fake.poll();
             await until(fake, 'live again', p => !p.banner.shown);
-            await fake.pause(1200);
-            assert.equal((await player(fake)).setSrc.length, 1);
+            await fake.pause(1600);
+            assert.equal((await player(fake)).setSrc.length, 1, fake.consoleLines.join('\n'));
+            // A new break on the same player still gets its own end-of-break check.
+            await fake.autoPoll(300);
+            await adBreak(fake);
+            await endBreak(fake);
+            await until(fake, 'next break still gets the usual reload for unknown latency', p => p.setSrc.length === 2);
             assert.deepEqual(fake.pageErrors, []);
         } finally { await fake.close(); }
     });

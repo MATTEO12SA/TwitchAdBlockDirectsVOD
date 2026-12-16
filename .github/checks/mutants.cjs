@@ -130,6 +130,8 @@ const MUTANTS = [
     ['retour-retarde', 'la qualité abandonnée retarde la même reprise de six secondes', [['!(confirmedReturn && other.returnNumber === lane.returnNumber)', 'true']]],
     ['sonde-trop-tot', 'un seul segment de direct suffit à la sonde de reprise', [["parsed.liveAfterAds >= 2 ? 'live' : null", "parsed.liveAfterAds >= 1 ? 'live' : null"]]],
     ['sonde-sans-limite', 'la relance sur silence ignore le délai entre deux tentatives', [['now - (state.lastSilentRecovery || 0) < 120000', 'false']]],
+    ['reprise-double', 'la fin de pub recharge le lecteur une deuxième fois après une relance sur silence', [['if (state.reloadId !== previousId) state.silentRestart', 'if (false) state.silentRestart']]],
+    ['reprise-autre-lecteur', 'une relance empêche la reprise sur un autre lecteur', [['restart.worker === worker && restart.id === state.reloadId', 'restart.id === state.reloadId']]],
     // 39.1.1: stale work and ad state on the backup itself.
     ['secours-jeton-tardif', 'un jeton arrivé après la coupure lance encore une demande de qualités', [['if (!current()) return null;// session discarded before master', '']], ['tests/stability.test.cjs']],
     ['secours-sans-avc', 'la recherche se termine même sans passage en AVC possible', [['if (lane.codecMissing > 0 && streamInfo.ModifiedM3U8 &&', 'if (lane.codecMissing > 0 &&']], ['tests/stability.test.cjs']],
@@ -214,7 +216,7 @@ const groups = {
         'numero-twitch-invente', 'fin-de-pub-du-secours-ignoree', 'qualite-ancienne-fenetre', 'retour-sans-numeros-perdu',
         'annonce-apres-nouvelle-pub', 'annonce-sous-cue', 'annonce-apres-coupure', 'annonce-adresse-pub',
         'numero-interne-publie', 'ouverture-date-ignoree', 'fin-perimee', 'secours-relu-tard', 'retour-page-sans-numero',
-        'retour-retarde', 'sonde-trop-tot', 'sonde-sans-limite'],
+        'retour-retarde', 'sonde-trop-tot', 'sonde-sans-limite', 'reprise-double', 'reprise-autre-lecteur'],
     engine: ['vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],

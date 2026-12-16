@@ -207,10 +207,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      the probe. A confirmed ad renews the wait. Include IVS pauses during the
 //      break without viewer input. Two live segments confirm the same numbered
 //      return on an abandoned quality. See page-player-recovery.cjs and stability.test.cjs.
+//  36. 40.0.3: suppress a duplicate post-ad from the same break and worker just
+//      after the silent restart. Keep the next break's normal latency check.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '70a4c7f2a6521541044687a6b9ec0302f52c4b692c83994a898fe4a46767c305');
+        '26bae008c3ba28c99bd74ef977b73d95a56d6be7c7d21c3e1e72cc0383851f3e');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

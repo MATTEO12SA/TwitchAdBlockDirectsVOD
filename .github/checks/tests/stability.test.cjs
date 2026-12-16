@@ -103,10 +103,45 @@ test('silent-break recovery respects the current player, renews the wait on ads 
     tick();
     assert.equal(reloads.length, 1);
     assert.equal(state.silentBreak, null);
+    assert.equal(state.silentRestart, undefined, 'a skipped reload cannot suppress the post-ad check');
     state.silentBreak = watch;
     scope.advance(60000);
     tick();
     assert.equal(reloads.length, 1);
+});
+
+test('only an actual silent restart suppresses post-ad on this worker, page and break for 15 s', () => {
+    const { scope } = engine();
+    const worker = { postMessage() {} };
+    const now = scope.Date.now();
+    const gap = { video: { isConnected: true }, since: now - 7000 };
+    const path = scope.location.pathname = '/test';
+    const state = scope.playerBufferState = {
+        silentBreak: { worker, path, seen: now - 7000, live: true, gap, started: now - 7000 },
+        inAdBreak: true, hasHadData: true, lastReloadAt: 0, reloadId: 7
+    };
+    scope.document = {};
+    scope.isPageHidden = () => false;
+    scope.doTwitchPlayerTask = () => {
+        state.lastReloadPath = path;
+        state.lastReloadAt = now;
+        state.reloadId++;
+    };
+    const skip = () => scope.alreadyRestartedBreak(state, worker);
+    assert.equal(skip(), false);
+    scope.recoverSilentBreak({ core: { worker } }, gap);
+    assert.equal(state.reloadId, 8);
+    assert.equal(skip(), true);
+    assert.equal(scope.alreadyRestartedBreak(state, {}), false);
+    assert.equal(scope.alreadyRestartedBreak({ ...state, reloadId: 9 }, worker), false);
+    assert.equal(scope.alreadyRestartedBreak({ ...state, inAdBreak: false }, worker), false);
+    scope.location.pathname = '/different';
+    assert.equal(skip(), false);
+    scope.location.pathname = path;
+    scope.advance(14999);
+    assert.equal(skip(), true);
+    scope.advance(1);
+    assert.equal(skip(), false);
 });
 
 test('only an uncommitted Auto live player gets an initial bitrate, once and without a quality switch', () => {

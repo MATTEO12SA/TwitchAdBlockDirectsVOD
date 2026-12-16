@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.3 — 16 décembre 2026
+
+Après un blocage pendant une pub, le lecteur pouvait se recharger une seconde fois alors que le direct venait de reprendre. Le script reconnaît désormais la relance déjà effectuée pour cette coupure sur ce lecteur. Cette protection expire au bout de 15 secondes et laisse la coupure suivante suivre son cours normal.
+
+Le test navigateur couvre maintenant les deux moments où le signal de fin de pub peut arriver, pendant le redémarrage du lecteur ou une fois la vidéo repartie. Il vérifie aussi la coupure suivante et la pause volontaire.
+
 ## 40.0.2 — 16 décembre 2026
 
 Le moteur de la 40.0.0 revient avec une protection contre le blocage après une pub. La correction des VOD de la 40.0.1 est conservée.

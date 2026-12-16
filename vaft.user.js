@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.2
+// @version      40.0.3
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.2';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.3';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -553,6 +553,7 @@
                         // Track backup stream switches (start and end of ad break)
                         if (e.data.hasAds !== !!playerBufferState.inAdBreak) {
                             playerBufferState.autoBreakPause = null;
+                            playerBufferState.silentRestart = null;
                             playerBufferState.lastBackupSwitchAt = Date.now();
                             // Reset position tracking on ad-end so the stream switch gap isn't detected as a jump
                             if (!e.data.hasAds) {
@@ -579,6 +580,12 @@
                     } else if (e.data.key == 'PauseResumePlayer') {
                         doTwitchPlayerTask(true, false);
                     } else if (e.data.key == 'ReloadPlayer') {
+                        // The first normal poll after a silent restart can finally send
+                        // post-ad. The new instance may still have no latency estimate.
+                        if (e.data.kind === 'post-ad' && alreadyRestartedBreak(playerBufferState, this)) {
+                            vaftLog('[AD DEBUG] Skipping post-ad reload: player already restarted during this break');
+                            return;
+                        }
                         // MATTEO12SA 38.2.0: offline, nothing is reloaded and no untracked-reload allowance is spent.
                         if (!skipRepairOffline() && (e.data.kind !== 'untracked-ads' || allowUntrackedReload(Date.now()))) {// MATTEO12SA
                             // MATTEO12SA: the first main range can arrive just after the numbered break ends.
@@ -2886,6 +2893,13 @@
             vaftLog('[AD DEBUG] Auto initial bitrate ' + bitrate + ' set for live playback');
         } catch {}
     }
+    // 40.0.3: only the same break, worker, page and actual reload. The ordinary
+    // end-of-break banner update still runs and clears this guard for the next break.
+    function alreadyRestartedBreak(state, worker) {
+        const restart = state.silentRestart;
+        return !!restart && state.inAdBreak && restart.worker === worker && restart.id === state.reloadId &&
+            state.lastReloadPath === location.pathname && Date.now() - state.lastReloadAt < 15000;
+    }
     // 40.0.2: a decoder waiting on blanks may stop polling. Then neither the
     // worker's end-of-break event nor the ordinary out-of-break monitor can fire.
     function recoverSilentBreak(player, gap) {
@@ -2906,8 +2920,10 @@
         if (watch.live || now - Math.max(watch.seen, watch.started) >= 30000) {
             state.silentBreak = null;
             state.lastSilentRecovery = now;
+            const previousId = state.reloadId;
             doTwitchPlayerTask(false, true, gap.autoPaused ? 'error-recovery' : 'early', false, false,
                 watch.live ? 'direct disponible, lecteur bloqué après la pub' : 'lecteur sans réponse pendant la pub');
+            if (state.reloadId !== previousId) state.silentRestart = { worker: watch.worker, id: state.reloadId };
         } else if (!watch.id || now - watch.id >= 4000) {
             watch.id = now;
             try { watch.worker.postMessage({ key: 'CheckSilentBreak', id: now }); } catch {}
