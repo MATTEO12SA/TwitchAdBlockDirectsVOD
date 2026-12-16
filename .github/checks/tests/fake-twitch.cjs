@@ -30,12 +30,15 @@ const vodMaster = () => ['#EXTM3U', '#EXT-X-SESSION-DATA:DATA-ID="NODE",VALUE="f
     '#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS="avc1.64002A,mp4a.40.2",FRAME-RATE=60.000',
     VOD_WEAVER + 'fixture-vod.m3u8?token=vod', ''].join('\n');
 // first: the window's first number; before / ads / after: content segments, then ad segments (3.75 s each), then content.
-function vodMedia({ first = 0, before = 0, ads = 8, after = 2, roll = 'PREROLL' } = {}) {
-    const at = n => new Date(Date.UTC(2026, 11, 15, 14, 0, 0) + n * 2000).toISOString();
+function vodMedia({ first = 0, before = 0, ads = 8, after = 2, roll = 'PREROLL', previousAds = 0 } = {}) {
+    // The ad clock advances 3.75 s per segment, content advances 2 s.
+    // Sliding past an ad changes presentation time but not content position.
+    const elapsed = n => n * 2 + (previousAds + Math.min(ads, Math.max(0, n - first - before))) * 1.75;
+    const at = n => new Date(Date.UTC(2026, 11, 15, 14, 0, 0) + elapsed(n) * 1000).toISOString();
     const lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:6', '#EXT-X-MEDIA-SEQUENCE:' + first,
         '#EXT-X-TWITCH-LIVE-SEQUENCE:' + (before || !ads ? first : first + ads),
-        '#EXT-X-TWITCH-ELAPSED-SECS:' + (first * 2).toFixed(3), '#EXT-X-TWITCH-TOTAL-SECS:5400.000',
-        '#EXT-X-IVS-TOTALDURATION:5400.000', '#EXT-X-IVS-CONTENT-OFFSET:' + (first * 2).toFixed(3),
+        '#EXT-X-TWITCH-ELAPSED-SECS:' + elapsed(first).toFixed(3), '#EXT-X-TWITCH-TOTAL-SECS:5400.000',
+        '#EXT-X-IVS-TOTALDURATION:5400.000', '#EXT-X-IVS-CONTENT-OFFSET:' + ((first - previousAds) * 2).toFixed(3),
         '#EXT-X-DATERANGE:ID="playlist-creation-' + first + '",CLASS="timestamp",START-DATE="' + at(first) + '",END-ON-NEXT=YES,X-SERVER-TIME="1796000000.00"',
         '#EXT-X-DATERANGE:ID="playlist-session-' + first + '",CLASS="twitch-session",START-DATE="' + at(first) + '",END-ON-NEXT=YES,X-TV-TWITCH-SESSIONID="fixture"'];
     let n = first;
@@ -332,7 +335,7 @@ function fakeTwitch() {
             route.fulfill({ status, contentType, body, headers: { 'Access-Control-Allow-Origin': '*' } }).catch(() => {});
         if (request.isNavigationRequest()) return reply(handle.page || '<!doctype html><title>Fake Twitch</title>', 'text/html');
         if (url.hostname === 'usher.ttvnw.net' && url.pathname.startsWith('/vod/')) return reply(vodMaster());
-        if (url.href.startsWith(VOD_WEAVER)) return reply(vodMedia(state.vod));
+        if (url.href.startsWith(VOD_WEAVER)) return reply(vodMedia(state.vodWindows?.shift() || state.vod));
         if (url.hostname === 'usher.ttvnw.net') {
             const v2 = url.pathname.startsWith('/api/v2/');
             if (url.searchParams.get('player_type') === 'picture-by-picture') return reply(master('pbyp', v2));

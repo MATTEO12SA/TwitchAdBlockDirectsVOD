@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.12 — en test le 16 décembre 2026
+
+**VOD.** Le lecteur garde les paramètres de lecture de la rediffusion, y compris si Twitch demande un direct et une VOD ensemble. Le script préserve les titres des chapitres et reconnaît les segments publicitaires même si leur marqueur initial a disparu. Si le premier ensemble de segments d’une liste mobile ne contient que des pubs, il vérifie une fois si la vidéo est arrivée. La récupération d’un ancien direct ne doit plus déplacer la lecture de la VOD.
+
+**Directs.** Le clic dans la recherche Twitch prépare aussi le secours mobile. Le script peut utiliser la première piste mobile disponible en 360p et préparer une remontée en HD. Les deux modes de téléchargement partagent le même délai maximal. Si Twitch attend la lecture et que la vidéo reste en pause à zéro malgré des images disponibles, le script peut tenter une seule reprise après le clic.
+
 ## 40.0.11 — en test le 16 décembre 2026
 
 Le script prépare le flux mobile au clic sur un lien de direct reconnu. Comme dans [scamorza 2.3.3](https://github.com/scamorza/TwitchAdBlock/blob/dcf835a914d86bea4fc7683676dfdcc21edbde54/vaft.user.js), le gestionnaire de scripts peut demander les listes vidéo mobiles sans les cookies du compte. Cette fonction utilise `GM_xmlhttpRequest`, `unsafeWindow` et les autorisations de connexion à `gql.twitch.tv` et `ttvnw.net`. Le téléchargement habituel reste disponible si la requête échoue.

@@ -799,6 +799,21 @@ test('playlist reads decode once without building another Response, including em
     assert.equal(reads, 4);
 });
 
+test('a late mobile failure leaves the remaining budget to fetch, once', async () => {
+    for (const spent of [0,749,750,900]) {
+        const {scope}=engine();
+        scope.ManagedMedia=new Map([[media,'test']]);
+        scope.workerRequest=async()=>{scope.advance(spent);return new Response('',{status:503});};
+        let calls=0;
+        scope.setTimeout=(fn,ms)=>{assert.equal(ms,750-spent);return 1;};
+        scope.clearTimeout=()=>{};
+        const got=await scope.fetchPlaylistWithin(async()=>{calls++;return new Response('ok');},media,750);
+        assert.equal(calls,Number(spent<750));
+        assert.equal(got.status,spent<750?200:504);
+        assert.equal(scope.ManagedMedia.size,0);
+    }
+});
+
 test('a timeout during the playlist body differs from an HTTP 504 and always clears the timer', async () => {
     const { scope } = engine();
     let timer, cleared;
@@ -1117,6 +1132,31 @@ function fastOpening() {
     };
     return {...ctx,small,ad,opens,reads,poll,timers};
 }
+
+test('a mobile-only 360p starts before an unresponsive site and warms the HD session',async()=>{
+    const {scope,stream,lane,ad,opens,reads}=fastOpening();
+    stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+    stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('640x360',30,'mobile');
+    let response;
+    scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if(url==='site')return new Promise(()=>{});
+        return new Response(url==='mobile'?playlist(100):ad);
+    }).then(text=>{response=text;});
+    await new Promise(setImmediate);
+    assert.equal(lane.backup?.playerType,'mobile_feed');
+    assert.equal(lane.backup?.openedLow,true);
+    assert.equal(lane.backup.fastOpening,true);
+    assert.match(response,/102\.ts/);
+    assert.equal(reads.filter(r=>r==='mobile').length,1);
+    assert.equal(opens.filter(r=>r==='site').length,1);
+    scope.advance(2000);
+    await scope.tableCheckQuality(stream,lane,lane.backup,async url=>{
+        assert.equal(url,'site');
+        return new Response(playlist(101));
+    });
+    assert.equal(lane.backup.resolution,'1920x1080');
+});
 
 test('pre-roll: independent mobile site sessions are reserved for a real cold start', async () => {
     const {scope,stream,lane,ad}=fastOpening();
@@ -2026,6 +2066,92 @@ test('URL and Request, query strings, and a failed cached-variant check do not b
     scope.AdSegmentCache.set(media, 1);
     for (const url of [new URL(media), new Request(media)]) assert.equal((await scope.fetch(url)).headers.get('content-type'), 'video/mp4', 'blank video');
     assert.equal(reads, 2);
+});
+
+test('VOD keeps site playback through both Request and batched GraphQL operations', async () => {
+    const {scope}=engine(),sent=[];
+    scope.fetch=async (input,init)=>sent.push(await new Request(input,init).text());
+    scope.hookFetch();
+    const gql='https://gql.twitch.tv/gql';
+    const op=extra=>({operationName:'PlaybackAccessToken',variables:{playerType:'site',...extra}});
+    for(const extra of [{isVod:true},{isLive:false},{vodID:'123'},{isVod:true,playerType:'picture-by-picture'}]){
+        const vod=op(extra),body=JSON.stringify(vod);
+        await scope.fetch(new Request(gql,{method:'POST',body}));
+        assert.equal(sent.at(-1),body);
+        await scope.fetch(gql,{method:'POST',body:JSON.stringify([vod,op({isLive:true,isVod:false,vodID:''})])});
+        const [kept,live]=JSON.parse(sent.at(-1));
+        assert.deepEqual(kept,vod);
+        assert.equal(live.variables.playerType,'popout');
+    }
+});
+
+test('a live command completing after a navigation cannot play, seek or reload a VOD',()=>{
+    const {scope}=engine();
+    scope.skipRepairOffline=()=>false;
+    for(const type of ['vod','archive','highlight']){
+        scope.getPlayerAndState=()=>({state:{props:{content:{type}}},player:{isPaused:()=>assert.fail('stale live operation')}});
+        scope.doTwitchPlayerTask(true,false);
+        scope.doTwitchPlayerTask(false,true,'post-ad');
+        scope.doTwitchPlayerTask(false,true,'early');
+    }
+});
+
+test('try playback once at zero only on the newly clicked ready live element',()=>{
+    for(const change of ['same','ad','paused','user','away','other','input','progress','replay','hidden','late','overlay']){
+        const {scope}=engine();
+        let plays=0;
+        const click={path:'/test',at:scope.Date.now()};
+        scope.location.pathname=change==='away'?'/other':'/test';
+        scope.isPageHidden=()=>change==='hidden';
+        scope.document={querySelector:()=>change==='overlay'?{}:null};
+        scope.playerBufferState={openingClick:click,lastUserInputAt:change==='input'?click.at+1:0,
+            inAdBreak:change==='ad',userPausedByInput:change==='user'};
+        const v={currentTime:change==='progress'?1:0,readyState:4,isConnected:true,
+            paused:true,videoWidth:1280,play:()=>{plays++;return Promise.resolve();}};
+        const player={getHTMLVideoElement:()=>change==='other'?{}:v,isPaused:()=>change==='paused',
+            core:{state:{path:'https://fixture.invalid/channel/hls/test.m3u8?x=1'}}};
+        scope.getPlayerAndState=()=>({state:{props:{content:{type:change==='replay'?'vod':'live'}}},player});
+        if(change==='late')scope.advance(7100);
+        scope.startReadyLive(v,click);
+        scope.startReadyLive(v,click);
+        assert.equal(plays,Number(change==='same'),change);
+    }
+});
+
+test('a rolling VOD empty after filtering is read once more with native options, never after abort',async()=>{
+    const {vodMedia,VOD_WEAVER}=require('./fake-twitch.cjs');
+    for(const mode of ['usable','rolling','denied','nothing','abort','ended','stale']){
+        const {scope}=engine();
+        const req=new Request(VOD_WEAVER+'vod.m3u8',{headers:{'X-Fixture':'ok'}});
+        const ctrl=new AbortController();
+        let calls=0,wake;
+        scope.setTimeout=(fn,ms)=>{if(ms===350)wake=fn;return fn};
+        scope.clearTimeout=()=>{};
+        scope.fetch=async (input,init)=>{
+            if(input!==req)return new Response('#EXTM3U\n');
+            calls++;
+            assert.equal(input.headers.get('X-Fixture'),'ok');
+            if(calls===2){
+                assert.equal(init.credentials,'omit');
+                if(mode==='denied')return new Response('',{status:403});
+            }
+            return new Response(vodMedia({after:mode==='usable'||(mode==='rolling'&&calls===2)?2:0})+
+                (mode==='ended'?'#EXT-X-ENDLIST\n':''));
+        };
+        scope.hookWorkerFetch();
+        const pending=scope.fetch(req,{signal:ctrl.signal,credentials:'omit'});
+        await new Promise(setImmediate);
+        if(mode==='stale')await scope.fetch('https://usher.ttvnw.net/vod/123.m3u8');
+        if(mode==='abort')ctrl.abort();
+        wake?.();
+        if(mode==='abort')await assert.rejects(pending,/abort/i);
+        else{
+            const text=await (await pending).text();
+            assert.doesNotMatch(text,/Amazon|vod-ad/);
+            assert.equal(text.includes('#EXTINF:'),['usable','rolling'].includes(mode),mode);
+        }
+        assert.equal(calls,['rolling','denied','nothing'].includes(mode)?2:1,mode);
+    }
 });
 
 test('GraphQL Request and case-insensitive headers, isolated batch edits and untouched caller objects', async () => {

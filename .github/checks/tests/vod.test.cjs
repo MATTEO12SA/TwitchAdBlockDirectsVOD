@@ -21,6 +21,8 @@ function realm(href = 'https://www.twitch.tv/videos/123456789', framed = false) 
 
 test('VOD module differs from the tested add-on only by its documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const guard = "    const window = typeof unsafeWindow === 'undefined' ? globalThis.window : unsafeWindow;\n" +
+        "    const XMLHttpRequest = window.XMLHttpRequest || globalThis.XMLHttpRequest;\n" +
+        "    const URL = window.URL || globalThis.URL;\n" +
         "    // Keep the scope of the validated companion's @match rules.\n" +
         "    if (window.location.origin !== 'https://www.twitch.tv' && window.location.origin !== 'https://twitch.tv') return;\n\n";
     assert.ok(vodSource.includes(guard));
@@ -63,6 +65,18 @@ test('VOD module differs from the tested add-on only by its documented changes',
         assert.equal(vodSource.split(candidate).length, 2, 'module text must occur once: ' + candidate);
     }
     assert.equal(vodSource.replace(guard, '').trim(), expected.trim());
+});
+
+test('with a privileged userscript, intercept the page XHR, not the manager XHR', () => {
+    const r = realm();
+    class PageURL extends URL {}
+    class PageXHR { open(...args) { this.args = args; } }
+    r.context.unsafeWindow = Object.assign(r.window,{XMLHttpRequest:PageXHR,URL:PageURL});
+    r.run(vodSource);
+    const page = new PageXHR();
+    page.open('GET',new PageURL(makeAdUrl()));
+    assert.match(page.args[1],/^data:application\/xml/);
+    assert.equal(r.Xhr.prototype.open,r.nativeOpen);
 });
 
 for (const placement of ['preroll', 'midroll']) {

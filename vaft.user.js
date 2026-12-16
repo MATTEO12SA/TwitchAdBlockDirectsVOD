@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.11
+// @version      40.0.12
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.11';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.12';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -794,6 +794,10 @@
         vaftLog('[AD DEBUG] hookWorkerFetch (vaft)');
         const BLANK_MP4 = new Blob([Uint8Array.from(atob('AAAAKGZ0eXBtcDQyAAAAAWlzb21tcDQyZGFzaGF2YzFpc282aGxzZgAABEltb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAYagAAAAAAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAABqHRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAURtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAALuAAAAAAFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAADvbWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAACzc3RibAAAAGdzdHNkAAAAAAAAAAEAAABXbXA0YQAAAAAAAAABAAAAAAAAAAAAAgAQAAAAALuAAAAAAAAzZXNkcwAAAAADgICAIgABAASAgIAUQBUAAAAAAAAAAAAAAAWAgIACEZAGgICAAQIAAAAQc3R0cwAAAAAAAAAAAAAAEHN0c2MAAAAAAAAAAAAAABRzdHN6AAAAAAAAAAAAAAAAAAAAEHN0Y28AAAAAAAAAAAAAAeV0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAoAAAAFoAAAAAAGBbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAA9CQAAAAABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABLG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAOxzdGJsAAAAoHN0c2QAAAAAAAAAAQAAAJBhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAoABaABIAAAASAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAAOmF2Y0MBTUAe/+EAI2dNQB6WUoFAX/LgLUBAQFAAAD6AAA6mDgAAHoQAA9CW7y4KAQAEaOuPIAAAABBzdHRzAAAAAAAAAAAAAAAQc3RzYwAAAAAAAAAAAAAAFHN0c3oAAAAAAAAAAAAAAAAAAAAQc3RjbwAAAAAAAAAAAAAASG12ZXgAAAAgdHJleAAAAAAAAAABAAAAAQAAAC4AAAAAAoAAAAAAACB0cmV4AAAAAAAAAAIAAAABAACCNQAAAAACQAAA'), c => c.charCodeAt(0))], {type: 'video/mp4'});
         const realFetch = fetch;
+        // A rolling VOD can open with only the stitched pre-roll. Some players
+        // stop polling on an empty first window. Give that same playlist one
+        // bounded chance to supply content. Never request another VOD or seek.
+        let vodGeneration = 0, retriedVod = '';
         fetch = async function(input, options) {
             const request = typeof Request === 'function' && input instanceof Request;
             let url = typeof input === 'string' ? input : request ? input.url : input instanceof URL ? input.href : '';
@@ -805,12 +809,49 @@
                     return new Response(BLANK_MP4);
                 }
                 const path = url.split(/[?#]/, 1)[0];
+                const rolling = StripVodAds && path.includes('/v1/vod/') && path.endsWith('.m3u8');
+                if (path.startsWith('https://usher.ttvnw.net/vod/') || path.includes('/channel/hls/')) {
+                    vodGeneration++;
+                    retriedVod = '';
+                }
                 if (path.endsWith('.m3u8') && !path.includes('/channel/hls/')) {
+                    const generation = rolling ? ++vodGeneration : 0;
                     return new Promise(function(resolve, reject) {
                         const processAfter = async function(response) {
                             if (response.status === 200) {
-                                // MATTEO12SA: removeClientAdSlotMarkers acts on tracked (live) streams only, the same test processPlaylist makes.
-                                resolve(new Response(removeClientAdSlotMarkers(await processPlaylist(url, await response.text(), realFetch), StreamInfosByUrl[url])));
+                                const raw = await response.text();
+                                let served = await processPlaylist(url, raw, realFetch);
+                                if (rolling && generation === vodGeneration && served !== raw && !served.includes('#EXTINF:') &&
+                                    !raw.includes('#EXT-X-ENDLIST') && retriedVod !== path &&
+                                    (options?.method || (request && input.method) || 'GET').toUpperCase() === 'GET') {
+                                    retriedVod = path;
+                                    const signal = options?.signal ?? (request ? input.signal : null);
+                                    await new Promise(done => setTimeout(done, 350));
+                                    if (!signal?.aborted && generation === vodGeneration) {
+                                        const controller = new AbortController();
+                                        const stop = () => controller.abort();
+                                        const timer = setTimeout(stop, 1000);
+                                        signal?.addEventListener('abort', stop, {once:true});
+                                        try {
+                                            const again = await realFetch(request ? input : url, {...options, signal:controller.signal});
+                                            const next = again.status === 200 ? await again.text() : '';
+                                            if (generation === vodGeneration && !controller.signal.aborted &&
+                                                next.startsWith('#EXTM3U') && next.includes('#EXTINF:')) {
+                                                const cleaned = untrackedPlaylist(url, next, Date.now());
+                                                if (cleaned.includes('#EXTINF:')) served = cleaned;
+                                            }
+                                        } catch {} finally {
+                                            clearTimeout(timer);
+                                            signal?.removeEventListener('abort', stop);
+                                        }
+                                        if (generation === vodGeneration && !signal?.aborted && !served.includes('#EXTINF:')) {
+                                            vaftLog('VOD en attente · la liste de Twitch contient uniquement de la publicité', 'warn');
+                                        }
+                                    }
+                                    if (signal?.aborted) throw signal.reason || new Error('aborted');
+                                }
+                                if (rolling && generation === vodGeneration && served.includes('#EXTINF:')) retriedVod = '';
+                                resolve(new Response(removeClientAdSlotMarkers(served, StreamInfosByUrl[url])));
                             } else {
                                 resolve(response);
                             }
@@ -1009,6 +1050,7 @@
     async function fetchPlaylistWithin(realFetch, url, ms = 8000) {
         const channel = typeof ManagedMedia !== 'undefined' && ManagedMedia.get(url);
         if (channel) {
+            const until = Date.now() + ms;
             try {
                 const response = await workerRequest({mobile:channel, variant:url, ms}, ms);
                 if (response.status === 200) return {status:200, body:await response.text()};
@@ -1017,6 +1059,9 @@
                 return {status:504, body:'', timedOut:true};
             }
             ManagedMedia.delete(url);
+            // Both transports share one budget, including a late GM failure.
+            ms = Math.min(ms, until - Date.now());
+            if (ms <= 0) return {status:504, body:'', timedOut:true};
         }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), ms);
@@ -1127,7 +1172,7 @@
     // before the last ad block (the player waits at its end), else none yet (the player waits for the content). As in the
     // table, a cut on the first segment served counts in DISCONTINUITY-SEQUENCE and is not written, and the dropped time
     // is added to ELAPSED-SECS. Twitch's session lines and the last EXT-X-MAP of the dropped segments are kept. Returns
-    // null when no segment is an ad (titled other than live, or untitled at a known ad address). Serialized into the worker.
+    // null when no ad segment is identified. A VOD segment can have its own title.
     function stripVodAds(textStr) {
         const header = [];
         const entries = [];
@@ -1150,7 +1195,8 @@
                 const info = tags.findLast(tag => tag.startsWith('#EXTINF:'));
                 const title = info && info.includes(',') ? info.slice(info.indexOf(',') + 1).trim() : '';
                 entries.push({ tags, uri: line, seconds: info ? parseFloat(info.slice(8)) || 0 : 0,
-                    ad: title ? !title.startsWith('live') : AdSegmentURLPatterns.some(pattern => line.includes(pattern)) });
+                    ad: /^(?:Amazon|DCM)(?:\||$)/i.test(title) ||
+                        (!title.startsWith('live') && AdSegmentURLPatterns.some(pattern => line.includes(pattern))) });
                 tags = [];
             }
         }
@@ -1193,7 +1239,8 @@
             lines.push(...kept, entry.uri);
         });
         // Twitch's look-ahead only after the content served at the end, and not after a new ad's line.
-        const lookAhead = to === entries.length && !tags.some(adLine);
+        const lookAhead = to === entries.length && !tags.some(tag => adLine(tag) ||
+            tag.startsWith('#EXT-X-CUE-OUT') || /X-TV-TWITCH-STREAM-SOURCE="(?:Amazon|DCM)(?:\||")/i.test(tag));
         lines.push(...tags.filter(tag => !adLine(tag) && (lookAhead || !tag.startsWith('#EXT-X-TWITCH-PREFETCH:'))));
         // Twitch's live number in the header is the window's first segment's: gone with it (the first one served has its own).
         const head = header.filter(line => !(from > 0 || from === to) || !line.startsWith('#EXT-X-TWITCH-LIVE-SEQUENCE:')).map(line =>
@@ -1221,7 +1268,9 @@
             return textStr;
         }
         if (StripVodAds && (VodPlaylists.has(path) || path.includes('/v1/vod/'))) {
-            const served = hasAdTags(textStr) ? stripVodAds(textStr) : null;
+            // A rolling VOD can retain ad segments after the DATERANGE has fallen out.
+            const served = hasAdTags(textStr) || /^#EXTINF:[^,\n]*,\s*(?:Amazon|DCM)(?:\||\r?$)/im.test(textStr) ?
+                stripVodAds(textStr) : null;
             if (!served) return textStr;
             AdSegmentCache.forEach((at, key, map) => { if (at < now - 120000) map.delete(key); });
             for (const adUrl of served.adUrls) AdSegmentCache.set(adUrl, now);
@@ -2068,8 +2117,11 @@
                     if (finished || !active() || !master) return null;
                     const variant = tablePickVariant(master, want);
                     if (!variant) return null;
-                    if (preferHigher && Number(variant.resolution.split('x')[1]) <= 360) return null;
-                    if (variant.resolution !== want.Resolution && cursor === 2 && pending > 1) {
+                    // A clean mobile-only 360p can arrive well before a stalled HD source.
+                    const lowMobile = firstMobile && index === 0 && PreferLowQualityBackup &&
+                        preferHigher && Number(variant.resolution.split('x')[1]) <= 360;
+                    if (!lowMobile && preferHigher && Number(variant.resolution.split('x')[1]) <= 360) return null;
+                    if (!lowMobile && variant.resolution !== want.Resolution && cursor === 2 && pending > 1) {
                         // Briefly favour an exact rendition already in flight.
                         // A playable 720p must not sit behind a stalled 1080p.
                         await within(null, 120);
@@ -2092,7 +2144,7 @@
                     if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive) return null;
                     if (!aligned(parsed)) return null;
                     if (tableBackupHasAd(parsed)) return replay;
-                    return { playerType, variant, index, kept, age };
+                    return { playerType, variant, index, kept, age, lowMobile };
                 } catch { return null; }
                 finally { pending--; }
             };
@@ -2178,6 +2230,13 @@
                     return false;
                 }
                 const selected = use(winner);
+                if (winner.lowMobile) {
+                    lane.backup.fastOpening = true;
+                    // Keep the HD probe available without holding the first video.
+                    if (!streamInfo.BackupEncodingsM3U8Cache.site && !lane.backupTried.has('site')) {
+                        openBackupSession(streamInfo, 'site', realFetch).catch(() => {});
+                    }
+                }
                 if (winner.fastRead) {
                     lane.backup.firstRead = winner.fastRead;
                     lane.backup.fastOpening = winner.playerType !== 'mobile_feed';
@@ -3436,7 +3495,29 @@
         };
         setTimeout(check, 250);
     }
+    // On a live click Twitch can already be in play mode while the HTML
+    // video stays paused at zero. Try once, only on that player's ready event.
+    function startReadyLive(video, click) {
+        try {
+            if (!click || click !== playerBufferState.openingClick || click.tried || Date.now() - click.at > 7000 ||
+                location.pathname.toLowerCase() !== click.path || isPageHidden() || playerBufferState.inAdBreak ||
+                playerBufferState.lastUserInputAt >= click.at || playerBufferState.userPausedByInput ||
+                !video?.isConnected || !video.paused || video.currentTime !== 0 || video.ended || video.error ||
+                video.seeking || !(video.readyState >= 3 && video.videoWidth > 0) || video.dataset?.tasAdHidden) return;
+            const {player,state} = getPlayerAndState() || {};
+            if (state?.props?.content?.type !== 'live' || player?.isPaused?.() !== false ||
+                player.getHTMLVideoElement?.() !== video || !player.core?.state?.path?.split('?')[0].toLowerCase().endsWith(click.path + '.m3u8') ||
+                document.querySelector('[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"]')) return;
+            click.tried = true;
+            video.play()?.catch?.(() => {});
+        } catch {}
+    }
     function trackUserInput() {
+        document.addEventListener('canplay', e => {
+            const click = playerBufferState.openingClick, video = e.target;
+            if (click && !click.tried && Date.now() - click.at < 7000 && video?.paused && video.currentTime === 0)
+                setTimeout(() => startReadyLive(video, click), 180);
+        }, true);
         document.addEventListener('click', e => {
             if (!e.isTrusted || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
             const link = e.target?.closest?.('a[href]');
@@ -3447,7 +3528,7 @@
                 const click = playerBufferState.openingClick;
                 if (typeof GM_xmlhttpRequest === 'function' && BackupAsOwnViewer &&
                     BackupPlayerTypes[0] === 'mobile_feed' && WarmBackupTypes?.includes('mobile_feed') &&
-                    link.closest?.('[data-a-target="side-nav-bar"],[data-a-target="side-nav-card"],[data-a-target="preview-card-image-link"],[data-test-selector="search-result-live-channel"]')) {
+                    link.closest?.('[data-a-target="side-nav-bar"],[data-a-target="side-nav-card"],[data-a-target="preview-card-image-link"],[data-a-target="search-result-live-channel"],[data-test-selector="search-result-live-channel"]')) {
                     click.master = managerMobile(click, {mobile:click.path.slice(1)}, true);
                     setTimeout(() => { delete click.master; managedSessions.delete(click); }, 8000);
                 }
@@ -4360,6 +4441,10 @@
             vaftLog('Could not find player state');
             return;
         }
+        // A live worker can finish its ad after SPA navigation to a replay.
+        // Live repair (including seek-to-edge) must not act on the replacement.
+        const content = playerState.props?.content?.type;
+        if (content && content !== 'live' && reloadKind !== 'error-recovery') return;
         const wasPaused = player.isPaused() || player.core?.paused;
         // MATTEO12SA: a player stopped by an error looks paused; 'error-recovery' exists to replace exactly that one.
         if (wasPaused && !(isReload && reloadKind === 'error-recovery')) {
@@ -4893,6 +4978,8 @@
             let changed = false;
             for (const op of operations) {
                 if (op?.operationName !== 'PlaybackAccessToken' || !op.variables?.playerType) continue;
+                // Preserve Twitch's VOD session, including inside mixed live/VOD batches.
+                if (op.variables.isVod === true || op.variables.isLive === false || op.variables.vodID) continue;
                 if (op.variables.playerType === 'picture-by-picture') {
                     if (operations.length === 1) return '';
                     continue;
@@ -5161,6 +5248,8 @@
     'use strict';
 
     const window = typeof unsafeWindow === 'undefined' ? globalThis.window : unsafeWindow;
+    const XMLHttpRequest = window.XMLHttpRequest || globalThis.XMLHttpRequest;
+    const URL = window.URL || globalThis.URL;
     // Keep the scope of the validated companion's @match rules.
     if (window.location.origin !== 'https://www.twitch.tv' && window.location.origin !== 'https://twitch.tv') return;
 

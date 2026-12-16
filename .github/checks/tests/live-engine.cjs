@@ -143,6 +143,19 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             assert.ok(!(await fake.messages(from)).some(m => m.key === 'ReloadPlayer'), 'no reload for a VOD');
         });
 
+        await t.test('a VOD that opens on ads alone can deliver real content on the first player request',async()=>{
+            const from=await fake.messageCount();
+            twitch.state.vodWindows=[{after:0},{first:3,previousAds:3,ads:5,after:3}];
+            const res=await fake.fetchText(VOD_WEAVER+'rolling-vod.m3u8?token=vod');
+            assert.equal(res.key,'fixture-fetched');
+            assert.deepEqual(twitch.state.vodWindows,[]);
+            assert.match(res.text,/#EXT-X-MEDIA-SEQUENCE:8\n/);
+            assert.match(res.text,/#EXT-X-TWITCH-ELAPSED-SECS:30\.000\n/);
+            assert.match(res.text,/vod-8\.ts/);
+            assert.doesNotMatch(res.text,/Amazon|vod-ad|twitch-stitched-ad/);
+            assert.ok(!(await fake.messages(from)).some(m=>m.key==='ReloadPlayer'));
+        });
+
         await t.test('untracked playlists: one with ads gets one reload, a VOD and the mini player get none', async () => {
             const from = await fake.messageCount();
             // The mini player's master goes through as served; its variants are remembered.

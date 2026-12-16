@@ -230,10 +230,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  44. 40.0.11: prepare the public mobile session on a live click, use the
 //      manager for its playlists and try the same ongoing broadcast's public
 //      archive only while a confirmed opening ad leaves the player empty.
+//  45. 40.0.12: isolate VOD tokens and playback from live recovery, keep
+//      content titles, retry a rolling empty pre-roll once. Share the mobile
+//      deadline, read a clean low feed early, recognize live search clicks.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '29872b96e9622a63732e8b3978f873a8368474cfd447e8c47eb7098cc04a8015');
+        '21f6f60ad27fb126bea2f05e031da9d79bf4ed1a04aa8fe2b5c86bd711e47a4d');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -816,8 +819,10 @@ test('a VOD served like a live stream: its stitched ads are removed with true nu
     assert.deepEqual([served.roll, served.id, served.adUrls.length], ['PREROLL', 'stitched-ad-0', 8]);
 
     // The window moves on: the same content segment keeps its number and its discontinuity number.
-    const later = vodMedia({ first: 3, ads: 5, after: 4 });
+    const later = vodMedia({ first: 3, ads: 5, after: 4, previousAds: 3 });
     const servedLater = strip(later).text;
+    for (const tag of ['TWITCH-ELAPSED-SECS','IVS-CONTENT-OFFSET','PROGRAM-DATE-TIME'])
+        assert.equal(value(servedLater, tag),value(served.text,tag),'stable time for the same VOD segment, '+tag);
     assert.deepEqual(uris(servedLater), [8, 9, 10, 11].map(n => segment('vod-' + n)));
     assert.equal(value(servedLater, 'MEDIA-SEQUENCE'), '8');
     assert.equal(cutsBefore(servedLater, segment('vod-8')), cutsBefore(served.text, segment('vod-8')));
@@ -860,6 +865,13 @@ test('a VOD served like a live stream: its stitched ads are removed with true nu
     assert.deepEqual(posted, [], 'no reload for a VOD');
     assert.ok(vm.runInContext('AdSegmentCache', context).has(segment('vod-ad-0')));
     assert.deepEqual(logs, ['Pub de VOD retirée (pré-roll)']);
+    const titled = preroll.replaceAll(',live\n', ',VOD Chapter 1\n');
+    assert.deepEqual(uris(strip(titled).text),uris(served.text),'a content title is not an ad');
+    const noMarkers = titled.replace(/^#EXT-X-DATERANGE:.*\n/gm,'');
+    assert.deepEqual(uris(untracked(VOD_WEAVER + 'sliding.m3u8',noMarkers)),uris(served.text),
+        'a marked ad title can outlast the sliding DATERANGE');
+    assert.doesNotMatch(strip(titled + '#EXT-X-CUE-OUT:15\n#EXT-X-TWITCH-PREFETCH:' +
+        segment('vod-ad-10') + '\n').text,/PREFETCH/);
     // A live playlist the engine lost still gets its reload.
     const stray = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXT-X-DATERANGE:ID="a",CLASS="twitch-stitched-ad",START-DATE="x"\n#EXTINF:2.000,Amazon|1\nhttps://cdn.example/a.ts\n';
     untracked('https://video-weaver.example/v1/playlist/stray.m3u8', stray);

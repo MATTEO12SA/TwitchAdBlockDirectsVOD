@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.11 en test** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.12 en test** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 Les liens d’installation ci-dessous donnent la version stable publiée sur `main`. La version de cette branche est en cours de validation.
 
@@ -28,7 +28,8 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Dès le clic.** Sur les liens de direct reconnus, le script prépare le flux mobile pendant que Twitch ouvre le lecteur. Il peut démarrer en 360p si cette qualité arrive la première, puis chercher la HD.
+- **Reprise des VOD.** Si Twitch envoie uniquement des pubs au début, le script redemande une fois la liste des morceaux de la vidéo. Un changement de chaîne ne doit plus déplacer la lecture d’une rediffusion.
+- **Dès le clic.** Le script reconnaît aussi les directs dans la recherche Twitch. Si la première image disponible est en 360p, il peut commencer à la lire pendant qu’il cherche la HD.
 - **Si la pub bloque le démarrage.** Le lecteur peut afficher la même émission en léger différé et revenir automatiquement au direct. Ce retour peut sauter quelques secondes de l’émission.
 
 Violentmonkey peut demander de nouvelles autorisations. Le script utilise `unsafeWindow` pour accéder au lecteur et `GM_xmlhttpRequest` pour demander le flux mobile à `gql.twitch.tv` et `ttvnw.net`, sans les cookies du compte. Le diagnostic reste local. Tape `TAB40` dans le filtre de la console pour le voir.
