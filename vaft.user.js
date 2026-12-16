@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.7
+// @version      40.0.8
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.7';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.8';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -845,6 +845,7 @@
                                     try {
                                         const tokenInfo = JSON.parse(parsedUrl.searchParams.get('token') || '{}');
                                         streamInfo.ViewerAdFree = tokenInfo.hide_ads === true || tokenInfo.show_ads === false;
+                                        streamInfo.MayShowAds = !streamInfo.ViewerAdFree && (tokenInfo.hide_ads === false || tokenInfo.show_ads === true);
                                     } catch {}
                                     const lines = encodingsM3u8.split(/\r?\n/).map(line => line.trimEnd());
                                     for (let i = 0; i < lines.length - 1; i++) {
@@ -941,6 +942,14 @@
                                     }
                                 }
                                 streamInfo.LastSeenAt = Date.now();
+                                // Prepare only the mobile master on a confirmed ad-supported
+                                // live session. Never delay the player or read video here.
+                                if (streamInfo.MayShowAds && !streamInfo.MobilePrepared && !streamInfo.IsShowingAd &&
+                                    streamInfo.ResolutionList.length && WarmBackupTypes?.[0] === 'mobile_feed' &&
+                                    BackupPlayerTypes[0] === 'mobile_feed' && SimulatedAdsDepth === 0) {
+                                    streamInfo.MobilePrepared = true;
+                                    openBackupSession(streamInfo, 'mobile_feed', realFetch).catch(() => {});
+                                }
                                 // Note: do NOT set streamInfo.LastPlayerReload here. It was previously
                                 // set unconditionally on new stream session creation, which caused the
                                 // first end-of-break reload of every new channel to be blocked by
@@ -1912,7 +1921,7 @@
         if (lane.openingAds && lane.servedTo === null && lane.top === null && !lane.backupRounds &&
             !lane.backupTried.size && !streamInfo.IsMidroll && SimulatedAdsDepth === 0 &&
             types[0] === 'mobile_feed' && types[1] === 'site' && Number(want.Resolution?.split('x')[1]) > 0 &&
-            !streamInfo.BackupEncodingsM3U8Cache[types[0]] && active()) {
+            (!streamInfo.BackupEncodingsM3U8Cache[types[0]] || (lane.coldStart && streamInfo.ResolutionList.length)) && active()) {
             const reads = lane.openingReads = new Map();
             const replay = Symbol('check through the regular table');
             let finished = false, stopSearch = false, cursor = 0, timer;
@@ -1959,19 +1968,82 @@
                 }
                 return null;
             };
-            const primary = search();
-            const slow = new Promise(resolve => { timer = setTimeout(() => resolve(false), 300); });
-            let winner = await Promise.race([primary, slow]);
-            clearTimeout(timer);
-            if (winner === false && active()) {
-                const secondary = search();
-                // A failed probe never beats a source still being checked.
-                winner = await Promise.race([primary.then(r => r || secondary), secondary.then(r => r || primary)]);
-            }
+            const firstUsable = (a, b) => Promise.race([a.then(r => r || b), b.then(r => r || a)]);
+            const regular = async () => {
+                const primary = search();
+                const slow = new Promise(resolve => { timer = setTimeout(() => resolve(false), 300); });
+                const match = await Promise.race([primary, slow]);
+                clearTimeout(timer);
+                if (match !== false || finished || !active()) return match || null;
+                return firstUsable(primary, search());
+            };
+            // 40.0.8: the channel's own 360p rendition is already in its master.
+            // Try it alongside mobile without waiting for any other session.
+            // If it is advertising too, autoplay is a separate low-quality source.
+            const quick = async () => {
+                const family = videoCodecFamily(want.Codecs);
+                if (family === 'unknown') return null;
+                const canUseAvc = (family === 'hevc' || family === 'av1') &&
+                    streamInfo.ModifiedM3U8 && !streamInfo.IsUsingModifiedM3U8;
+                const height = Number(want.Resolution.split('x')[1]);
+                const small = streamInfo.ResolutionList.filter(v => v.Url !== lane.url &&
+                    v.Resolution?.endsWith('x360') && height > 360 && streamInfo.Urls[v.Url] === v);
+                const page = small.find(v => videoCodecFamily(v.Codecs) === family) ||
+                    (canUseAvc && small.find(v => videoCodecFamily(v.Codecs) === 'avc'));
+                for (const playerType of ['page-360', 'autoplay']) {
+                    if (finished || !active() || tableOpeningObsolete(streamInfo, lane)) return null;
+                    try {
+                        let variant, master;
+                        if (playerType === 'page-360') {
+                            if (!page || !page.Url.startsWith('https://')) continue;
+                            variant = {url:page.Url, resolution:page.Resolution};
+                        } else {
+                            master = streamInfo.BackupEncodingsM3U8Cache[playerType];
+                            if (!master || Date.now() - streamInfo.BackupSessionStartedAt[playerType] >= WarmBackupMaxAgeMs)
+                                master = await openBackupSession(streamInfo, playerType, realFetch);
+                            if (finished || !active() || !master) return null;
+                            variant = tablePickVariant(master, want);
+                            if (!variant && canUseAvc) variant = tablePickVariant(master, {...want, Codecs:'avc1'});
+                            if (!variant || Number(variant.resolution.split('x')[1]) > Math.min(height,360)) return null;
+                            (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
+                        }
+                        const read = fetchPlaylistWithin(realFetch, variant.url, 1500);
+                        const response = await read;
+                        if (finished || !active() || tableOpeningObsolete(streamInfo, lane)) return null;
+                        if (master && streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
+                        if (response.status !== 200) continue;
+                        const parsed = tableParse(response.body);
+                        if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive || tableBackupHasAd(parsed)) {
+                            if (master && parsed.ok && tableBackupHasAd(parsed)) reads.set(playerType, {master, url:variant.url, read});
+                            continue;
+                        }
+                        if (parsed.sessionNumbers) {
+                            const check = tableLane({}, lane.url);
+                            check.openingAds = lane.openingAds;
+                            if (!tableAlignByDate(check, parsed) || !parsed.lastLive) continue;
+                        }
+                        const switchAvc = master ? !tablePickVariant(master, want) : videoCodecFamily(page.Codecs) !== family;
+                        return {playerType, variant, index:types.indexOf(playerType), fastRead:read, switchAvc};
+                    } catch { /* the regular search continues independently */ }
+                }
+                return null;
+            };
+            const normal = regular();
+            const winner = PreferLowQualityBackup && lane.coldStart && streamInfo.ResolutionList.length ?
+                await firstUsable(normal, quick()) : await normal;
             finished = true;
-            if (!active()) return false;
+            clearTimeout(timer);
+            if (!active() || tableOpeningObsolete(streamInfo, lane)) return false;
             if (winner && winner !== replay) {
+                if (winner.switchAvc) {
+                    tableMoveToAvc(streamInfo, lane, 'first live 360p', true);
+                    return false;
+                }
                 const selected = use(winner);
+                if (winner.fastRead) {
+                    lane.backup.firstRead = winner.fastRead;
+                    lane.backup.fastOpening = true;
+                }
                 lane.openingReads = null;
                 return selected;
             }
@@ -2121,7 +2193,7 @@
             const candidates = [];
             for (const playerType of BackupPlayerTypes) {
                 const master = streamInfo.BackupEncodingsM3U8Cache[playerType];
-                if (!master || !streamInfo.BackupSessionAdSince[playerType] ||
+                if (!master || (!low.fastOpening && !streamInfo.BackupSessionAdSince[playerType]) ||
                     !(now - streamInfo.BackupSessionStartedAt[playerType] < WarmBackupMaxAgeMs)) continue;
                 const choice = tablePickVariant(master, want, lowHeight);
                 if (!choice) continue;
@@ -2131,6 +2203,7 @@
             if (!candidates.length) return;
             const index = candidates.length > 1 ? 1 + Math.floor(turn / 2) % (candidates.length - 1) : 0;
             const { playerType, master, choice } = candidates[index];
+            (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
             if (!early) lane.qualityTurn = turn + 1;
             const timeout = early ? Math.max(1, low.checkAfter - Date.now() - 100) : 2500;
             const response = await fetchPlaylistWithin(realFetch, choice.url, timeout);
@@ -2615,8 +2688,9 @@
             if (lane.backup) streamInfo.TableBackupTypesUsed?.add(lane.backup.playerType);
             if (inBreak && !streamInfo.TableLoggedBlocked && lane.backup) {
                 streamInfo.TableLoggedBlocked = true;
-                const low = lane.backup.playerType === 'autoplay';
-                vaftLog(low ? 'Aucun flux propre en qualité source, passage en ' + String(lane.backup.resolution).split('x')[1] + 'p' : 'Pub bloquée, flux de secours : ' + lane.backup.playerType, low ? 'warn' : 'ok');
+                const low = lane.backup.playerType === 'autoplay' || lane.backup.playerType === 'page-360';
+                if (lane.backup.fastOpening) vaftLog('Direct disponible en ' + String(lane.backup.resolution).split('x')[1] + 'p (' + lane.backup.playerType + ')', 'ok');
+                else vaftLog(low ? 'Aucun flux propre en qualité source, passage en ' + String(lane.backup.resolution).split('x')[1] + 'p' : 'Pub bloquée, flux de secours : ' + lane.backup.playerType, low ? 'warn' : 'ok');
             }
         }
         if (out.used.newBlank > 0) {
@@ -3617,8 +3691,9 @@
             }
             if (adBlockDiv != null) {
                 isActivelyStrippingAds = data.isStrippingAdSegments;
-                adBlockDiv.P.textContent = data.waitingForLive ? 'En attente du direct sans pub…' : 'Pub bloquée';
-                adBlockDiv.style.display = data.hasAds && playerBufferState.isLive ? 'block' : 'none';
+                const show = data.hasAds && playerBufferState.isLive && !data.waitingForLive;
+                adBlockDiv.P.textContent = show ? 'Pub bloquée' : '';
+                adBlockDiv.style.display = show ? 'block' : 'none';
             }
             if (data.hasAds) {
                 hideTwitchAdOverlays();

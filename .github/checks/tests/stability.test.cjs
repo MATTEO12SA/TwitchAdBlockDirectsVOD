@@ -110,6 +110,20 @@ test('silent-break recovery respects the current player, renews the wait on ads 
     assert.equal(reloads.length, 1);
 });
 
+test('pre-roll: no wait banner on a cold player, regular break notice still works', () => {
+    const {scope}=engine();
+    const overlay={P:{},style:{}};
+    scope.getPlayerRootDiv=()=>({querySelector:()=>overlay});
+    scope.hideTwitchAdOverlays=()=>{};
+    scope.playerBufferState={isLive:true};
+    for (const waitingForLive of [true,false,true]) {
+        scope.updateAdblockBanner({hasAds:true,isStrippingAdSegments:true,waitingForLive});
+        assert.equal(overlay.style.display,waitingForLive?'none':'block');
+        assert.equal(overlay.P.textContent,waitingForLive?'':'Pub bloquée');
+        assert.equal(scope.isActivelyStrippingAds,true);
+    }
+});
+
 test('pre-roll: a silent player with no frame can restart only after the worker confirms live video', () => {
     const {scope}=engine();
     const posts=[],reloads=[];
@@ -1077,6 +1091,106 @@ test('opening ad waits for playable video, then releases without a polling tick'
     assert.equal(stream.TableBackupNumbers, 3);
     assert.deepEqual([...timers.values()], [1000], 'only the regular backup poll remains');
     await pending;
+});
+
+function fastOpening() {
+    const ctx=engine();
+    const {scope,stream}=ctx;
+    const small='https://fixture.invalid/small.m3u8';
+    stream.ResolutionList.push(stream.Urls[small]={Url:small,Resolution:'640x360',FrameRate:30,Codecs:'avc1.4d'});
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+    const opens=[],reads=[],timers=new Map();
+    scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
+    scope.clearTimeout=fn=>timers.delete(fn);
+    scope.openBackupSession=async (info,type)=>{
+        opens.push(type);
+        info.BackupSessionStartedAt[type]=scope.Date.now();
+        return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant(type==='autoplay'?'640x360':'1920x1080',60,type);
+    };
+    const poll=async () => {
+        const timer=[...timers].find(([,delay])=>delay===1000)?.[0];
+        assert.ok(timer);
+        timers.delete(timer);
+        scope.advance(1000);
+        timer();
+        await new Promise(setImmediate);
+    };
+    return {...ctx,small,ad,opens,reads,poll};
+}
+
+for (const low of ['page-360','autoplay'])
+test('pre-roll: '+low+' starts before slow HD and upgrades without reloading or a second opening read', async () => {
+    const {scope,stream,lane,small,ad,opens,reads,poll}=fastOpening();
+    let mobile,hd=false;
+    const opening=scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if (url==='mobile_feed' && !hd) return new Promise(r=>{mobile=r;});
+        if (url===small && low==='autoplay') return new Response(ad);
+        return new Response(playlist(hd?102:100));
+    });
+    await new Promise(setImmediate);
+    assert.equal(lane.backup?.playerType,low);
+    assert.match(await opening,/102\.ts/);
+    assert.equal(reads.filter(r=>r===small).length,1);
+    assert.equal(reads.filter(r=>r==='autoplay').length,low==='autoplay'?1:0);
+    assert.equal(opens.filter(t=>t==='mobile_feed').length,1);
+    hd=true;
+    mobile(new Response(playlist(150)));
+    await new Promise(setImmediate);
+    assert.equal(lane.backup.playerType,low);
+    assert.equal(lane.top,102);
+    await poll();await poll();
+    assert.equal(lane.backup.playerType,'mobile_feed');
+    assert.equal(lane.backup.resolution,'1920x1080');
+    assert.equal(stream.IsUsingModifiedM3U8,false);
+    assert.ok(!scope.messages.some(m=>m.key==='ReloadPlayer'));
+});
+
+test('pre-roll: a slow 360p cannot replace HD or start another session after HD won', async () => {
+    const {scope,lane,small,ad,opens}=fastOpening();
+    let finish;
+    const opening=scope.processPlaylist(media,ad,async url=>url===small?
+        new Promise(resolve=>{finish=resolve;}):new Response(playlist(100)));
+    assert.match(await opening,/102\.ts/);
+    finish(new Response(ad));
+    await new Promise(setImmediate);
+    assert.deepEqual(opens,['mobile_feed']);
+    assert.equal(lane.backup.playerType,'mobile_feed');
+});
+
+test('pre-roll: no new low request on manual opt-out, a mid-roll or a different decoder', async () => {
+    for (const mode of ['off','midroll','codec']) {
+        const {scope,stream,small,ad,reads,lane}=fastOpening();
+        if (mode==='off') scope.PreferLowQualityBackup=false;
+        if (mode==='codec') stream.Urls[small].Codecs='hev1.1.6.L150.B0';
+        const input=mode==='midroll'?ad.replace('CLASS=', 'X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",CLASS='):ad;
+        const out=await scope.processPlaylist(media,input,async url=>{
+            reads.push(url);
+            return new Response(url==='mobile_feed'?playlist(100):ad);
+        });
+        assert.ok(!reads.includes(small),mode);
+        if(mode!=='codec') assert.deepEqual(reads,['mobile_feed']);
+        assert.equal(lane.backup.playerType,'mobile_feed');
+        assert.doesNotMatch(out,/ad\.ts/);
+    }
+});
+
+test('pre-roll: reject a commercial 360p, an ended stream and a late answer from the previous channel', async () => {
+    for (const mode of ['ad','ended','retired']) {
+        const {scope,stream,small,ad,lane}=fastOpening();
+        let finish;
+        const opening=scope.processPlaylist(media,ad,async url=>{
+            if (url===small && mode==='retired') return new Promise(r=>{finish=r;});
+            if (url===small && mode==='ended') return new Response(playlist(200)+'#EXT-X-ENDLIST\n');
+            return new Response(ad);
+        });
+        await new Promise(setImmediate);
+        if(mode==='retired') {scope.retireStream(stream);finish(new Response(playlist(200)));}
+        const out=await opening;
+        assert.doesNotMatch(out,/ad\.ts|202\.ts/);
+        assert.equal(lane.top,null);
+        assert.ok(!scope.messages.some(m=>m.key==='ReloadPlayer'));
+    }
 });
 
 for (const resolution of ['1920x1080','640x360','284x160'])

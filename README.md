@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.7** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.8** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 Les liens d’installation ci-dessous donnent la version stable publiée sur `main`.
 
@@ -28,7 +28,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Pub à l’ouverture.** Le script cherche le direct sur plusieurs flux et évite de recharger le lecteur sur une autre pub. Si tous les flux diffusent une pub, l’image arrive au retour du direct.
+- **Pub à l’ouverture.** Le script cherche le 360p en parallèle de la HD. Si le 360p donne le direct en premier, la vidéo peut démarrer dans cette qualité puis remonter en HD.
 - **Qualité au démarrage.** En mode Auto, le script indique le débit au lecteur avant le chargement du direct pour limiter les départs en 360p. Il respecte tes choix manuels.
 - **Rediffusions.** Le script retire aussi les segments de pub qu’il reconnaît dans la vidéo, sans recharger le lecteur.
 
@@ -36,13 +36,13 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Pendant une pub
 
-Le bandeau **« Pub bloquée »** indique que le script a détecté une coupure. S’il trouve le même passage sans pub, tu continues à regarder le direct. Il essaie de conserver ton choix de qualité, y compris le mode « Auto », et de garder le son coupé si tu l’avais désactivé.
+Le bandeau **« Pub bloquée »** peut apparaître pendant la lecture. Il reste masqué pendant la recherche de la première image. Le script essaie de conserver ton choix de qualité, y compris le mode « Auto », et de garder le son coupé si tu l’avais désactivé.
 
 Le script essaie aussi d’empêcher les pubs qui réduisent la vidéo dans un coin et demande à Twitch de désactiver les pubs fixes, notamment à la pause.
 
 ## Limites
 
-- Si aucun flux ne fournit le passage sans pub, l’image peut se figer jusqu’au retour du direct. Un secours de qualité inférieure, parfois en 360p, reste possible.
+- Si toutes les sources, y compris le 360p, diffusent une pub, le démarrage ou la reprise dépend du retour des premières images du direct.
 - En HEVC ou AV1, souvent en 1440p, le lecteur peut devoir passer en AVC pendant la pub et revenir à son format à la fin. Chaque passage peut interrompre brièvement la lecture. Sans format compatible, le lecteur doit attendre.
 - Twitch peut changer son lecteur ou ses formats de pub. Les chaînes en 1440p, les longues sessions et une vraie pub au milieu d’une rediffusion restent à confirmer sur Twitch pour cette version.
 
@@ -74,7 +74,7 @@ Sur Twitch, appuie sur **F12** et ouvre **Console**. Les lignes du script commen
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.7 chargé` | Le script est actif. |
+| `Twitch Ad Block 40.0.8 chargé` | Le script est actif. |
 | `Aucun flux de secours sans pub pour l'instant…` | Tous les secours essayés sont indisponibles ou en pub. L’image peut attendre le retour du direct. |
 | `Pub détectée sur … (mid-roll)` | Twitch envoie une pub. |
 | `Pub bloquée, flux de secours : mobile_feed` | La pub est remplacée par un flux sans pub. |

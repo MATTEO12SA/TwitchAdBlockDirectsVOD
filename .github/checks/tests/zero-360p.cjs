@@ -158,6 +158,26 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
+        await t.test('a confirmed ad-supported channel starts only the mobile master before its first playlist', async () => {
+            const fake = await openFakeTwitch(browser, script, { storage: { matteo12sa_debug: '1' } });
+            try {
+                const state = fake.twitch.state;
+                const usher = new URL(USHER);
+                usher.searchParams.set('token', JSON.stringify({ hide_ads: false, show_ads: true }));
+                await fake.useMaster(usher.href);
+                await fake.fetchText(usher.href);
+                for (let i=0; i<20 && !backupTokens(state).length; i++) await fake.pause(50);
+                assert.deepEqual(backupTokens(state).map(r=>r.type), ['mobile_feed']);
+                assert.deepEqual(backupReads(state), []);
+                state.openingAd = state.mainAds = true;
+                const first = await fake.poll();
+                assert.match(first.text, /\/live-/);
+                assert.doesNotMatch(first.text, /\/ad-/);
+                assert.equal(backupTokens(state).filter(r=>r.type==='mobile_feed').length,1);
+                assert.deepEqual(fake.pageErrors,[]);
+            } finally { await fake.close(); }
+        });
+
         await t.test('backups opened ahead: mobile_feed and site are opened before the break and never read before it; the break finds its backup without a new token', async () => {
             const fake = await open();
             try {

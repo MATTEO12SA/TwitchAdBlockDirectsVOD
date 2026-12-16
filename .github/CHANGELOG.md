@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.8 — 16 décembre 2026
+
+Quand une pub précède la première image, le script vérifie la version 360p de la chaîne en parallèle du secours mobile. Si ce 360p manque ou diffuse lui aussi une pub, il peut essayer le 360p du lecteur automatique avant la fin des recherches HD. Si une source basse qualité démarre la vidéo, le script vérifie ensuite si la HD est disponible. La qualité choisie dans Twitch reste inchangée.
+
+Sur les chaînes où Twitch indique que des publicités sont possibles, la préparation du secours mobile peut commencer dès la réception des qualités de la chaîne. Les options de désactivation restent prises en compte. Le bandeau d’attente au démarrage est retiré. Si aucune source ne fournit encore le direct, une attente reste possible.
+
 ## 40.0.7 — 16 décembre 2026
 
 Quand un direct commence sur une pub en HEVC ou AV1, le lecteur pouvait se recharger en AVC alors que ce flux ne proposait lui aussi que de la publicité. Le script vérifie maintenant que le secours AVC propose du direct avant de changer de décodeur. Une réponse tardive de l’ancienne qualité ne doit plus interrompre la vidéo qui vient de démarrer.

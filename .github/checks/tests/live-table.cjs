@@ -577,6 +577,22 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
+        await t.test('the page 360p rendition can start a pre-roll even if every separate session has an ad', async () => {
+            const fake = await open({ matteo12sa_warmBackups: 'false' });
+            try {
+                const state = fake.twitch.state;
+                state.openingAd = state.mainAds = state.backupAds = state.cleanOpening360 = true;
+                await fake.useVariant('-720p60.');
+                const first = await fake.poll();
+                assert.match(first.text, /\/live-/);
+                assert.doesNotMatch(first.text, /\/ad-/);
+                assert.ok((await fake.messages()).some(m => m.activeBackupPlayerType === 'page-360'));
+                state.mainAds = false;
+                await fake.poll();
+                assert.deepEqual(fake.pageErrors, []);
+            } finally { await fake.close(); }
+        });
+
         await t.test('an opening ad (the first playlist is all ads): the backup is waited for, the player never gets an ad', async () => {
             const fake = await open();
             try {
