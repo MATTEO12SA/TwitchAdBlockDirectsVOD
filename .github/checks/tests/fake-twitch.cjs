@@ -30,10 +30,10 @@ const vodMaster = () => ['#EXTM3U', '#EXT-X-SESSION-DATA:DATA-ID="NODE",VALUE="f
     '#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS="avc1.64002A,mp4a.40.2",FRAME-RATE=60.000',
     VOD_WEAVER + 'fixture-vod.m3u8?token=vod', ''].join('\n');
 // first: the window's first number; before / ads / after: content segments, then ad segments (3.75 s each), then content.
-function vodMedia({ first = 0, before = 0, ads = 8, after = 2, roll = 'PREROLL', previousAds = 0 } = {}) {
-    // The ad clock advances 3.75 s per segment, content advances 2 s.
+function vodMedia({ first = 0, before = 0, ads = 8, after = 2, roll = 'PREROLL', previousAds = 0, adSeconds = 3.75 } = {}) {
+    // The ad clock advances by adSeconds per segment, content advances 2 s.
     // Sliding past an ad changes presentation time but not content position.
-    const elapsed = n => n * 2 + (previousAds + Math.min(ads, Math.max(0, n - first - before))) * 1.75;
+    const elapsed = n => n * 2 + (previousAds + Math.min(ads, Math.max(0, n - first - before))) * (adSeconds - 2);
     const at = n => new Date(Date.UTC(2026, 11, 15, 14, 0, 0) + elapsed(n) * 1000).toISOString();
     const lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:6', '#EXT-X-MEDIA-SEQUENCE:' + first,
         '#EXT-X-TWITCH-LIVE-SEQUENCE:' + (before || !ads ? first : first + ads),
@@ -46,13 +46,13 @@ function vodMedia({ first = 0, before = 0, ads = 8, after = 2, roll = 'PREROLL',
     for (let i = 0; i < before; i++, n++) segment('live', 2, 'vod');
     for (let i = 0; i < ads; i++, n++) {
         if (i === 0) {
-            lines.push('#EXT-X-DATERANGE:ID="stitched-ad-' + n + '",CLASS="twitch-stitched-ad",START-DATE="' + at(n) + '",DURATION=' + (ads * 3.75).toFixed(3) +
+            lines.push('#EXT-X-DATERANGE:ID="stitched-ad-' + n + '",CLASS="twitch-stitched-ad",START-DATE="' + at(n) + '",DURATION=' + (ads * adSeconds).toFixed(3) +
                 ',X-TV-TWITCH-AD-POD-LENGTH="1",X-TV-TWITCH-AD-POD-POSITION="0",X-TV-TWITCH-AD-ROLL-TYPE="' + roll + '",X-TV-TWITCH-AD-AD-SESSION-ID="fixture"',
                 '#EXT-X-DATERANGE:ID="source-' + n + '",CLASS="twitch-stream-source",START-DATE="' + at(n) + '",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="Amazon|fixture"');
             if (before) lines.push('#EXT-X-DISCONTINUITY');
         }
-        if (i % 3 === 0) lines.push('#EXT-X-DATERANGE:ID="quartile-' + n + '",CLASS="twitch-ad-quartile",START-DATE="' + at(n) + '",DURATION=3.750,X-TV-TWITCH-AD-QUARTILE="' + (i / 3) + '"');
-        segment('Amazon|fixture', 3.75, 'vod-ad');
+        if (i % 3 === 0) lines.push('#EXT-X-DATERANGE:ID="quartile-' + n + '",CLASS="twitch-ad-quartile",START-DATE="' + at(n) + '",DURATION=' + adSeconds.toFixed(3) + ',X-TV-TWITCH-AD-QUARTILE="' + (i / 3) + '"');
+        segment('Amazon|fixture', adSeconds, 'vod-ad');
     }
     for (let i = 0; i < after; i++, n++) {
         if (i === 0 && ads) lines.push('#EXT-X-DATERANGE:ID="source-' + n + '",CLASS="twitch-stream-source",START-DATE="' + at(n) + '",END-ON-NEXT=YES,X-TV-TWITCH-STREAM-SOURCE="live"',
@@ -335,7 +335,18 @@ function fakeTwitch() {
             route.fulfill({ status, contentType, body, headers: { 'Access-Control-Allow-Origin': '*' } }).catch(() => {});
         if (request.isNavigationRequest()) return reply(handle.page || '<!doctype html><title>Fake Twitch</title>', 'text/html');
         if (url.hostname === 'usher.ttvnw.net' && url.pathname.startsWith('/vod/')) return reply(vodMaster());
-        if (url.href.startsWith(VOD_WEAVER)) return reply(vodMedia(state.vodWindows?.shift() || state.vod));
+        if (url.href.startsWith(VOD_WEAVER)) {
+            // Observed on Twitch with a signed-in viewer. Polling the same
+            // URL always gives 15 ads. Only advancing t gives the next set.
+            if (url.pathname.endsWith('/rolling-vod.m3u8')) {
+                const resume = [url.searchParams.get('seek'), url.searchParams.get('t'), url.searchParams.get('token')];
+                (state.vodRequests ??= []).push(resume);
+                const next = resume[0] === 'false' && resume[1] === '30.030000' && resume[2] === 'vod';
+                return reply(vodMedia(next ? {first:15, previousAds:15, ads:1, after:3, adSeconds:2.002} :
+                    {ads:15, after:0, adSeconds:2.002}));
+            }
+            return reply(vodMedia(state.vod));
+        }
         if (url.hostname === 'usher.ttvnw.net') {
             const v2 = url.pathname.startsWith('/api/v2/');
             if (url.searchParams.get('player_type') === 'picture-by-picture') return reply(master('pbyp', v2));

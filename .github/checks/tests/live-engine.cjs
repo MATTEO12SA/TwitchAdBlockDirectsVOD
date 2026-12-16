@@ -145,13 +145,13 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
 
         await t.test('a VOD that opens on ads alone can deliver real content on the first player request',async()=>{
             const from=await fake.messageCount();
-            twitch.state.vodWindows=[{after:0},{first:3,previousAds:3,ads:5,after:3}];
             const res=await fake.fetchText(VOD_WEAVER+'rolling-vod.m3u8?token=vod');
             assert.equal(res.key,'fixture-fetched');
-            assert.deepEqual(twitch.state.vodWindows,[]);
-            assert.match(res.text,/#EXT-X-MEDIA-SEQUENCE:8\n/);
-            assert.match(res.text,/#EXT-X-TWITCH-ELAPSED-SECS:30\.000\n/);
-            assert.match(res.text,/vod-8\.ts/);
+            assert.deepEqual(twitch.state.vodRequests,[[null,null,'vod'],['false','30.030000','vod']]);
+            assert.match(res.text,/#EXT-X-MEDIA-SEQUENCE:16\n/);
+            assert.match(res.text,/#EXT-X-TWITCH-ELAPSED-SECS:32\.032\n/);
+            assert.match(res.text,/#EXT-X-IVS-CONTENT-OFFSET:0\.000\n/);
+            assert.match(res.text,/vod-16\.ts/);
             assert.doesNotMatch(res.text,/Amazon|vod-ad|twitch-stitched-ad/);
             assert.ok(!(await fake.messages(from)).some(m=>m.key==='ReloadPlayer'));
         });

@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 40.0.13 — en test le 16 décembre 2026
+
+Sur certaines VOD, retirer une liste entièrement publicitaire laissait le lecteur à 00:00 avec l’erreur 1000. Le script demande maintenant la suite de la même vidéo en additionnant les durées des morceaux publicitaires. Il vérifie que la position dans l’émission reste identique. Il arrête la recherche après trois demandes ou 2,2 secondes. Si Twitch ne fournit toujours aucun contenu utilisable, le lecteur garde la liste d’origine. Une pub peut alors passer et la console le signale sous le filtre `TAB40`. Ce dernier recours concerne uniquement les rediffusions.
+
 ## 40.0.12 — en test le 16 décembre 2026
 
 **VOD.** Le lecteur garde les paramètres de lecture de la rediffusion, y compris si Twitch demande un direct et une VOD ensemble. Le script préserve les titres des chapitres et reconnaît les segments publicitaires même si leur marqueur initial a disparu. Si le premier ensemble de segments d’une liste mobile ne contient que des pubs, il vérifie une fois si la vidéo est arrivée. La récupération d’un ancien direct ne doit plus déplacer la lecture de la VOD.

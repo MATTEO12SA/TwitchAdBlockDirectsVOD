@@ -2118,39 +2118,121 @@ test('try playback once at zero only on the newly clicked ready live element',()
     }
 });
 
-test('a rolling VOD empty after filtering is read once more with native options, never after abort',async()=>{
+test('paced VOD: use the end of the ad window, keeping the content position, Request and options',async()=>{
     const {vodMedia,VOD_WEAVER}=require('./fake-twitch.cjs');
-    for(const mode of ['usable','rolling','denied','nothing','abort','ended','stale']){
+    for(const mode of ['real','resume','long','clean','partial','string','dcm']){
         const {scope}=engine();
-        const req=new Request(VOD_WEAVER+'vod.m3u8',{headers:{'X-Fixture':'ok'}});
-        const ctrl=new AbortController();
-        let calls=0,wake;
-        scope.setTimeout=(fn,ms)=>{if(ms===350)wake=fn;return fn};
-        scope.clearTimeout=()=>{};
+        const first=mode==='resume'?90:0;
+        const source=VOD_WEAVER+'vod.m3u8?view=full&seek=true&t=7.500000';
+        const req=mode==='string'?source:new Request(source,{headers:{'X-Fixture':'ok'}});
+        const calls=[];
+        const logs=[];
+        scope.vaftLog=t=>{if(!t.startsWith('[AD DEBUG]'))logs.push(t)};
         scope.fetch=async (input,init)=>{
-            if(input!==req)return new Response('#EXTM3U\n');
-            calls++;
-            assert.equal(input.headers.get('X-Fixture'),'ok');
-            if(calls===2){
-                assert.equal(init.credentials,'omit');
-                if(mode==='denied')return new Response('',{status:403});
-            }
-            return new Response(vodMedia({after:mode==='usable'||(mode==='rolling'&&calls===2)?2:0})+
-                (mode==='ended'?'#EXT-X-ENDLIST\n':''));
+            const url=new URL(input.url||input);
+            calls.push([url.pathname,url.searchParams.get('view'),url.searchParams.get('seek'),url.searchParams.get('t'),
+                input.headers?.get('X-Fixture'),init?.credentials,init?.signal?.aborted]);
+            const n=calls.length-1;
+            const mixed=mode==='partial'||n>=(mode==='long'?2:1);
+            const text=vodMedia({first:first+15*n,previousAds:15*n,ads:mixed?(mode==='clean'?0:1):15,
+                after:mixed?3:0,adSeconds:2.002,roll:first?'MIDROLL':'PREROLL'});
+            return new Response(mode==='dcm'?text.replaceAll('Amazon|','DCM|'):text);
         };
         scope.hookWorkerFetch();
-        const pending=scope.fetch(req,{signal:ctrl.signal,credentials:'omit'});
-        await new Promise(setImmediate);
-        if(mode==='stale')await scope.fetch('https://usher.ttvnw.net/vod/123.m3u8');
+        const result=await (await scope.fetch(req,{signal:new AbortController().signal,credentials:'omit'})).text();
+        const expected=mode==='partial'?0:mode==='long'?2:1;
+        assert.equal(calls.length,expected+1,mode);
+        for(let i=1;i<calls.length;i++)assert.deepEqual(calls[i],['/v1/vod/vod.m3u8','full','false',
+            (first*2+30.03*i).toFixed(6),mode==='string'?undefined:'ok','omit',false],mode);
+        assert.equal(req.url||req,source);
+        assert.equal((result.match(/^#EXTINF:/gm)||[]).length,3);
+        assert.match(result,new RegExp('vod-'+(first+expected*15+(mode==='clean'?0:1))+'\\.ts'));
+        assert.ok(result.includes('#EXT-X-IVS-CONTENT-OFFSET:'+(first*2).toFixed(3)));
+        assert.doesNotMatch(result,/Amazon|DCM|vod-ad|twitch-stitched-ad/);
+        assert.ok(!logs.some(t=>t.includes('lecture Twitch conservée')));
+        assert.deepEqual(scope.messages,[]);
+    }
+});
+
+test('paced VOD: keep real playable media on a failed continuation, never an empty playlist or blank ad',async()=>{
+    const {vodMedia,VOD_WEAVER}=require('./fake-twitch.cjs');
+    for(const mode of ['denied','nothing','stuck','different','broken','limit','offline','timeout','ended','no-clock','foreign','disabled']){
+        const {scope}=engine();
+        const base=mode==='foreign'?'https://fixture.invalid/v1/vod/':VOD_WEAVER;
+        const source=base+'vod.m3u8';
+        let raw=vodMedia({ads:15,after:0,adSeconds:2.002});
+        if(mode==='ended')raw+='#EXT-X-ENDLIST\n';
+        if(mode==='no-clock')raw=raw.replace(/^#EXT-X-TWITCH-ELAPSED-SECS:.*$/m,'');
+        if(mode==='disabled')scope.StripVodAds=false;
+        const logs=[];
+        scope.vaftLog=t=>{if(!t.startsWith('[AD DEBUG]'))logs.push(t)};
+        const ad=raw.split('\n').find(line=>line.includes('vod-ad-0.ts'));
+        if(mode!=='disabled')scope.AdSegmentCache.set(ad,Date.now());
+        let calls=0;
+        scope.fetch=async (input,init)=>{
+            if(input===ad)return new Response('original segment');
+            if(++calls===1)return new Response(raw);
+            if(mode==='denied')return new Response('',{status:403});
+            if(mode==='offline')throw Error('offline');
+            if(mode==='timeout')return new Promise((ok,fail)=>init.signal.addEventListener('abort',()=>fail(Error('timeout'))));
+            if(mode==='nothing')return new Response('#EXTM3U\n');
+            if(mode==='broken')return new Response('#EXTM3U\n#EXT-X-IVS-CONTENT-OFFSET:0.000\n#EXTINF:2,live\n');
+            if(mode==='different')return new Response(vodMedia({first:100,ads:0,after:3}));
+            if(mode==='limit')return new Response(vodMedia({ads:15,after:0,adSeconds:2.002,first:15*(calls-1),previousAds:15*(calls-1)}));
+            return new Response(raw);
+        };
+        if(mode==='timeout')scope.setTimeout=fn=>setTimeout(fn,4);
+        scope.hookWorkerFetch();
+        assert.equal(await (await scope.fetch(source)).text(),raw,mode);
+        assert.equal(calls,['ended','no-clock','foreign','disabled'].includes(mode)?1:mode==='limit'?4:2,mode);
+        assert.equal(await (await scope.fetch(ad)).text(),'original segment',mode);
+        if(mode!=='disabled')assert.equal(logs.filter(t=>t.includes('une pub peut passer')).length,1,mode);
+        assert.ok(!logs.some(t=>t.includes('Pub de VOD retirée')));
+        assert.deepEqual(scope.messages,[]);
+    }
+});
+
+test('paced VOD: never reuse a late response after abort, seek, navigation to live or another VOD',async()=>{
+    const {vodMedia,VOD_WEAVER}=require('./fake-twitch.cjs');
+    for(const mode of ['abort','seek','live','vod']){
+        const {scope}=engine();
+        const source=VOD_WEAVER+'vod.m3u8';
+        const raw=vodMedia({after:0});
+        const ctrl=new AbortController();
+        let wake,started;
+        const ready=new Promise(r=>started=r);
+        scope.fetch=async (input,init)=>{
+            if(input===source)return new Response(raw);
+            if(input.startsWith(source+'?seek=false')){
+                started(init.signal);
+                return new Promise(r=>wake=()=>r(new Response(vodMedia())));
+            }
+            return new Response('#EXTM3U\n');
+        };
+        scope.hookWorkerFetch();
+        const pending=scope.fetch(source,{signal:ctrl.signal});
+        const signal=await Promise.race([ready,pending.then(()=>assert.fail('continuation missing'))]);
         if(mode==='abort')ctrl.abort();
-        wake?.();
-        if(mode==='abort')await assert.rejects(pending,/abort/i);
-        else{
-            const text=await (await pending).text();
-            assert.doesNotMatch(text,/Amazon|vod-ad/);
-            assert.equal(text.includes('#EXTINF:'),['usable','rolling'].includes(mode),mode);
-        }
-        assert.equal(calls,['rolling','denied','nothing'].includes(mode)?2:1,mode);
+        else if(mode==='seek')await scope.fetch(source+'?seek=true&t=19');
+        else if(mode==='vod')await scope.fetch('https://usher.ttvnw.net/vod/123.m3u8');
+        else await scope.fetch('https://usher.ttvnw.net/api/channel/hls/other.m3u8');
+        wake();
+        if(mode==='abort'){
+            assert.equal(signal.aborted,true);
+            await assert.rejects(pending,/abort/i);
+        }else assert.equal(await (await pending).text(),raw,mode);
+    }
+});
+
+test('paced VOD: incomplete or mixed segments never advance the ad clock',()=>{
+    const {scope}=engine();
+    const {vodMedia}=require('./fake-twitch.cjs');
+    const original=vodMedia({after:0});
+    assert.equal(scope.nextVodWindow(original).end,30);
+    for(const text of [vodMedia(),original.replace('3.750,Amazon','0,Amazon'),original.replace('3.750,Amazon','999,Amazon'),
+        original.replace('3.750,Amazon','3.750,Show'),original.replace('3.750,Amazon','x,Amazon'),
+        original.replace(/^https:.*$/m,''),original+'#EXTINF:2,Amazon\n',original.replace('CONTENT-OFFSET:0','CONTENT-OFFSET:x')]){
+        assert.equal(scope.nextVodWindow(text),null);
     }
 });
 

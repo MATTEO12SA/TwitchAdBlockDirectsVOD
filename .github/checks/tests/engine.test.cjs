@@ -233,10 +233,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  45. 40.0.12: isolate VOD tokens and playback from live recovery, keep
 //      content titles, retry a rolling empty pre-roll once. Share the mobile
 //      deadline, read a clean low feed early, recognize live search clicks.
+//  46. 40.0.13: advance the paced VOD presentation clock across complete ad
+//      windows without advancing the content clock. Never deliver an empty list.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '21f6f60ad27fb126bea2f05e031da9d79bf4ed1a04aa8fe2b5c86bd711e47a4d');
+        'c944fc830fa9912d3a3e263bdbc725e14841533f5b78c101532613eb7247b958');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -844,7 +846,7 @@ test('a VOD served like a live stream: its stitched ads are removed with true nu
     // After the last ad, the look-ahead is the content's: kept.
     const prefetched = strip(preroll + '#EXT-X-TWITCH-PREFETCH:' + segment('vod-10') + '\n').text;
     assert.match(prefetched, /^#EXT-X-TWITCH-PREFETCH:.*vod-10\.ts$/m);
-    // Nothing but ads yet: no segment, the player waits for the content.
+    // An empty filter result signals that the caller must obtain the next window.
     const adsOnly = strip(vodMedia({ ads: 8, after: 0 })).text;
     assert.deepEqual(uris(adsOnly), []);
     assert.equal(value(adsOnly, 'MEDIA-SEQUENCE'), '0');

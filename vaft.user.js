@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.12
+// @version      40.0.13
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.12';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.13';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -400,6 +400,7 @@
                     ${removeClientAdSlotMarkers.toString()}
                     ${reportUnmarkedAdSegments.toString()}
                     ${planUntrackedAdReload.toString()}
+                    ${nextVodWindow.toString()}
                     ${stripVodAds.toString()}
                     ${untrackedPlaylist.toString()}
                     ${getMatchedAdSignifiers.toString()}
@@ -794,10 +795,47 @@
         vaftLog('[AD DEBUG] hookWorkerFetch (vaft)');
         const BLANK_MP4 = new Blob([Uint8Array.from(atob('AAAAKGZ0eXBtcDQyAAAAAWlzb21tcDQyZGFzaGF2YzFpc282aGxzZgAABEltb292AAAAbG12aGQAAAAAAAAAAAAAAAAAAYagAAAAAAABAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAABqHRyYWsAAABcdGtoZAAAAAMAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAQAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAURtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAALuAAAAAAFXEAAAAAAAtaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAFNvdW5kSGFuZGxlcgAAAADvbWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAACzc3RibAAAAGdzdHNkAAAAAAAAAAEAAABXbXA0YQAAAAAAAAABAAAAAAAAAAAAAgAQAAAAALuAAAAAAAAzZXNkcwAAAAADgICAIgABAASAgIAUQBUAAAAAAAAAAAAAAAWAgIACEZAGgICAAQIAAAAQc3R0cwAAAAAAAAAAAAAAEHN0c2MAAAAAAAAAAAAAABRzdHN6AAAAAAAAAAAAAAAAAAAAEHN0Y28AAAAAAAAAAAAAAeV0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAoAAAAFoAAAAAAGBbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAA9CQAAAAABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABLG1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAOxzdGJsAAAAoHN0c2QAAAAAAAAAAQAAAJBhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAoABaABIAAAASAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAAOmF2Y0MBTUAe/+EAI2dNQB6WUoFAX/LgLUBAQFAAAD6AAA6mDgAAHoQAA9CW7y4KAQAEaOuPIAAAABBzdHRzAAAAAAAAAAAAAAAQc3RzYwAAAAAAAAAAAAAAFHN0c3oAAAAAAAAAAAAAAAAAAAAQc3RjbwAAAAAAAAAAAAAASG12ZXgAAAAgdHJleAAAAAAAAAABAAAAAQAAAC4AAAAAAoAAAAAAACB0cmV4AAAAAAAAAAIAAAABAACCNQAAAAACQAAA'), c => c.charCodeAt(0))], {type: 'video/mp4'});
         const realFetch = fetch;
-        // A rolling VOD can open with only the stitched pre-roll. Some players
-        // stop polling on an empty first window. Give that same playlist one
-        // bounded chance to supply content. Never request another VOD or seek.
-        let vodGeneration = 0, retriedVod = '';
+        // Twitch rejects an empty paced VOD immediately (PlayerError 1000).
+        // Continue the same rendition on its presentation clock. A new VOD,
+        // a different seek or a new live master invalidates the response.
+        let vodGeneration = 0, vodAddress = '';
+        const continueVod = async (url, input, options, start, generation) => {
+            const request = typeof Request === 'function' && input instanceof Request;
+            const signal = options?.signal ?? (request ? input.signal : null);
+            const controller = new AbortController();
+            const stop = () => controller.abort();
+            const timer = setTimeout(stop, 2200);
+            signal?.addEventListener('abort', stop, {once:true});
+            const current = () => generation === vodGeneration && !signal?.aborted && !controller.signal.aborted;
+            try {
+                const next = new URL(url);
+                next.searchParams.set('seek', 'false');
+                let position = start.end;
+                for (let step = 0; step < 3 && current(); step++) {
+                    next.searchParams.set('t', position.toFixed(6));
+                    const response = await realFetch(request ? new Request(next.href, input) : next.href,
+                        {...options, signal:controller.signal});
+                    if (response.status !== 200 || !current()) break;
+                    const text = await response.text();
+                    if (!current() || !text.startsWith('#EXTM3U') || !text.includes('#EXTINF:')) break;
+                    const offset = Number(text.match(/^#EXT-X-IVS-CONTENT-OFFSET:(\d+(?:\.\d+)?)\r?$/m)?.[1]);
+                    if (offset !== start.offset) break;
+                    const more = nextVodWindow(text);
+                    if (!more) {
+                        // Reject a truncated, invalid or still entirely commercial answer.
+                        const content = stripVodAds(text)?.text ?? text;
+                        if (/^#EXTINF:\d+(?:\.\d+)?,[^\n]*\n(?:#[^\n]*\n)*[^\s#]/m.test(content)) return text;
+                        break;
+                    }
+                    if (more.end <= position) break;
+                    position = more.end;
+                }
+            } catch {} finally {
+                clearTimeout(timer);
+                signal?.removeEventListener('abort', stop);
+            }
+            return null;
+        };
         fetch = async function(input, options) {
             const request = typeof Request === 'function' && input instanceof Request;
             let url = typeof input === 'string' ? input : request ? input.url : input instanceof URL ? input.href : '';
@@ -810,47 +848,34 @@
                 }
                 const path = url.split(/[?#]/, 1)[0];
                 const rolling = StripVodAds && path.includes('/v1/vod/') && path.endsWith('.m3u8');
-                if (path.startsWith('https://usher.ttvnw.net/vod/') || path.includes('/channel/hls/')) {
+                if (path.startsWith('https://usher.ttvnw.net/vod/') || path.includes('/channel/hls/') ||
+                    (rolling && url !== vodAddress)) {
                     vodGeneration++;
-                    retriedVod = '';
+                    vodAddress = rolling ? url : '';
                 }
                 if (path.endsWith('.m3u8') && !path.includes('/channel/hls/')) {
-                    const generation = rolling ? ++vodGeneration : 0;
+                    const generation = vodGeneration;
                     return new Promise(function(resolve, reject) {
                         const processAfter = async function(response) {
                             if (response.status === 200) {
-                                const raw = await response.text();
-                                let served = await processPlaylist(url, raw, realFetch);
-                                if (rolling && generation === vodGeneration && served !== raw && !served.includes('#EXTINF:') &&
-                                    !raw.includes('#EXT-X-ENDLIST') && retriedVod !== path &&
+                                let raw = await response.text();
+                                if (rolling && generation === vodGeneration && /^https:\/\/[\w.-]+\.playlist\.ttvnw\.net\/v1\/vod\//.test(path) &&
                                     (options?.method || (request && input.method) || 'GET').toUpperCase() === 'GET') {
-                                    retriedVod = path;
-                                    const signal = options?.signal ?? (request ? input.signal : null);
-                                    await new Promise(done => setTimeout(done, 350));
-                                    if (!signal?.aborted && generation === vodGeneration) {
-                                        const controller = new AbortController();
-                                        const stop = () => controller.abort();
-                                        const timer = setTimeout(stop, 1000);
-                                        signal?.addEventListener('abort', stop, {once:true});
-                                        try {
-                                            const again = await realFetch(request ? input : url, {...options, signal:controller.signal});
-                                            const next = again.status === 200 ? await again.text() : '';
-                                            if (generation === vodGeneration && !controller.signal.aborted &&
-                                                next.startsWith('#EXTM3U') && next.includes('#EXTINF:')) {
-                                                const cleaned = untrackedPlaylist(url, next, Date.now());
-                                                if (cleaned.includes('#EXTINF:')) served = cleaned;
+                                    const start = nextVodWindow(raw);
+                                    if (start) {
+                                        const next = await continueVod(url, input, options, start, generation);
+                                        const signal = options?.signal ?? (request ? input.signal : null);
+                                        if (signal?.aborted) throw signal.reason || new Error('aborted');
+                                        if (generation !== vodGeneration) return resolve(new Response(raw));
+                                        if (next) {
+                                            raw = next;
+                                            if (!hasAdTags(next) && !/^#EXTINF:[^,\n]*,\s*(?:Amazon|DCM)(?:\||\r?$)/im.test(next)) {
+                                                vaftLog('VOD reprise · contenu trouvé après une liste entièrement publicitaire', 'ok');
                                             }
-                                        } catch {} finally {
-                                            clearTimeout(timer);
-                                            signal?.removeEventListener('abort', stop);
-                                        }
-                                        if (generation === vodGeneration && !signal?.aborted && !served.includes('#EXTINF:')) {
-                                            vaftLog('VOD en attente · la liste de Twitch contient uniquement de la publicité', 'warn');
                                         }
                                     }
-                                    if (signal?.aborted) throw signal.reason || new Error('aborted');
                                 }
-                                if (rolling && generation === vodGeneration && served.includes('#EXTINF:')) retriedVod = '';
+                                const served = await processPlaylist(url, raw, realFetch);
                                 resolve(new Response(removeClientAdSlotMarkers(served, StreamInfosByUrl[url])));
                             } else {
                                 resolve(response);
@@ -1163,13 +1188,37 @@
     function hasAdTags(textStr) {
         return AdSignifiers.some((s) => s && textStr.includes(s));
     }
+    // A paced VOD advances on the presentation clock, including ad time. The
+    // content offset, on the other hand, must not advance during the ads.
+    // Only continue a complete run of timed ads, never skip video or seek.
+    function nextVodWindow(text) {
+        if (text.includes('#EXT-X-ENDLIST') || !text.startsWith('#EXTM3U')) return null;
+        const elapsed = Number(text.match(/^#EXT-X-TWITCH-ELAPSED-SECS:(\d+(?:\.\d+)?)\r?$/m)?.[1]);
+        const offset = Number(text.match(/^#EXT-X-IVS-CONTENT-OFFSET:(\d+(?:\.\d+)?)\r?$/m)?.[1]);
+        if (!Number.isFinite(elapsed) || !Number.isFinite(offset)) return null;
+        let duration = 0, pending = false;
+        for (const raw of text.split('\n')) {
+            const line = raw.trim();
+            if (line.startsWith('#EXTINF:')) {
+                const seconds = Number(line.match(/^#EXTINF:(\d+(?:\.\d+)?),\s*(?:Amazon|DCM)(?:\||$)/i)?.[1]);
+                if (pending || !(seconds > 0) || seconds > 30) return null;
+                duration += seconds;
+                pending = true;
+            } else if (line && !line.startsWith('#')) {
+                if (!pending) return null;
+                pending = false;
+            }
+        }
+        if (pending || !duration || duration > 180) return null;
+        return { offset, end: elapsed + duration };
+    }
     // MATTEO12SA 40.0.0: since December 2026 Twitch serves a VOD to a logged-in viewer like a live stream: the usher /vod/
     // master has one variant on *.playlist.ttvnw.net/v1/vod/, a window that moves (no ENDLIST, no PLAYLIST-TYPE), and the
     // ads are stitched in the live way (twitch-stitched-ad, segments titled "Amazon"; a viewer's capture, 15 Dec 2026).
     // Without an account a VOD is still one index-dvr.m3u8 whose ad the page asks for (see the VOD module). Taken for a live
     // stream the engine had lost, that playlist was reloaded for nothing, and the pre-roll played. It is served instead
     // with one run of content segments under their true numbers: the content after the last ad, else the content just
-    // before the last ad block (the player waits at its end), else none yet (the player waits for the content). As in the
+    // before the last ad block. An empty result must never reach the paced player. As in the
     // table, a cut on the first segment served counts in DISCONTINUITY-SEQUENCE and is not written, and the dropped time
     // is added to ELAPSED-SECS. Twitch's session lines and the last EXT-X-MAP of the dropped segments are kept. Returns
     // null when no ad segment is identified. A VOD segment can have its own title.
@@ -1267,21 +1316,30 @@
             }
             return textStr;
         }
-        if (StripVodAds && (VodPlaylists.has(path) || path.includes('/v1/vod/'))) {
+        if (VodPlaylists.has(path) || path.includes('/v1/vod/')) {
+            if (!StripVodAds) return textStr;
             // A rolling VOD can retain ad segments after the DATERANGE has fallen out.
             const served = hasAdTags(textStr) || /^#EXTINF:[^,\n]*,\s*(?:Amazon|DCM)(?:\||\r?$)/im.test(textStr) ?
                 stripVodAds(textStr) : null;
             if (!served) return textStr;
             AdSegmentCache.forEach((at, key, map) => { if (at < now - 120000) map.delete(key); });
-            for (const adUrl of served.adUrls) AdSegmentCache.set(adUrl, now);
-            const key = served.id || served.adUrls[0];
-            if (!VodAdsLogged.has(key)) {
-                if (VodAdsLogged.size > 50) VodAdsLogged.clear();
-                VodAdsLogged.add(key);
-                const roll = { PREROLL: 'pré-roll', MIDROLL: 'mid-roll', POSTROLL: 'post-roll' }[served.roll];
-                vaftLog('Pub de VOD retirée' + (roll ? ' (' + roll + ')' : ''), 'info');
+            // After a refused, stalled or unusable continuation, preserve native
+            // playback. Never answer those original requests with blank media.
+            const native = !served.text.includes('#EXTINF:');
+            for (const adUrl of served.adUrls) {
+                if (native) AdSegmentCache.delete(adUrl);
+                else AdSegmentCache.set(adUrl, now);
             }
-            return served.text;
+            const key = served.id || served.adUrls[0];
+            const logKey = native ? 'native:' + key : key;
+            if (!VodAdsLogged.has(logKey)) {
+                if (VodAdsLogged.size > 50) VodAdsLogged.clear();
+                VodAdsLogged.add(logKey);
+                const roll = { PREROLL: 'pré-roll', MIDROLL: 'mid-roll', POSTROLL: 'post-roll' }[served.roll];
+                if (native) vaftLog('VOD sans contenu après filtrage · lecture Twitch conservée pour éviter l’erreur 1000, une pub peut passer', 'warn');
+                else vaftLog('Pub de VOD retirée' + (roll ? ' (' + roll + ')' : ''), 'info');
+            }
+            return native ? textStr : served.text;
         }
         if (planUntrackedAdReload(url, textStr, now)) {
             vaftLog('[AD DEBUG] Untracked playlist carries ads — asking for a player reload so the stream is registered again');
@@ -5177,7 +5235,7 @@
         }
         if (localStorage.getItem('matteo12sa_stripVodAds') === 'false') {// MATTEO12SA 40.0.0
             StripVodAds = false;
-            vaftLog('[AD DEBUG] Stitched VOD ads left in via localStorage — a VOD served like a live stream is handled as in 39.7.0');
+            vaftLog('[AD DEBUG] Stitched VOD ads left in via localStorage — no live recovery on VOD');
         }
         if (localStorage.getItem('matteo12sa_nativeAdEnd') === 'false') {// MATTEO12SA 38.3.0
             NativeAdEnd = false;
