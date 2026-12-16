@@ -1264,6 +1264,86 @@ test('first mobile list: stop at a native response and recheck late, replaced or
     }
 });
 
+test('first mobile list: an early ad, empty list or in-flight error cannot hide the next live answer',async()=>{
+    for (const mode of ['ad','empty','prior','pending-ad','pending-error','always-ad']) {
+        const {start,scope,ready,poll,deliver,ad,answer,calls,url,stream}=lateMobileMaster();
+        const pending=mode.startsWith('pending-');
+        let text;
+        start().then(t=>{text=t;});
+        await poll(120);
+        scope.advance(7);
+        ready();
+        await new Promise(setImmediate);
+        const before='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:98\n#EXT-X-TWITCH-LIVE-SEQUENCE:98\n'+
+            '#EXTINF:2,live\nhttps://fixture.invalid/old.ts\n'+adTag+commercial;
+        if(!pending)answer(mode==='empty'?'#EXTM3U\n':mode==='prior'?before:ad);
+        await new Promise(setImmediate);
+        scope.advance(461);
+        deliver(ad);
+        await new Promise(setImmediate);
+        if(pending){
+            scope.advance(100);
+            answer(mode==='pending-ad'?ad:'not a playlist');
+            await new Promise(setImmediate);
+        }
+        assert.deepEqual(calls,[url,url],mode);
+        answer(mode==='always-ad'?ad:playlist(100));
+        await new Promise(setImmediate);
+        assert.equal(typeof text,'string',mode);
+        if(mode!=='always-ad')assert.match(text,/102\.ts/,mode);
+        else assert.doesNotMatch(text,/102\.ts/);
+        assert.doesNotMatch(text,/ad\.ts|old\.ts|Amazon/,mode);
+        assert.deepEqual(calls,[url,url],mode);
+        assert.ok(!stream.FirstMobile);
+    }
+});
+
+test('first mobile list: reuse a live tail and never extend the original read deadline',async()=>{
+    for (const delay of [0,650,3950]) {
+        const {start,scope,poll,deliver,ad,answer,calls,url}=opening15();
+        let text,budget;
+        start().then(t=>{text=t;});
+        await poll(120);
+        deliver(ad);
+        await new Promise(setImmediate);
+        scope.workerRequest=async req=>{
+            calls.push(req.variant);
+            budget=req.ms;
+            return new Response(playlist(100));
+        };
+        scope.advance(delay);
+        answer(delay?ad:ad+'#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:101\n'+
+            '#EXTINF:2,live\nhttps://fixture.invalid/live-101.ts\n');
+        await new Promise(setImmediate);
+        if(delay===650){
+            assert.deepEqual(calls,[url,url]);
+            assert.equal(budget,3350);
+            assert.match(text,/102\.ts/);
+        }else{
+            assert.deepEqual(calls,[url]);
+            if(!delay)assert.match(text,/live-101\.ts/);
+        }
+    }
+});
+
+test('first mobile list: no fresh read after retirement, replacement or a switch to another viewer',async()=>{
+    for(const mode of ['retired','session','unmanaged','channel','ended']) {
+        const {start,scope,stream,poll,deliver,ad,answer,calls,url}=opening15();
+        start();
+        await poll(120);
+        deliver(ad);
+        await new Promise(setImmediate);
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='session')stream.BackupEncodingsM3U8Cache.mobile_feed=null;
+        if(mode==='unmanaged')scope.ManagedMedia.delete(url);
+        if(mode==='channel')scope.ManagedMedia.set(url,'other');
+        if(mode==='ended')stream.IsShowingAd=false;
+        answer(ad);
+        await new Promise(setImmediate);
+        assert.deepEqual(calls,[url],mode);
+    }
+});
+
 test('first mobile list: a prepared commercial never wins over the page live edge',async()=>{
     const {start,ad,poll,deliver,answer,calls,url,scope}=opening15();
     let text;

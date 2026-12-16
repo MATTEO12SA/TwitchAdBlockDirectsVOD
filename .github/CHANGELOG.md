@@ -1,8 +1,12 @@
 # Journal des versions
 
-## 40.0.17 — en test le 16 décembre 2026
+## 40.0.17 — 16 décembre 2026
 
-Quand les qualités mobiles arrivent un peu tard, le script peut encore préparer le direct de secours pendant que Twitch répond. La demande s’annule avant son départ si Twitch a déjà répondu ou si tu as changé de chaîne. Une liste de lecture supplémentaire peut être demandée même si le direct démarre sans pub.
+Cette mise à jour réunit aussi les améliorations des versions de test 40.0.15 et 40.0.16 décrites ci-dessous. Elle conserve les autorisations de la 40.0.14.
+
+Quand les qualités mobiles arrivent un peu tard, le script peut encore préparer le direct de secours pendant que Twitch répond. Il annule cette préparation si la réponse principale est déjà arrivée ou si tu as changé de chaîne. Une liste de lecture supplémentaire peut être demandée même si le direct démarre sans pub.
+
+Si la liste préparée ne contient encore que des pubs, le direct peut être revenu entre-temps. Le script peut alors relire cette liste une fois dans le temps restant. Si le premier morceau du direct est déjà là, il le garde.
 
 ## 40.0.16 — en test le 16 décembre 2026
 

@@ -1980,10 +1980,10 @@
                     if (!r.ok) throw Error();
                     const body = await r.text();
                     if (!body.trimStart().startsWith('#EXTM3U')) throw Error();
-                    return {status:200, body};
+                    return {status:200, body, early:true};
                 }).catch(() => {
                     probe.failed = true;
-                    return {status:503, body:''};
+                    return {status:503, body:'', early:true};
                 });
         }, 120);
         const stop = () => { pending = false; clearTimeout(timer); };
@@ -2124,12 +2124,27 @@
         };
         const current = () => !finished && active() && !tableOpeningObsolete(streamInfo, lane);
         const aligned = parsed => !parsed.sessionNumbers || tableAlignByDate(lane, parsed, true);
+        const decode = r => r.status === 200 ? {status:200, parsed:tableParse(r.body)} : r;
+        // A live tail after a commercial is usable. A picture from before it is not.
+        const liveEdge = p => p?.lastLive && !p.ended && !p.unnumberedLive &&
+            (!tableBackupHasAd(p) || (p.hasAdSegment && p.liveAfterAds));
         // Keep each candidate's parse local to the quality that will use it.
         // A dry timing check must never shift its numbers before the real alignment.
         const inspect = async (playerType, master, variant, ms, repeat = false) => {
             if (master) (streamInfo.TableSpent ??= new Set()).add(playerType);
+            const requested = Date.now();
             const read = tableReadBackup(streamInfo, realFetch, variant.url, ms)
-                .then(r => r.status === 200 ? {status:200, parsed:tableParse(r.body)} : r)
+                .then(r => {
+                    const first = decode(r);
+                    // Mobile can leave its ad between the speculative read and Twitch's reply.
+                    // Keep the normal read in that case, once and within the original deadline.
+                    if (!r.early || liveEdge(first.parsed) || !current() || !streamInfo.IsShowingAd ||
+                        streamInfo.BackupEncodingsM3U8Cache.mobile_feed !== master ||
+                        ManagedMedia.get(variant.url) !== streamInfo.ChannelName) return first;
+                    const left = ms - (Date.now() - requested);
+                    if (left < 100) return first;
+                    return tableReadBackup(streamInfo, realFetch, variant.url, left).then(decode);
+                })
                 .catch(() => ({status:0}));
             // A speculative second look must not replace the first result
             // with a pending promise when all the other candidates finish.
@@ -2146,9 +2161,7 @@
                 }
                 return null;
             }
-            if (!aligned(parsed)) return null;
-            // A mixed list can win on its new live tail, never on a picture from before the ad.
-            if (tableBackupHasAd(parsed) && !(parsed.hasAdSegment && parsed.liveAfterAds)) return null;
+            if (!liveEdge(parsed) || !aligned(parsed)) return null;
             return {playerType, master, variant, index:types.indexOf(playerType), read};
         };
         const started = Date.now();

@@ -245,10 +245,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Verify frame count and media time when Edge skips frame callbacks.
 //  50. 40.0.17: follow an already pending mobile master on a slow first
 //      request. Stop at native headers and recheck the session before reading.
+//      If the prepared answer has no live edge, retain one normal read
+//      inside the remaining budget. Never discard an already usable tail.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '0b38862cb56ce88fa792e411cfa5c0a3fdead38d7a4a15db68111ca9d7cbc53b');
+        '24710ca0914b4d27aa52dd04dea31980d8454c12330b8e4bb39adc1fc666d406');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

@@ -17,6 +17,9 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['clic-pub-en-cache', 'une ancienne publicité masque le direct qui vient de revenir', [['if (!r.early || liveEdge(first.parsed)', 'if (true || liveEdge(first.parsed)']], ['tests/stability.test.cjs']],
+    ['clic-budget-mobile', 'la lecture après une pub anticipée dispose à nouveau de tout le délai', [['const left = ms - (Date.now() - requested);','const left = ms;']], ['tests/stability.test.cjs']],
+    ['clic-mobile-attribution', 'une requête mobile part pour une chaîne qui a changé', [['ManagedMedia.get(variant.url) !== streamInfo.ChannelName) return first;', 'false) return first;']], ['tests/stability.test.cjs']],
     ['clic-qualites-tardives', 'les qualités mobiles qui arrivent après 120 ms sont oubliées', [['master = await opening;', 'return;']], ['tests/stability.test.cjs']],
     ['clic-reponse-native', 'une requête anticipée démarre après la réponse de Twitch', [['!pending || !master ||', '!master ||']], ['tests/stability.test.cjs']],
     ['clic-ancienne-session', 'une ancienne liste de qualités sert à anticiper le secours', [['stream.BackupEncodingsM3U8Cache.mobile_feed !== master ||', '']], ['tests/stability.test.cjs']],
@@ -28,7 +31,7 @@ const MUTANTS = [
     ['clic-sans-images', 'la minuterie suffit sans preuve de présentation des images', [['f.presentedFrames - previous.frames >= gap / 50', 'true']], ['tests/stability.test.cjs']],
     ['direct-deja-la', 'le premier morceau de direct attend le secours', [['const openingTail = opening &&', 'const openingTail = false &&']], ['tests/stability.test.cjs']],
     ['direct-relance', 'la fin du pré-roll recharge le lecteur avant la première image', [['if (streamInfo.NativeOpening &&', 'if (false &&']], ['tests/stability.test.cjs']],
-    ['direct-passe', 'un morceau antérieur à la pub arrête la recherche', [['if (tableBackupHasAd(parsed) && !(parsed.hasAdSegment && parsed.liveAfterAds)) return null;', '']], ['tests/stability.test.cjs']],
+    ['direct-passe', 'un morceau antérieur à la pub arrête la recherche', [['(!tableBackupHasAd(p) || (p.hasAdSegment && p.liveAfterAds))', 'true']], ['tests/stability.test.cjs']],
     ['direct-double', 'les qualités redemandent en parallèle le même fichier', [['if (old && old.ms === ms &&', 'if (false &&']], ['tests/stability.test.cjs']],
     ['direct-expire', 'une ancienne lecture en vol remplace une lecture fraîche', [['now - old.at < 250', 'true']], ['tests/stability.test.cjs']],
     ['titre-perime', 'la durée et le titre du premier segment sont repris même si la balise change', [['if (line !== lastInfo) {','if (lastInfo === null) {']], ['tests/stability.test.cjs']],
@@ -155,7 +158,7 @@ const MUTANTS = [
     ['preroll-remontee', 'le premier contrôle HD tarde après un démarrage en basse qualité', [['backup.openedLow && !streamInfo.EarlyQualityChecked ? 2000 : 0', '0']], ['tests/stability.test.cjs']],
     ['preroll-rotation', 'la vérification anticipée décale le retour HD du site', [['if (!early) lane.qualityTurn = turn + 1;', 'lane.qualityTurn = turn + 1;']], ['tests/stability.test.cjs']],
     ['preroll-rejet', 'une erreur réseau pendant l’ouverture fait réessayer la même session', [['catch { master = null; }', 'catch { return null; }']], ['tests/stability.test.cjs']],
-    ['preroll-dates', 'la vidéo déjà datée attend une troisième réponse lente', [['if (!aligned(parsed)) return null;', 'if (parsed.sessionNumbers || !aligned(parsed)) return null;']], ['tests/stability.test.cjs']],
+    ['preroll-dates', 'la vidéo déjà datée attend une troisième réponse lente', [['!liveEdge(parsed) || !aligned(parsed)', '!liveEdge(parsed) || parsed.sessionNumbers || !aligned(parsed)']], ['tests/stability.test.cjs']],
     ['preroll-perime', 'un secours relit une publicité déjà terminée', [['lane.openingReads = null;\n                delete streamInfo.BackupSessionAdSince', 'delete streamInfo.BackupSessionAdSince']], ['tests/stability.test.cjs']],
     ['preroll-avc-vide', 'le lecteur change de décodeur sans vidéo au départ', [['if (lane.coldStart && lane.servedTo === null && !liveAvc) return true;', '']], ['tests/stability.test.cjs']],
     ['preroll-avc-mixte', 'une session proposant deux codecs ne livre jamais son AVC', [['if (!streamInfo.BackupSessionAdSince[type] && tablePickVariant(master, want))', 'if (tablePickVariant(master, want))']], ['tests/stability.test.cjs']],
@@ -281,7 +284,8 @@ const nodeOnly = args.includes('--node-only');
 const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
-    stability: ['clic-qualites-tardives', 'clic-reponse-native', 'clic-ancienne-session',
+    stability: ['clic-pub-en-cache','clic-budget-mobile','clic-mobile-attribution',
+        'clic-qualites-tardives', 'clic-reponse-native', 'clic-ancienne-session',
         'clic-lecture-tardive', 'clic-liste-perimee', 'clic-session-utilisee', 'clic-sans-pub', 'clic-rappels', 'clic-sans-images',
         'ouverture-pub-seule', 'ouverture-attente-double', 'titre-perime', 'table-fin-prematuree', 'table-sans-saut', 'table-purge-incomplete', 'secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
         'secours-jeton-tardif', 'secours-sans-avc', 'secours-marqueur-seul', 'qualite-sans-delai', 'qualite-trop-loin',

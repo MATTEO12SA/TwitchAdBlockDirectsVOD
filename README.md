@@ -2,9 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version publiée 40.0.14** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
-
-En test, le lecteur peut utiliser le premier morceau du direct après une pub et préparer le secours mobile pendant que Twitch répond, même si les qualités arrivent un peu tard. Le lien d’installation ci-dessous donne la version publiée.
+**Version publiée 40.0.17** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 **[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](#nouveautés) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
@@ -28,9 +26,8 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **VOD bloquée à 00:00.** Si Twitch envoie uniquement des pubs, le script demande les morceaux suivants de la même vidéo. Si la vidéo reste introuvable, il laisse Twitch reprendre la lecture. Une pub peut alors passer.
-- **Dès le clic.** Le script reconnaît aussi les directs dans la recherche Twitch. Si la première image disponible est en 360p, il peut commencer à la lire pendant qu’il cherche la HD.
-- **Si la pub bloque le démarrage.** Quand le direct tarde, le lecteur peut afficher la même émission en léger différé dès qu’il la trouve. Il revient automatiquement au direct, ce qui peut sauter quelques secondes.
+- **Démarrage pendant une pub.** Si Twitch tarde à répondre, le script prépare un flux de secours en parallèle. Si ce flux était encore en pub, le script vérifie si le direct est revenu.
+- **Retour au direct.** Quand Twitch envoie la fin de la pub et le début du direct ensemble, le lecteur peut lire le premier morceau du direct sans attendre un autre flux.
 
 Violentmonkey peut demander de nouvelles autorisations. Le script utilise `unsafeWindow` pour accéder au lecteur et `GM_xmlhttpRequest` pour demander le flux mobile à `gql.twitch.tv` et `ttvnw.net`, sans les cookies du compte. Le diagnostic reste local. Tape `TAB40` dans le filtre de la console pour le voir.
 
@@ -38,13 +35,16 @@ Violentmonkey peut demander de nouvelles autorisations. Le script utilise `unsaf
 
 ## Pendant une pub
 
-Le bandeau **« Pub bloquée »** peut apparaître pendant la lecture. Il reste masqué pendant la recherche de la première image. Le script essaie de conserver ton choix de qualité, y compris le mode « Auto », et de garder le son coupé si tu l’avais désactivé.
+Le bandeau **« Pub bloquée »** peut apparaître pendant la lecture. Il reste masqué pendant la recherche de la première image. En mode Auto, le lecteur peut commencer en 360p pendant que le script cherche la HD. Le script essaie de conserver tes choix manuels de qualité et de son.
+
+En VOD, si Twitch envoie uniquement des pubs au départ, le script demande la suite de la même vidéo. Si la suite reste introuvable, il laisse Twitch reprendre la lecture. Une pub peut alors passer.
 
 Le script essaie aussi d’empêcher les pubs qui réduisent la vidéo dans un coin et demande à Twitch de désactiver les pubs fixes, notamment à la pause.
 
 ## Limites
 
-- Le différé nécessite un enregistrement public récent de la diffusion en cours, dans un format compatible. Sans cette vidéo ni source de direct disponible, le lecteur peut encore attendre la fin d’une pub. Le différé sert uniquement au démarrage.
+- La préparation du secours peut demander une liste de lecture supplémentaire, même sans pub. Elle ne télécharge aucun morceau vidéo à l’avance.
+- Au démarrage, le script peut utiliser un enregistrement public récent de la même émission en léger différé. Le retour au direct peut sauter quelques secondes. Sans enregistrement compatible ni source de direct disponible, le lecteur peut encore attendre la fin d’une pub.
 - En HEVC ou AV1, souvent en 1440p, le lecteur peut devoir passer en AVC pendant la pub et revenir à son format à la fin. Chaque passage peut interrompre brièvement la lecture. Sans format compatible, le lecteur doit attendre.
 - Twitch peut changer son lecteur ou ses formats de pub. Les chaînes en 1440p, les longues sessions et une vraie pub au milieu d’une rediffusion restent à confirmer sur Twitch pour cette version.
 
@@ -79,7 +79,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.11 chargé` | La version de test est active. |
+| `Twitch Ad Block 40.0.17 chargé` | La version 40.0.17 est active. |
 | `Secours mobile via GM_xmlhttpRequest` | Violentmonkey a reçu la liste vidéo mobile. Celle-ci peut encore contenir une pub. |
 | `Différé temporaire` | Le lecteur a reçu une vidéo récente de la même émission. |
 | `Retour au direct … flux disponible` | Le direct est disponible. La lecture peut mettre un instant à le rejoindre. |
