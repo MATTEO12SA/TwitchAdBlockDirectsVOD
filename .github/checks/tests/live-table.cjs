@@ -383,7 +383,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 assertPaced(r);
                 await fake.expectLine(/^Pub détectée sur /);
                 await fake.expectLine(/^Pub bloquée, flux de secours : mobile_feed$/);
-                await fake.expectLine(/^Fin de la pub \(\d+ s de blocage\)$/);
+                await fake.expectLine(/^Fin de la pub \(durée de la coupure \d+ s\)$/);
                 assert.ok(!fake.consoleLines.some(l => /^Aucun flux/.test(l)), 'no blank needed\n' + r.detail);
                 const last = r.messages.filter(m => m.key === 'UpdateAdBlockBanner').pop();
                 assert.equal(last.hasAds, false, 'banner off at the end\n' + r.detail);

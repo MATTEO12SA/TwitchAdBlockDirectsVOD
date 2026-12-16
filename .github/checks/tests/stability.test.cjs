@@ -1174,6 +1174,252 @@ test('pre-roll: a late 360p from the page gets a second chance with no duplicate
     assert.match(await scope.processPlaylist(media,ad,fetch),/102\.ts/);
 });
 
+test('pre-roll: mobile comes back during the first search, with no second token or third media request', async () => {
+    const {scope,stream,lane,small,ad,opens,reads,poll}=fastOpening();
+    let mobileReads=0,finish;
+    let first;
+    const fetch=async url=>{
+        reads.push(url);
+        if(url==='mobile_feed')return new Response(++mobileReads===1?ad:playlist(100));
+        if(url===small || url==='autoplay')return new Response(ad);
+        return new Promise(r=>{finish=r;});
+    };
+    scope.processPlaylist(media,ad,fetch).then(text=>{first=text;});
+    await new Promise(setImmediate);
+    assert.equal(first,undefined);
+    assert.equal(mobileReads,1);
+    await poll(1000);
+    assert.equal(mobileReads,2);
+    assert.equal(opens.filter(t=>t==='mobile_feed').length,1);
+    assert.match(first,/102\.ts/);
+    assert.doesNotMatch(first,/ad\.ts/);
+    assert.equal(lane.backup?.playerType,'mobile_feed');
+    assert.equal(stream.ActiveBackupPlayerType,'mobile_feed');
+    assert.equal(lane.backupRounds,0);
+    const messages=scope.messages.filter(m=>m.key==='OpeningVideoReady');
+    assert.equal(messages.length,1);
+    assert.equal(messages[0].channel,'test');
+    assert.equal(messages[0].selected-messages[0].started,1000);
+    finish(new Response(playlist(200)));
+    await new Promise(setImmediate);
+    assert.equal(lane.top,102);
+    await scope.processPlaylist(media,ad,fetch);
+    assert.equal(scope.messages.filter(m=>m.key==='OpeningVideoReady').length,1);
+    assert.ok(!scope.messages.some(m=>m.key==='ReloadPlayer'));
+});
+
+for(const change of ['retired','replaced','ad','other-wins'])
+test('pre-roll: the early mobile read cannot publish stale video or ads ('+change+')',async()=>{
+    const {scope,stream,lane,small,ad,poll}=fastOpening();
+    let reads=0,second,site;
+    const pending=scope.processPlaylist(media,ad,async url=>{
+        if(url==='mobile_feed')return ++reads===1?new Response(ad):new Promise(r=>{second=r;});
+        if(url===small || url==='autoplay')return new Response(ad);
+        return new Promise(r=>{site=r;});
+    });
+    await new Promise(setImmediate);
+    await poll(1000);
+    if(change==='retired')scope.retireStream(stream);
+    if(change==='replaced')stream.BackupEncodingsM3U8Cache.mobile_feed='replacement';
+    if(change==='other-wins') {
+        site(new Response(playlist(100)));
+        await new Promise(setImmediate);
+    }
+    second(new Response(change==='ad'?ad:playlist(200)));
+    await new Promise(setImmediate);
+    assert.equal(lane.top,change==='other-wins'?102:null);
+    if(change!=='other-wins')site(new Response(playlist(100)));
+    await new Promise(setImmediate);
+    const text=await pending;
+    assert.doesNotMatch(text,/ad\.ts|202\.ts/);
+    if(change!=='retired')assert.equal(lane.backup?.playerType,'site');
+    assert.equal(reads,2);
+});
+
+test('pre-roll: preserve the old full round deadline even when a mobile probe fits in the middle', async () => {
+    const {scope,lane,ad,poll,reads}=fastOpening();
+    const started=scope.Date.now();
+    let first=true;
+    await scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if(url==='embed' && first){first=false;scope.advance(360);}
+        return new Response(ad);
+    });
+    const readCount=reads.length;
+    // At 360 ms, 1640 ms remain. The regular loop used four 500 ms ticks.
+    assert.equal(lane.backupWaitUntil,started+2360);
+    await poll(500);
+    await poll(140);
+    assert.deepEqual(reads.slice(readCount),['mobile_feed']);
+    await poll(500);
+    await poll(500);
+    await poll(360);
+    assert.equal(scope.Date.now(),started+2360);
+    assert.equal(lane.backupRounds,2);
+    assert.equal(reads.filter(r=>r==='site').length,2);
+});
+
+for(const transition of ['live','ad','retired','new-session','error'])
+test('pre-roll: only the mobile playlist is sampled between full rounds ('+transition+')',async()=>{
+    const {scope,stream,lane,ad,poll,reads,opens}=fastOpening();
+    let mid=false,finish;
+    const fetch=async url=>{
+        reads.push(url);
+        if(mid && url==='mobile_feed')return new Promise(resolve=>{finish=resolve;});
+        return new Response(ad);
+    };
+    const text=await scope.processPlaylist(media,ad,fetch);
+    assert.doesNotMatch(text,/ad\.ts|102\.ts/);
+    for(let i=0;i<4;i++)await poll(500);
+    assert.equal(lane.backupRounds,2);
+    const boundary=reads.length, tokens=opens.length, deadline=lane.backupWaitUntil;
+    mid=true;
+    await poll(500);await poll(500);
+    assert.deepEqual(reads.slice(boundary),['mobile_feed']);
+    if(transition==='retired')scope.retireStream(stream);
+    if(transition==='new-session')stream.BackupEncodingsM3U8Cache.mobile_feed='replacement';
+    finish(new Response(transition==='ad'?ad:playlist(100),{status:transition==='error'?503:200}));
+    await new Promise(setImmediate);
+    assert.equal(opens.length,tokens);
+    assert.deepEqual(reads.slice(boundary),['mobile_feed']);
+    if(transition==='live') {
+        assert.equal(lane.top,102);
+        assert.equal(lane.backup.playerType,'mobile_feed');
+        assert.equal(lane.backupWaitUntil,0);
+        assert.match(await scope.processPlaylist(media,ad,fetch),/102\.ts/);
+    } else {
+        assert.equal(lane.top,null);
+        assert.equal(lane.backup,null);
+        if(transition!=='retired')assert.equal(lane.backupWaitUntil,deadline);
+    }
+});
+
+test('pre-roll: the first search reports the observed ad without emitting a URL or repeating on each poll',async()=>{
+    const {scope,ad,poll}=fastOpening();
+    const fetch=async()=>new Response(ad);
+    await scope.processPlaylist(media,ad,fetch);
+    for(let i=0;i<5;i++)await poll(500);
+    const alerts=scope.messages.filter(m=>m.key==='OpeningVideoPending');
+    assert.equal(alerts.length,2);
+    assert.equal(alerts[0].channel,'test');
+    assert.equal(alerts[1].started,alerts[0].started);
+    assert.ok(alerts[1].exhausted && alerts[1].adSeen && alerts[1].mobileAd);
+    assert.doesNotMatch(JSON.stringify(alerts),/https|token|fixture|m3u8/i);
+});
+
+test('slow opening: one warning separates the first search, the ad on mobile and player faults',()=>{
+    for (const change of ['search','mobile','unavailable','other','before','after','no-click','pause','auto-pause','hidden','route',
+        'worker','new-click','replay','normal','different','media-error','ready']) {
+        const {scope}=engine();
+        const logs=[],timers=new Map();
+        const worker={};
+        const video={isConnected:true,readyState:change==='normal'?4:0,error:change==='media-error'?{code:3}:null};
+        const player={core:{worker,state:{path:'https://fixture.invalid/live/'+(change==='different'?'another':'test')+'.m3u8?secret=1'}},
+            getHTMLVideoElement:()=>video};
+        scope.getPlayerAndState=()=>({player,state:{props:{content:{type:change==='replay'?'vod':'live'}}}});
+        scope.isPageHidden=()=>change==='hidden';
+        scope.location.pathname='/test';
+        scope.setTimeout=(f,ms)=>{timers.set(f,ms);return f;};
+        scope.clearTimeout=f=>timers.delete(f);
+        scope.vaftLog=(message,level)=>logs.push([message,level]);
+        const click={path:'/test',at:scope.Date.now()};
+        scope.playerBufferState={openingClick:change==='no-click'?null:click,userPauseIntent:['pause','auto-pause'].includes(change),
+            userPausedByInput:change==='pause',lastUserInputAt:click.at+200};
+        if(change!=='no-click')scope.watchOpeningDelay();
+        scope.advance(750);
+        const ad={channel:'test',started:scope.Date.now()};
+        if(!['before','replay','different','media-error','normal'].includes(change)){
+            scope.watchOpeningDelay(worker,ad);
+            if(change!=='search')scope.watchOpeningDelay(worker,{...ad,exhausted:true,adSeen:change!=='unavailable',mobileAd:change!=='other'&&change!=='unavailable'});
+        }
+        if(change==='worker')player.core.worker={};
+        if(change==='new-click')scope.playerBufferState.openingClick={...click};
+        if(change==='route')scope.location.pathname='/other';
+        if(change==='ready')scope.observeOpeningVideo(worker,{...ad,selected:ad.started+100});
+        assert.deepEqual(logs,[]);
+        assert.equal(timers.size,change==='ready'?0:1);
+        scope.advance(change==='no-click'?3000:2250);
+        for(const [timer,ms] of timers){ assert.equal(ms,3000);timer(); }
+        if(['pause','hidden','route','worker','new-click','replay','normal','different','ready'].includes(change)){
+            assert.deepEqual(logs,[],change);continue;
+        }
+        if(change==='after')scope.watchOpeningDelay(worker,{...ad,exhausted:true});
+        assert.equal(logs.length,1,change);
+        assert.equal(logs[0][1],'warn');
+        const line=logs[0][0];
+        assert.match(line,/Démarrage lent sur test · 3000 ms/);
+        assert.doesNotMatch(line,/secret|https|fixture|m3u8/);
+        if(change==='search')assert.match(line,/recherche des secours en cours/);
+        if(change==='mobile')assert.match(line,/pub sur mobile_feed.*750 ms/);
+        if(change==='other')assert.match(line,/pub sur un secours/);
+        if(change==='unavailable')assert.doesNotMatch(line,/pub sur/);
+        if(change==='no-click')assert.match(line,/après détection de la pub/);
+        if(change==='before')assert.match(line,/manque de données/);
+        if(change==='media-error')assert.match(line,/erreur vidéo 3/);
+        assert.equal(scope.playerBufferState.openingWatch.worker,null);
+    }
+});
+
+test('pre-roll: a late player can recover after a warning and report the first sustained picture',()=>{
+    const {scope}=engine();
+    const logs=[],timers=new Map(),worker={};
+    let frame;
+    const video={isConnected:true,clientWidth:960,readyState:1,requestVideoFrameCallback:f=>{frame=f;return 3;}};
+    scope.getPlayerAndState=()=>({player:{core:{worker},getHTMLVideoElement:()=>video}});
+    scope.location.pathname='/test';
+    scope.performance={timeOrigin:scope.Date.now()};
+    scope.playerBufferState={openingClick:{path:'/test',at:scope.Date.now()}};
+    scope.isPageHidden=()=>false;
+    scope.setTimeout=(f,ms)=>{timers.set(f,ms);return f;};
+    scope.clearTimeout=f=>timers.delete(f);
+    scope.vaftLog=(line,level)=>logs.push([line,level]);
+    scope.advance(1100);
+    scope.observeOpeningVideo(worker,{channel:'test',started:scope.Date.now()-200,selected:scope.Date.now()});
+    scope.advance(2700);
+    for(const [timer,ms] of timers)if(ms===2700)timer();
+    assert.match(logs[0][0],/3800 ms après le clic.*1100 ms.*données vidéo insuffisantes/);
+    for(let i=0;i<8;i++)frame(0,{height:720,presentationTime:5200+i*100,mediaTime:i*0.1});
+    assert.match(logs[1][0],/Démarrage lent.*720p, 5200 ms.*4100 ms/);
+    assert.equal(timers.size,0);
+});
+
+test('pre-roll: the timing log requires motion of the current player after a matching click',()=>{
+    for (const change of ['playing','still','pause','worker','route','hidden','no-click','replaced','old-click']) {
+        const {scope}=engine();
+        const logs=[],timers=new Set();
+        let frame;
+        const worker={};
+        const video={clientWidth:960,isConnected:true,requestVideoFrameCallback:f=>{frame=f;return 42;},cancelVideoFrameCallback:()=>{}};
+        const player={core:{worker},getHTMLVideoElement:()=>video};
+        scope.getPlayerAndState=()=>({player});
+        scope.isPageHidden=()=>change==='hidden';
+        scope.location.pathname='/test';
+        scope.performance={timeOrigin:1000};
+        scope.setTimeout=f=>{timers.add(f);return f;};
+        scope.clearTimeout=f=>timers.delete(f);
+        scope.playerBufferState={openingClick:change==='no-click'?null:{at:change==='old-click'?-25000:1000,path:'/test'}};
+        scope.vaftLog=t=>logs.push(t);
+        scope.observeOpeningVideo(worker,{channel:'test',started:1800,selected:2200});
+        if (change==='worker')player.core.worker={};
+        if (change==='route')scope.location.pathname='/other';
+        if (change==='pause'){
+            video.paused=true;
+            scope.playerBufferState.userPausedByInput=true;
+            scope.playerBufferState.lastUserInputAt=2400;
+        }
+        if (change==='replaced')video.isConnected=false;
+        frame?.(0,{height:720,presentationTime:900,mediaTime:1});
+        frame?.(0,{height:720,presentationTime:1400,mediaTime:2});
+        assert.deepEqual(logs,[]);
+        for(let i=1;i<=5;i++)frame?.(0,{height:720,presentationTime:1400+i*150,mediaTime:change==='still'?2:2+i*0.15});
+        for(const timer of timers)timer();
+        if(change==='playing')assert.match(logs[0],/720p, 1400 ms après le clic \(flux trouvé à 1200 ms\)/);
+        else if(['no-click','old-click'].includes(change))assert.match(logs[0],/600 ms après détection de la pub/);
+        else if(change==='still')assert.match(logs[0],/mouvement non confirmé/);
+        else assert.deepEqual(logs,[],change);
+    }
+});
+
 test('pre-roll: a slow page 360p cannot hold up autoplay when HD is unavailable', async () => {
     const {scope,lane,small,ad,reads,poll}=fastOpening();
     let finish;
@@ -2375,4 +2621,63 @@ test('a stream without Twitch numbers that opens on an ad: blank video for the a
     assert.ok(lives.includes(63), 'the first live segment is given: ' + lives.join(','));
     assert.ok(!scope.messages.some(m => m.key === 'ReloadPlayer' && m.kind !== 'post-ad'), 'no reload: ' + JSON.stringify(scope.messages.filter(m => m.key === 'ReloadPlayer')));
     assert.equal(stream.IsShowingAd, false, 'the break is over');
+});
+
+test('volumechange during setSrc never calls a deleted player or takes an ad video for the viewer', () => {
+    const { scope } = engine();
+    const handlers = {};
+    class Video { isConnected = true; muted = false; volume = 0.75; }
+    const previous = new Video(), ad = new Video(), next = new Video();
+    let staleReads = 0, reads = 0;
+    const old = { core: {}, getHTMLVideoElement() {
+        if (!this.core) { staleReads++; throw Error('Method called on deleted player instance'); }
+        return previous;
+    } };
+    const state = { lastOwnVolumeChangeAt: 0, lastUserInputAt: 0, userMuteIntent: false };
+    Object.assign(scope, {
+        HTMLVideoElement: Video, UserInputWindowMs: 1500, playerBufferState: state,
+        document: { addEventListener(type, fn) { handlers[type] = fn; } },
+        getPlayerVideoElement: () => ad, playerForMonitoringBuffering: { player: old }
+    });
+    scope.trackUserInput();
+    handlers.volumechange({ target: previous });
+    assert.equal(state.ownVolume, 0.75);
+    handlers.pointerdown({ target: { closest: () => ({}) } });
+    old.core = null;
+    previous.muted = ad.muted = next.muted = true;
+    ad.volume = next.volume = 0.25;
+    for (const target of [previous, ad, next]) handlers.volumechange({ target });
+    assert.equal(staleReads, 0);
+    assert.equal(state.userMuteIntent, false);
+    assert.equal(state.ownVolume, 0.75);
+    scope.playerForMonitoringBuffering = { player: { core: {}, getHTMLVideoElement() { reads++; return next; } } };
+    previous.isConnected = false;
+    handlers.volumechange({ target: previous });
+    assert.equal(reads, 0);
+    handlers.pointerdown({ target: { closest: () => ({}) } });
+    handlers.volumechange({ target: next });
+    assert.equal(reads, 1);
+    assert.equal(state.userMuteIntent, true);
+    assert.equal(state.ownVolume, 0.25);
+});
+
+test('React player lookup skips a deleted instance before its replacement and a disconnected root', () => {
+    const { scope } = engine();
+    const owner = player => ({ stateNode: { setPlayerActive() {}, props: { mediaPlayerInstance: player } } });
+    const root = node => ({ isConnected: true, __reactContainer$test: { child: node } });
+    const old = { core: {}, getHTMLVideoElement() { throw Error('deleted'); } };
+    const first = owner({ playerInstance: old });
+    const active = { core: {} };
+    scope.cachedRootNode = null;
+    let current = root(first);
+    scope.document = { querySelector: () => current };
+    assert.equal(scope.getPlayerAndState().player, old);
+    delete old.core;
+    assert.equal(scope.getPlayerAndState().player, null);
+    first.sibling = owner({ playerInstance: active });
+    assert.equal(scope.getPlayerAndState().player, active);
+    current.isConnected = false;
+    const replacement = { core: {} };
+    current = root(owner(replacement));
+    assert.equal(scope.getPlayerAndState().player, replacement);
 });

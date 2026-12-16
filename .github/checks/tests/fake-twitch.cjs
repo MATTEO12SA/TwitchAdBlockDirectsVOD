@@ -494,11 +494,11 @@ async function openFakeTwitch(browser, script, { storage = {}, before = [], page
     for (const content of before) await context.addInitScript({ content });
     await context.addInitScript({ content: script });
     const page = await context.newPage();
-    // Console text is "%cMATTEO12SA%c %s <tag style> <line style> <text>": the text is the last argument.
+    // Console text is "%cTAB40 · MATTEO12SA%c %s <tag style> <line style> <text>": the text is the last argument.
     const consoleLines = [];
     const waiters = [];
     page.on('console', async m => {
-        if (!m.text().startsWith('%cMATTEO12SA%c %s')) return;
+        if (!m.text().startsWith('%cTAB40 · MATTEO12SA%c %s')) return;
         const args = m.args();
         let line;
         try { line = String(await args[args.length - 1].jsonValue()); } catch { return; }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.9
+// @version      40.0.10
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.9';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.10';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -81,7 +81,7 @@
         const tag = 'background:#9146FF;color:#fff;font-weight:bold;padding:1px 6px;border-radius:3px';
         const style = level === 'ok' ? 'color:#22a06b' : level === 'warn' ? 'color:#d97706' : always ? '' : 'color:#888';
         const extra = always ? [] : Array.prototype.slice.call(arguments, 1);
-        (level === 'error' ? console.error : console.log)('%cMATTEO12SA%c %s', tag, style, String(text).replace(/^\[AD DEBUG\] /, ''), ...extra);
+        (level === 'error' ? console.error : console.log)('%cTAB40 · MATTEO12SA%c %s', tag, style, String(text).replace(/^\[AD DEBUG\] /, ''), ...extra);
     }
     function declareOptions(scope) {
         // 'twitch-stitched' catches the twitch-stitched-* DATERANGE class family
@@ -569,6 +569,10 @@
                         } : null;
                         playerBufferState.inAdBreak = !!e.data.hasAds;
                         playerBufferState.allBackupsAdLaden = e.data.allBackupsAdLaden === true;// MATTEO12SA
+                    } else if (e.data.key === 'OpeningVideoPending') {
+                        watchOpeningDelay(this, e.data);
+                    } else if (e.data.key === 'OpeningVideoReady') {
+                        observeOpeningVideo(this, e.data);
                     } else if (e.data.key === 'SilentBreakStatus') {
                         const watch = playerBufferState.silentBreak;
                         if (watch?.worker === this && watch.id === e.data.id) {
@@ -1969,6 +1973,26 @@
                 check.openingAds = lane.openingAds;
                 return tableAlignByDate(check, parsed) && !!parsed.lastLive;
             };
+            // 40.0.10: mobile can return to live before the first search has
+            // finished. Revisit that playlist once, without a new token or
+            // waiting on this extra read if the rest of the search finishes.
+            const started = Date.now();
+            const firstMobile = !lane.backupRounds && lane.coldStart && streamInfo.ResolutionList.length;
+            let foundMobile;
+            const mobile = firstMobile && new Promise(resolve => { foundMobile = resolve; });
+            const revisit = async (master, variant) => {
+                const current = () => !finished && active() && !tableOpeningObsolete(streamInfo, lane) &&
+                    lane.top === null && lane.servedTo === null && streamInfo.BackupEncodingsM3U8Cache.mobile_feed === master;
+                await within(null, Math.max(250, 1000 - (Date.now() - started)));
+                if (!current()) return;
+                const read = fetchPlaylistWithin(realFetch, variant.url, 1200);
+                const response = await read;
+                if (!current() || response.status !== 200) return;
+                const parsed = tableParse(response.body);
+                if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive ||
+                    tableBackupHasAd(parsed) || !aligned(parsed)) return;
+                foundMobile({playerType:'mobile_feed', variant, index:0, fastRead:read});
+            };
             const probe = async index => {
                 const playerType = types[index];
                 pending++;
@@ -1994,6 +2018,8 @@
                     if (finished || !active() || response.status !== 200 ||
                         streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
                     const parsed = tableParse(response.body);
+                    if (mobile && index === 0 && parsed.ok && !parsed.ended && parsed.hasAdSegment &&
+                        !parsed.lastLive && !parsed.unnumberedLive) revisit(master, variant).catch(() => {});
                     if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive) return null;
                     if (!aligned(parsed)) return null;
                     if (tableBackupHasAd(parsed)) return replay;
@@ -2065,7 +2091,7 @@
                 if (match || finished || !active()) return match;
                 return firstUsable(smallRead, readLow('autoplay'));
             };
-            const normal = regular();
+            const normal = mobile ? Promise.race([regular(), mobile]) : regular();
             let winner = PreferLowQualityBackup && lane.coldStart && streamInfo.ResolutionList.length ?
                 await firstUsable(normal, quick()) : await normal;
             // An AVC switch means a player reload. Prefer a native stream
@@ -2085,7 +2111,7 @@
                 const selected = use(winner);
                 if (winner.fastRead) {
                     lane.backup.firstRead = winner.fastRead;
-                    lane.backup.fastOpening = true;
+                    lane.backup.fastOpening = winner.playerType !== 'mobile_feed';
                 }
                 lane.openingReads = null;
                 return selected;
@@ -2293,12 +2319,38 @@
         const current = () => generation === lane.generation && !streamInfo.Retired && tableWantsBackup(lane, Date.now());
         lane.backupPolling = true;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-        let roundStarted = Date.now();
+        let roundStarted = Date.now(), idleMobile = null;
         try {
             while (current()) {
                 if (!lane.backup) {
-                    if (Date.now() < lane.backupWaitUntil) {
-                        await sleep(500);
+                    const remaining = lane.backupWaitUntil - Date.now();
+                    if (remaining > 0) {
+                        // On subsequent empty rounds use one idle slot for the
+                        // existing mobile playlist only. Never postpone the next
+                        // full round or treat a failed extra read as a lost session.
+                        const untilMobile = idleMobile ? roundStarted + 1000 - Date.now() : Infinity;
+                        if (remaining >= 350 && untilMobile <= 0) {
+                            const {backup, master} = idleMobile;
+                            idleMobile = null;
+                            const eligible = () => current() && lane.breakActive && lane.top === null &&
+                                lane.servedTo === null && !tableOpeningObsolete(streamInfo, lane) &&
+                                master === streamInfo.BackupEncodingsM3U8Cache.mobile_feed;
+                            if (!eligible()) continue;
+                            const read = fetchPlaylistWithin(realFetch, backup.url, Math.min(750, remaining));
+                            const response = await read.catch(() => null);
+                            if (!eligible() || response?.status !== 200) continue;
+                            const parsed = tableParse(response.body);
+                            if (parsed.ok && !parsed.ended && !parsed.unnumberedLive && parsed.lastLive && !tableBackupHasAd(parsed)) {
+                                // The normal poll below will verify alignment and
+                                // publish this exact response without a second fetch.
+                                lane.backup = { ...backup, firstRead:read, advancedAt:Date.now() };
+                                lane.backupFirst = null;
+                                lane.backupTried.add(backup.playerType);
+                                lane.backupWaitUntil = 0;
+                            }
+                            continue;
+                        }
+                        await sleep(lane.coldStart ? Math.min(500, remaining, untilMobile > 0 ? untilMobile : Infinity) : 500);
                         continue;
                     }
                     // 40.0.4: after a quality switch, don't start another full
@@ -2311,7 +2363,10 @@
                         vaftLog('[AD DEBUG] Idle quality stopped polling backups');
                         break;
                     }
-                    if (!lane.backupTried.size) roundStarted = nowIdle;
+                    if (!lane.backupTried.size) {
+                        roundStarted = nowIdle;
+                        idleMobile = null;
+                    }
                     if (await tableOpenBackup(streamInfo, lane, realFetch, generation)) continue;
                     if (!current() || !lane.breakActive || tableOpeningObsolete(streamInfo, lane)) break;
                     const coldCodec = lane.coldStart && lane.servedTo === null;
@@ -2325,6 +2380,10 @@
                     // (tokens refused, no session), a reload of a player stuck loading may still help, as with 38.5.0. Either
                     // way the round found nothing: blank video may fill the break at once (roundFoundNothing).
                     const adSeen = tableBackupTypes(streamInfo, lane).some(type => !!streamInfo.BackupSessionAdSince[type]);
+                    if (lane.coldStart && !lane.backupRounds && !streamInfo.OpeningVideoSent && !streamInfo.IsMidroll) {
+                        postMessage({key:'OpeningVideoPending', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt,
+                            exhausted:true, adSeen, mobileAd:!!streamInfo.BackupSessionAdSince.mobile_feed});
+                    }
                     streamInfo.AllBackupsAdLaden = adSeen;
                     lane.roundFoundNothing = true;
                     // tableMoveToAvc also returns true to forbid blanks on an enhanced-only player.
@@ -2366,7 +2425,10 @@
                     // whose ad ended was found up to 4 s late, the player on blank video or stopped meanwhile.
                     // Only the current round may shorten the wait. Stale estimates cannot drive repeated 1 s polls.
                     lane.backupAdEndsAt?.clear();
-                    lane.backupWaitUntil = now + Math.max(1000, next);
+                    // The regular loop used 500 ms ticks. Keep those same
+                    // deadlines even if a mobile check falls between ticks.
+                    const waitMs = Math.max(1000, next);
+                    lane.backupWaitUntil = now + (lane.coldStart ? Math.ceil(waitMs / 500) * 500 : waitMs);
                     vaftLog('[AD DEBUG] Live table: ' + (adSeen ? 'every backup type has an ad' : 'no backup type is available') + ' — tried again in ' + ((lane.backupWaitUntil - Date.now()) / 1000).toFixed(1) + ' s (round ' + lane.backupRounds + ')');
                     continue;
                 }
@@ -2397,6 +2459,12 @@
                 if (usable || (valid && ad)) lane.readFailures?.delete(backup.playerType);
                 if (usable && !simulatedAd) tableAbsorb(lane, parsed, 'backup', 'backup ' + backup.playerType + ' ' + backup.url);
                 if (ad && valid) {
+                    if (!usable && backup.playerType === 'mobile_feed' && lane.coldStart && !streamInfo.IsMidroll &&
+                        (lane.backupRounds > 0 || Date.now() - roundStarted < 1000) && lane.backupRounds < 5 &&
+                        lane.top === null && lane.servedTo === null &&
+                        streamInfo.ResolutionList.length && streamInfo.BackupEncodingsM3U8Cache.mobile_feed) {
+                        idleMobile = {backup, master:streamInfo.BackupEncodingsM3U8Cache.mobile_feed};
+                    }
                     if (usable && !simulatedAd && (lane.servedTo === null || last > lane.servedTo)) lane.finishOpening?.();
                     if (!streamInfo.LoggedBackupAdsByType) streamInfo.LoggedBackupAdsByType = new Set();
                     streamInfo.LoggedBackupAdsByType.add(backup.playerType);
@@ -2474,6 +2542,7 @@
         streamInfo.LoggedBackupAdsByType = null;
         streamInfo.TableLoggedBlocked = false;
         streamInfo.TableLoggedBlank = false;
+        streamInfo.OpeningVideoSent = false;
         streamInfo.TableBackupNumbers = 0;
         streamInfo.TableBlankNumbers = 0;
         streamInfo.TableBackupTypesUsed = new Set();
@@ -2503,7 +2572,7 @@
         streamInfo.BackupSessionAdSince = Object.create(null);
         vaftLog('[AD DEBUG] Live table: break over after ' + seconds + ' s; segments given from backups: ' + (streamInfo.TableBackupNumbers || 0) +
             ' (' + ([...(streamInfo.TableBackupTypesUsed || [])].join(', ') || 'none') + '), blank: ' + (streamInfo.TableBlankNumbers || 0));
-        vaftLog('Fin de la pub (' + seconds + ' s de blocage)', 'info');
+        vaftLog('Fin de la pub (durée de la coupure ' + seconds + ' s)', 'info');
         if (streamInfo.IsUsingModifiedM3U8) {
             // The player was moved to AVC (no backup in its HEVC or AV1): only a reload brings its own quality back.
             streamInfo.IsUsingModifiedM3U8 = false;
@@ -2665,7 +2734,10 @@
         const otherInBreak = Object.values(streamInfo.TableLanes).some(other => other !== lane && other.breakActive &&
             now - other.mainSeenAt < 6000 && !(confirmedReturn && other.returnNumber === lane.returnNumber));
         if (confirmedReturn && !otherInBreak) streamInfo.TableReturnedAt = lane.returnNumber;
-        if (inBreak && !streamInfo.IsShowingAd) tableBreakStarted(streamInfo, textStr, now);
+        if (inBreak && !streamInfo.IsShowingAd) {
+            tableBreakStarted(streamInfo, textStr, now);
+            if (lane.coldStart) postMessage({key:'OpeningVideoPending', channel:streamInfo.ChannelName, started:now});
+        }
         else if (!inBreak && streamInfo.IsShowingAd && !otherInBreak) tableBreakEnded(streamInfo, now);
         serveLiveTable.lastBreak = streamInfo.IsShowingAd && !parsed.ended ? { url, streamInfo, realFetch } : null;
         if (!parsed.hasAdSegment) lane.justEndedWithAds = false;
@@ -2731,6 +2803,11 @@
         if (!lane.breakActive && lane.tailGap && lane.servedTo >= lane.mainEdge) {
             lane.tailGap = false;
             lane.backup = null;
+        }
+        if (lane.coldStart && !streamInfo.OpeningVideoSent && !streamInfo.IsMidroll &&
+            (out.used.main > 0 || out.used.backup > 0) && !out.used.blank) {
+            streamInfo.OpeningVideoSent = true;
+            postMessage({key:'OpeningVideoReady', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt, selected:t});
         }
         if (out.used.newBackup > 0) {
             streamInfo.TableBackupNumbers = (streamInfo.TableBackupNumbers || 0) + out.used.newBackup;
@@ -3014,7 +3091,121 @@
         playerBufferState.lastOwnMuted = muted;// MATTEO12SA 39.7.0: see trackUserInput
         video.muted = muted;
     }
+    // One local warning per slow search. A click alone could be a channel
+    // profile, a replay or a navigation away, so require a matching live player.
+    function watchOpeningDelay(worker, data) {
+        const click = playerBufferState.openingClick;
+        const path = data ? '/' + data.channel : click.path;
+        if (data && (location.pathname.toLowerCase() !== path || !Number.isFinite(data.started))) return;
+        const timed = click && click.path === path && (!data || (click.at <= data.started && data.started - click.at < 20000));
+        const start = timed ? click.at : data.started;
+        const old = playerBufferState.openingWatch;
+        if (old && old.start === start && old.path === path && old.click === click) {
+            if (data && !old.done) Object.assign(old, {worker, data});
+            return;
+        }
+        if (old) clearTimeout(old.timer);
+        const watch = playerBufferState.openingWatch = {start, path, click, worker, data};
+        watch.timer = setTimeout(() => {
+            if (playerBufferState.openingWatch !== watch) return;
+            // Release the worker even if no live playlist ever arrives.
+            const {worker:source, data:pending} = watch;
+            watch.worker = watch.data = null;
+            watch.done = true;
+            // Twitch pauses the previous video during a channel change. Only
+            // input on the new player should silence its start-up diagnostic.
+            if (location.pathname.toLowerCase() !== path || playerBufferState.openingClick !== click ||
+                isPageHidden() || (playerBufferState.userPausedByInput && playerBufferState.lastUserInputAt >= start)) return;
+            const {player, state} = getPlayerAndState() || {};
+            if (!player?.core || (pending && player.core.worker !== source)) return;
+            let reason;
+            if (pending) {
+                reason = !pending.exhausted ? 'pré-roll, recherche des secours en cours' :
+                    'pré-roll, aucun secours utilisable au premier essai' +
+                    (pending.mobileAd ? ', pub sur mobile_feed' : pending.adSeen ? ', pub sur un secours' : '');
+            } else {
+                const playlist = player.core.state?.path;
+                if (state?.props?.content?.type !== 'live' || typeof playlist !== 'string' ||
+                    !playlist.split('?')[0].toLowerCase().endsWith(path + '.m3u8')) return;
+                const video = player.getHTMLVideoElement?.();
+                if (!video?.isConnected || video.ended || video.dataset?.tasAdHidden ||
+                    (!video.error && (video.paused || video.readyState >= 2))) return;
+                reason = video.error ? 'erreur vidéo ' + video.error.code : 'le lecteur manque de données vidéo';
+            }
+            vaftLog('Démarrage lent sur ' + path.slice(1) + ' · ' + (Date.now() - start) +
+                (timed ? ' ms après le clic' : ' ms après détection de la pub') +
+                ' · ' + reason + (timed && pending ? ' · pré-roll détecté à ' + (pending.started - start) + ' ms' : ''), 'warn');
+        }, Math.max(0, 3000 - (Date.now() - start)));
+    }
+    // Measure visible motion after a real opening segment was selected. A
+    // playlist, a still frame and a previous channel's player are not proof.
+    // Only keep the last local link click. No URLs, images or events are sent.
+    function observeOpeningVideo(worker, data) {
+        const path = location.pathname;
+        if (path.toLowerCase() !== '/' + data.channel || !Number.isFinite(data.started) ||
+            !(data.selected >= data.started) || isPageHidden()) return;
+        const click = playerBufferState.openingClick;
+        const timed = click && click.path === path.toLowerCase() && click.at <= data.started &&
+            data.started - click.at < 20000;
+        const start = timed ? click.at : data.started;
+        const origin = timed ? 'après le clic' : 'après détection de la pub';
+        const owner = getPlayerAndState()?.player;
+        if (owner?.core?.worker !== worker) return;
+        const watch = playerBufferState.openingWatch;
+        if (watch?.start === start && watch.path === path.toLowerCase() && watch.click === click) {
+            clearTimeout(watch.timer);
+            playerBufferState.openingWatch = null;
+        }
+        const video = owner.getHTMLVideoElement?.();
+        if (!video?.requestVideoFrameCallback || !video.isConnected) return;
+        const current = () => location.pathname === path && video.isConnected && !isPageHidden() &&
+            owner.core?.worker === worker && owner.getHTMLVideoElement?.() === video &&
+            !video.ended && !video.dataset?.tasAdHidden &&
+            playerBufferState.openingClick === click;
+        let id, first, previous, stopped = false;
+        const warning = setTimeout(() => {
+            if (current() && !(playerBufferState.userPausedByInput && playerBufferState.lastUserInputAt >= start)) {
+                const reason = video.error ? 'erreur vidéo ' + video.error.code : video.readyState < 2 ?
+                    'données vidéo insuffisantes' : video.paused ? 'lecteur en pause' :
+                    previous ? 'images irrégulières ou figées' : 'aucune image confirmée';
+                vaftLog('Démarrage lent sur ' + data.channel + ' · ' + (Date.now() - start) + ' ms ' + origin +
+                    ' · flux trouvé à ' + (data.selected - start) + ' ms, mouvement non confirmé · ' + reason, 'warn');
+            }
+        }, Math.max(2500, 3800 - (Date.now() - start)));
+        const timeout = setTimeout(() => {
+            stopped = true;
+            video.cancelVideoFrameCallback?.(id);
+        }, 30000);
+        const frame = (_, f) => {
+            if (stopped || !current()) { clearTimeout(warning); clearTimeout(timeout); return; }
+            const at = Math.round(performance.timeOrigin + f.presentationTime);
+            if (!video.paused && !video.seeking && video.clientWidth >= 240 && f.height >= 140 && at >= data.selected) {
+                if (!previous || at - previous.at > 350 || f.mediaTime <= previous.time || f.mediaTime - previous.time > 0.5)
+                    first = {at, time:f.mediaTime, height:f.height};
+                previous = {at, time:f.mediaTime};
+                if (at - first.at >= 650 && f.mediaTime - first.time >= 0.3) {
+                    clearTimeout(warning);
+                    clearTimeout(timeout);
+                    const slow = first.at - start >= 3000;
+                    vaftLog((slow ? 'Démarrage lent · ' : '') + 'Vidéo en mouvement sur ' + data.channel + ' en ' + first.height + 'p, ' +
+                        (first.at - start) + ' ms ' + origin + ' (flux trouvé à ' + (data.selected - start) + ' ms)' +
+                        (slow ? ' · du flux à l’image ' + (first.at - data.selected) + ' ms' : ''), slow ? 'warn' : 'ok');
+                    return;
+                }
+            } else previous = null;
+            id = video.requestVideoFrameCallback(frame);
+        };
+        id = video.requestVideoFrameCallback(frame);
+    }
     function trackUserInput() {
+        document.addEventListener('click', e => {
+            if (!e.isTrusted || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
+            const link = e.target?.closest?.('a[href]');
+            if (link?.origin === location.origin && /^\/\w{1,25}$/.test(link.pathname) && (!link.target || link.target === '_self')) {
+                playerBufferState.openingClick = {path:link.pathname.toLowerCase(), at:Date.now()};
+                watchOpeningDelay();
+            }
+        }, true);
         const inPlayer = (el) => !!el && typeof el.closest === 'function' && !!el.closest('.video-player, [data-a-target="video-player"]');
         const isTextField = (el) => !!el && (el.isContentEditable === true || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ''));
         // MATTEO12SA 39.7.0: the kind of the last input too. The wheel is input on the player, but never mutes by itself
@@ -3046,20 +3237,16 @@
             try {
                 const now = Date.now();
                 const target = e.target;
-                // MATTEO12SA 39.7.0: the volume of the player's own video at its previous change, whatever its element (a
-                // reload can bring a new one).
-                let previousVolume;
-                if (target instanceof HTMLVideoElement && target === getOwnPlayerVideo()) {
-                    previousVolume = playerBufferState.ownVolume;
-                    playerBufferState.ownVolume = target.volume;
-                }
+                // A reload can change the video. Check ownership once per event and
+                // remember the volume across replacements, even without recent input.
+                if (!(target instanceof HTMLVideoElement) || target.isConnected === false || target !== getOwnPlayerVideo()) return;
+                const previousVolume = playerBufferState.ownVolume;
+                playerBufferState.ownVolume = target.volume;
                 // MATTEO12SA 39.7.0: within 1 s of the script's own mute or unmute, only that state is the script's. The
                 // other one, right after the viewer's input, is the viewer's (a mute just after the script's unmute).
                 if ((now - playerBufferState.lastOwnVolumeChangeAt < 1000 && target?.muted === playerBufferState.lastOwnMuted) ||
                     now - playerBufferState.lastUserInputAt > UserInputWindowMs) return;
-                if (!(target instanceof HTMLVideoElement) || playerBufferState.userMuteIntent === target.muted) return;
-                // The player's own <video> (a separate ad video is not always marked yet, e.g. on a VOD).
-                if (target !== getOwnPlayerVideo()) return;
+                if (playerBufferState.userMuteIntent === target.muted) return;
                 // MATTEO12SA 39.7.0: after the mouse wheel alone, a change of mute that keeps the volume is not the
                 // viewer's: the wheel never mutes, and Twitch's re-mute after a reload keeps the volume. A volume wheel
                 // (FFZ) changes the volume on its way to 0. Previous volume unknown: in doubt, the viewer's, as before.
@@ -3300,7 +3487,9 @@
                 if (video && !video.__tasIntentHooked) {
                     video.__tasIntentHooked = true;
                     const isCurrentVideo = () => {
-                        const current = playerForMonitoringBuffering?.player?.getHTMLVideoElement?.();
+                        const owner = playerForMonitoringBuffering?.player;
+                        if (owner && !owner.core) return false;
+                        const current = owner?.getHTMLVideoElement?.();
                         return video.isConnected !== false && (!current || current === video);
                     };
                     video.addEventListener('pause', () => {
@@ -3659,7 +3848,14 @@
     // MATTEO12SA: the <video> of Twitch's player itself when the player is known, else the first unmarked one. A
     // separate ad video is only marked on live content, so on a VOD it can come before the player's own.
     function getOwnPlayerVideo() {
-        return playerForMonitoringBuffering?.player?.getHTMLVideoElement?.() || getPlayerVideoElement();
+        const player = playerForMonitoringBuffering?.player;
+        if (!player) return getPlayerVideoElement();
+        // IVS deletes the core during setSrc, before the next monitor tick.
+        // Calling a deleted instance logs an error even inside a try/catch.
+        // Until the replacement is known, an unmarked ad video is not a safe fallback.
+        if (!player.core) return null;
+        const video = player.getHTMLVideoElement?.();
+        return video?.isConnected === false ? null : video || getPlayerVideoElement();
     }
     // Hide Twitch's ad break / Turbo promo / stream display ad overlays when we're already blocking ads
     function hideTwitchAdOverlays() {
@@ -3684,7 +3880,8 @@
         // fed by MediaSource and always carries a blob: URL, so the primary player can never match
         // this test. The player-owned element is skipped as a second, independent guard.
         // Muted + paused as well as hidden — a display:none <video> still plays audio (TTV-AB v12.0.7).
-        const primaryVideo = playerForMonitoringBuffering?.player?.getHTMLVideoElement?.();
+        const owner = playerForMonitoringBuffering?.player;
+        const primaryVideo = owner?.core ? owner.getHTMLVideoElement?.() : null;
         const allVideos = document.getElementsByTagName('video');
         for (let i = 0; i < allVideos.length; i++) {
             const vid = allVideos[i];
@@ -3768,7 +3965,7 @@
         }
         function findReactRootNode() {
             let reactRootNode = null;
-            if (!cachedRootNode) {
+            if (!cachedRootNode || cachedRootNode.isConnected === false) {
                 cachedRootNode = document.querySelector('#root');
             }
             const rootNode = cachedRootNode;
@@ -3787,12 +3984,13 @@
         if (!reactRootNode) {
             return null;
         }
-        // Primary: named property lookup
-        let player = findReactNode(reactRootNode, node => node.setPlayerActive && node.props && node.props.mediaPlayerInstance);
-        player = player && player.props && player.props.mediaPlayerInstance ? player.props.mediaPlayerInstance : null;
-        if (player?.playerInstance) {
-            player = player.playerInstance;
-        }
+        // The retiring player may still precede its replacement in React's tree.
+        const instance = node => {
+            const media = node.setPlayerActive && node.props?.mediaPlayerInstance;
+            return media?.playerInstance || media;
+        };
+        const owner = findReactNode(reactRootNode, node => instance(node)?.core);
+        let player = owner ? instance(owner) : null;
         // Fallback: structural match if Twitch obfuscates property names
         if (!player) {
             player = findReactNode(reactRootNode, node => node.getHTMLVideoElement && node.getBufferDuration && node.core?.state);
@@ -4702,7 +4900,7 @@
     function reportBlocked(url) {
         try {
             const placement = new URL(url, window.location.href).searchParams.get('bp') === 'midroll' ? 'mid-roll' : 'pré-roll';
-            console.log('%cMATTEO12SA%c %s', 'background:#9146FF;color:#fff;font-weight:bold;padding:1px 6px;border-radius:3px',
+            console.log('%cTAB40 · MATTEO12SA%c %s', 'background:#9146FF;color:#fff;font-weight:bold;padding:1px 6px;border-radius:3px',
                 'color:#22a06b', 'Pub VOD bloquée (' + placement + '), demande n° ' + (++blockedRequests));
         } catch {}
     }
@@ -4739,7 +4937,7 @@
     function log(text, level) {
         try {
             if (!level && localStorage.getItem('matteo12sa_debug') !== '1') return;
-            console.log('%cMATTEO12SA%c %s', 'background:#9146FF;color:#fff;font-weight:bold;padding:1px 6px;border-radius:3px',
+            console.log('%cTAB40 · MATTEO12SA%c %s', 'background:#9146FF;color:#fff;font-weight:bold;padding:1px 6px;border-radius:3px',
                 level === 'ok' ? 'color:#22a06b' : level === 'warn' ? 'color:#d97706' : 'color:#888', text);
         } catch {}
     }
@@ -4963,7 +5161,7 @@
     // Always shown, as they are meant to be copied into a report: the alarm in orange, the details plain.
     function log(text, level) {
         try {
-            console.log('%cMATTEO12SA%c %s', 'background:#9146FF;color:#fff;font-weight:bold;padding:1px 6px;border-radius:3px',
+            console.log('%cTAB40 · MATTEO12SA%c %s', 'background:#9146FF;color:#fff;font-weight:bold;padding:1px 6px;border-radius:3px',
                 level === 'warn' ? 'color:#d97706' : '', text);
         } catch {}
     }

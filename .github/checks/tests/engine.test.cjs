@@ -224,10 +224,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  42. 40.0.9: bound cold probes, reconsider the page 360p, try mobile
 //      site sessions on a pre-roll and accept aligned HD before slower peers.
 //      Start an empty player on real video without a prefix of blank segments.
+//  43. 40.0.10: revisit the mobile playlist during a slow opening, observe
+//      actual frame movement, tag console output and ignore deleted players.
+//      Distinguish a slow search from missing video data after selection.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'b0045d6b316be9ba66446076fb6ce81316a09087d8cc760936e844536e37216e');
+        '06d616525fb8cae4c04cc92ceb9c788efbefd463138080a2528a5a1590443d5c');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -255,11 +258,18 @@ test('obsolete videos cannot pause or resume the active player', () => {
     const state = { userPauseIntent:false, lastUserInputAt:Date.now() };
     const hook = grab('monitorPlayerBuffering').match(/if \(video && !video\.__tasIntentHooked\) \{[\s\S]*?\n                \}/)[0];
     let current = {};
-    const playerForMonitoringBuffering = { player: { getHTMLVideoElement: () => current } };
+    const playerForMonitoringBuffering = { player: { core:{}, getHTMLVideoElement() {
+        assert.ok(this.core, 'a retired player must never be queried');
+        return current;
+    } } };
     vm.runInNewContext(hook, {video, playerBufferState:state, playerForMonitoringBuffering, UserInputWindowMs:5000});
     listeners.pause();
     assert.equal(state.userPauseIntent,false);
     current = video;
+    playerForMonitoringBuffering.player.core = null;
+    listeners.pause();
+    assert.equal(state.userPauseIntent,false);
+    playerForMonitoringBuffering.player.core = {};
     video.ended = true;
     listeners.pause();
     assert.equal(state.userPauseIntent,false);
@@ -301,15 +311,15 @@ test('engine logger: tag on every line, detailed journal hidden until it is swit
     quiet.log('Attention', 'warn');
     quiet.log('Cassé', 'error');
     assert.deepEqual(quiet.out.map(l => [l[0], l[1], l[3], l[4]]), [
-        ['log', '%cMATTEO12SA%c %s', 'color:#22a06b', 'Pub bloquée'],
-        ['log', '%cMATTEO12SA%c %s', 'color:#d97706', 'Attention'],
-        ['error', '%cMATTEO12SA%c %s', '', 'Cassé']
+        ['log', '%cTAB40 · MATTEO12SA%c %s', 'color:#22a06b', 'Pub bloquée'],
+        ['log', '%cTAB40 · MATTEO12SA%c %s', 'color:#d97706', 'Attention'],
+        ['error', '%cTAB40 · MATTEO12SA%c %s', '', 'Cassé']
     ]);
     assert.ok(quiet.out.every(l => l[2].startsWith('background:#9146FF')));
     // The text is passed as a %s value, so a "%" inside it is never read as a format.
     const detailed = make('1');
     detailed.log('[AD DEBUG] 100%c done', { extra: true });
-    assert.deepEqual(detailed.out[0].slice(1), ['%cMATTEO12SA%c %s', detailed.out[0][2], 'color:#888', '100%c done', { extra: true }]);
+    assert.deepEqual(detailed.out[0].slice(1), ['%cTAB40 · MATTEO12SA%c %s', detailed.out[0][2], 'color:#888', '100%c done', { extra: true }]);
     // In the worker there is no localStorage: the journal stays off instead of throwing.
     const worker = vm.createContext({ console: { log() { throw new Error('should stay silent'); } } });
     vm.runInContext(fnSource, worker);

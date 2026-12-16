@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 40.0.10 — 16 décembre 2026
+
+Quand le premier flux mobile est en pub, le script peut le vérifier à nouveau une seconde après le début de la recherche, pendant que les autres sources répondent. Si la vidéo n’a toujours pas démarré, il profite aussi des premiers intervalles entre deux recherches pour vérifier ce flux sans décaler les autres. Il réutilise la même session. Dès qu’une autre source est retenue ou que tu changes de chaîne, une ancienne réponse mobile ne peut plus prendre sa place.
+
+Le changement de chaîne pouvait provoquer une erreur de volume sur un lecteur que Twitch avait déjà supprimé. Le script écarte désormais ce lecteur et retrouve son remplaçant.
+
+Le filtre `TAB40` isole les messages du script. Après trois secondes de recherche au démarrage, une alerte précise si les secours répondent encore ou si le premier essai a échoué. Une fois le flux trouvé, le script vérifie que les images avancent pendant au moins 650 ms. Il peut signaler un manque de données ou une erreur du lecteur, puis chronométrer la reprise. Le diagnostic reste local et dépend de la visibilité de l’onglet et de la prise en charge du navigateur.
+
 ## 40.0.9 — 16 décembre 2026
 
 Quand toutes les sources diffusaient une pub à l’ouverture, le lecteur pouvait recevoir plusieurs segments vides avant la première image du direct. Le script les écarte désormais au démarrage. Si Twitch ne fournit encore aucune image du direct, il faut toujours attendre qu’une source la propose.

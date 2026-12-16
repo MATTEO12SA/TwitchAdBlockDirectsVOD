@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.9** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.10** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 Les liens d’installation ci-dessous donnent la version stable publiée sur `main`.
 
@@ -28,9 +28,9 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Démarrage du direct.** Si une pub bloque la chaîne, le script essaie deux sources mobiles supplémentaires. Quand le direct revient, il évite de placer des secondes de vidéo vide avant la première image.
+- **Démarrage du direct.** Si le flux mobile commence en pub, le script le vérifie à nouveau pendant la recherche des autres sources. Le lecteur peut démarrer dès que ce flux propose le direct.
 - **Qualité.** Le direct peut commencer en 360p si c’est la première qualité disponible. Le script cherche ensuite à remonter en HD sans modifier ton réglage dans Twitch.
-- **Rediffusions.** Le script retire aussi les segments de pub qu’il reconnaît dans la vidéo, sans recharger le lecteur.
+- **Console.** Si un démarrage tarde, le filtre `TAB40` permet de voir où ça bloque et quand la vidéo commence à bouger.
 
 [Voir l’historique complet des versions](.github/CHANGELOG.md)
 
@@ -70,15 +70,21 @@ Pour revenir au réglage normal, même chose avec `localStorage.removeItem('…'
 <details>
 <summary>Comprendre les messages de la console</summary>
 
-Sur Twitch, appuie sur **F12** et ouvre **Console**. Les lignes du script commencent par **MATTEO12SA**, en violet.
+Sur Twitch, appuie sur **F12**, ouvre **Console** et saisis **`TAB40`** dans le champ de filtre. Le nom du fichier contient aussi MATTEO12SA et peut apparaître dans les erreurs d’autres services.
+
+Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes **Démarrage lent** et **Vidéo en mouvement** avec la version du script. En cas d’écran noir persistant, la première alerte suffit. Le diagnostic reste dans ta console.
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.9 chargé` | Le script est actif. |
+| `Twitch Ad Block 40.0.10 chargé` | Le script est actif. |
+| `Démarrage lent … recherche des secours en cours` | Après trois secondes, la recherche d’un flux du direct continue. |
+| `Démarrage lent … aucun secours utilisable au premier essai` | La première recherche a échoué. Si le script a observé une pub sur le flux mobile, il l’indique. |
+| `Démarrage lent … flux trouvé … mouvement non confirmé` | Le lecteur a reçu une liste de vidéos. Le script précise si des données manquent, si les images se figent ou si le navigateur signale une erreur. |
 | `Aucun flux de secours sans pub pour l'instant…` | Tous les secours essayés sont indisponibles ou en pub. L’image peut attendre le retour du direct. |
 | `Pub détectée sur … (mid-roll)` | Twitch envoie une pub. |
-| `Pub bloquée, flux de secours : mobile_feed` | La pub est remplacée par un flux sans pub. |
-| `Fin de la pub (37 s de blocage)` | Le direct normal reprend. |
+| `Pub bloquée, flux de secours : mobile_feed` | Le script a transmis des segments du direct au lecteur. L’affichage de la vidéo reste à confirmer. |
+| `Vidéo en mouvement sur …` | Le lecteur a présenté des images qui avancent. Le délai part du clic sur la chaîne si le script l’a vu, sinon de la détection de la pub. |
+| `Fin de la pub (durée de la coupure 37 s)` | La coupure a été suivie pendant 37 secondes. Une source de secours a pu démarrer bien avant sa fin. |
 | `Retour au direct sans rechargement (retard 1.4 s)` | La pub est finie sans coupure, à 1,4 seconde du direct. |
 | `Rechargement du lecteur (passage en AVC pendant la pub, léger)` | Le lecteur change de format. D’autres motifs peuvent apparaître, par exemple un retard sur le direct ou une erreur du lecteur. |
 | `Numérotation du direct absente : numéros pris dans la playlist, flux de secours recalés sur l'heure` | Twitch n’a pas numéroté la vidéo : le script la numérote lui-même, sans rechargement. |
@@ -102,7 +108,7 @@ Ces messages peuvent aussi apparaître dans la console. À eux seuls, ils ne per
 
 ## Signaler un problème
 
-Dans ton [signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues), indique la chaîne, le moment du problème et si tu regardais un direct ou une rediffusion. Précise la version du script, ton navigateur et les autres extensions actives. Si possible, joins les lignes **MATTEO12SA** de la console.
+Dans ton [signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues), indique la chaîne, le moment du problème et si tu regardais un direct ou une rediffusion. Précise la version du script, ton navigateur et les autres extensions actives. Si possible, joins les lignes filtrées avec **`TAB40`**, sans lien privé ni identifiant de session.
 
 > [!CAUTION]
 > Ne jamais publier de cookies ni de jetons de connexion (« token »).
