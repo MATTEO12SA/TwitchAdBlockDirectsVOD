@@ -17,6 +17,12 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['clic-lecture-tardive', 'la première liste mobile est toujours redemandée', [['reuse ? probe.pending : fetchPlaylistWithin(realFetch, url, ms)', 'fetchPlaylistWithin(realFetch, url, ms)']], ['tests/stability.test.cjs']],
+    ['clic-liste-perimee', 'la première liste est réutilisée trop tard', [['now - probe.at < 800', 'true']], ['tests/stability.test.cjs']],
+    ['clic-session-utilisee', 'le secours déjà consulté reste prêt pour la prochaine coupure', [['stream.BackupEncodingsM3U8Cache.mobile_feed = null;', '']], ['tests/stability.test.cjs']],
+    ['clic-sans-pub', 'la première liste est préparée pour un abonné sans pubs', [['!stream.MayShowAds || stream.ViewerAdFree ||', '!stream.MayShowAds ||']], ['tests/stability.test.cjs']],
+    ['clic-rappels', 'des rappels espacés sont assimilés à un gel malgré les images présentées', [['const continuous = gap > 350', 'const continuous = false && gap > 350']], ['tests/stability.test.cjs']],
+    ['clic-sans-images', 'la minuterie suffit sans preuve de présentation des images', [['f.presentedFrames - previous.frames >= gap / 50', 'true']], ['tests/stability.test.cjs']],
     ['direct-deja-la', 'le premier morceau de direct attend le secours', [['const openingTail = opening &&', 'const openingTail = false &&']], ['tests/stability.test.cjs']],
     ['direct-relance', 'la fin du pré-roll recharge le lecteur avant la première image', [['if (streamInfo.NativeOpening &&', 'if (false &&']], ['tests/stability.test.cjs']],
     ['direct-passe', 'un morceau antérieur à la pub arrête la recherche', [['if (tableBackupHasAd(parsed) && !(parsed.hasAdSegment && parsed.liveAfterAds)) return null;', '']], ['tests/stability.test.cjs']],
@@ -272,7 +278,8 @@ const nodeOnly = args.includes('--node-only');
 const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
-    stability: ['ouverture-pub-seule', 'ouverture-attente-double', 'titre-perime', 'table-fin-prematuree', 'table-sans-saut', 'table-purge-incomplete', 'secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
+    stability: ['clic-lecture-tardive', 'clic-liste-perimee', 'clic-session-utilisee', 'clic-sans-pub', 'clic-rappels', 'clic-sans-images',
+        'ouverture-pub-seule', 'ouverture-attente-double', 'titre-perime', 'table-fin-prematuree', 'table-sans-saut', 'table-purge-incomplete', 'secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
         'secours-jeton-tardif', 'secours-sans-avc', 'secours-marqueur-seul', 'qualite-sans-delai', 'qualite-trop-loin',
         'qualite-reponse-tardive', 'journal-inutile', 'alarme-cache', 'cue-ignore', 'qualite-plafond', 'liste-recopiee',
         'secours-chaud-lu', 'secours-chaud-jamais-rouvert', 'reprise-sans-plancher', 'coupure-bord-oubliee', 'coupure-meme-flux', 'domaine-liste-courte', 'secours-jete-une-erreur', 'pannes-jamais-remises',

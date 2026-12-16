@@ -240,10 +240,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  48. 40.0.15: release the first real post-ad segment at startup. Share
 //      in-flight media reads, with independent sequence alignment for each quality.
 //      Cache only constant worker code and use named options for player recovery.
+//  49. 40.0.16: start one mobile list during a slow eligible opening, never
+//      wait on it for clear playback, and discard that session on clean starts.
+//      Verify frame count and media time when Edge skips frame callbacks.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'bee559c6ce8cdf96e514b5127499bf432d6c66335a52a51300c6278ea538ff50');
+        '19bb779d515707382b04ae196b8c742817b545fc6d6099b657ec415cd63a2a2d');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

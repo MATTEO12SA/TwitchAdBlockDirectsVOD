@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.16 — en test le 16 décembre 2026
+
+Au démarrage, si Twitch tarde à répondre et que la chaîne peut afficher une pub, le script peut demander plus tôt une liste de secours mobile déjà disponible. Il s’agit d’une liste de lecture supplémentaire, même si aucune pub ne se présente finalement. Il ne télécharge aucun morceau de vidéo à l’avance. Le direct habituel reste prioritaire.
+
+Dans Edge, la console pouvait annoncer une longue attente alors que la vidéo avançait déjà. Quand les rappels du navigateur sont espacés, le script vérifie aussi le nombre d’images présentées et le temps de lecture.
+
 ## 40.0.15 — en test le 16 décembre 2026
 
 Twitch peut envoyer la fin d’une pub et le début du direct ensemble. Dans ce cas, le lecteur peut prendre le premier morceau du direct sans attendre un autre flux. Une image située avant la pub ne doit pas arrêter la recherche. Si le lecteur commence déjà sur le direct de la chaîne, la fin de la pub ne force plus de rechargement pendant le décodage de cette première image.

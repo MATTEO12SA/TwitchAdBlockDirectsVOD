@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.15
+// @version      40.0.16
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.15';
+    const MATTEO12SA_VERSION = '40.0.16';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -152,7 +152,7 @@
         // TwitchAdSolutions 68.5.126, MIT licence, for tokens without the login): since December 2026 Twitch decides the ad
         // when a session is created, for the viewer who asks; a backup asked with the page's identity got that viewer's ad.
         scope.BackupAsOwnViewer = true;// backup tokens asked as a viewer of their own, each backup master a session of its own, see getAccessToken
-        scope.WarmBackupTypes = ['mobile_feed', 'site'];// opened ahead outside a break, never read before it, see keepBackupsReady
+        scope.WarmBackupTypes = ['mobile_feed', 'site'];// idle warm-ups are master-only, see keepBackupsReady
         scope.WarmBackupCheckMs = 30 * 1000;// how often a missing or old one is opened again outside a break
         scope.WarmBackupMaxAgeMs = 8 * 60 * 1000;// a backup opened ahead this long ago is opened again
         scope.MobileManager = false;
@@ -402,7 +402,7 @@
                     getMatchedAdSignifiers, videoCodecFamily, sendPlaylistState, tableParse, tableLane,
                     tablePrune, tableInBreak, tableAbsorb, tableReach, tableAbsorbBlanks,
                     tableMainNumbers, tableAlignByDate, tableObserve, tableServe, tablePickVariant,
-                    tableReadBackup, openBackupSession, tableBackupTypes, tableRaceOpening,
+                    prepareFirstMobile, tableReadBackup, openBackupSession, tableBackupTypes, tableRaceOpening,
                     tableOpenBackup, tableMoveToAvc, tableOpeningObsolete, tableFindOpeningAvc,
                     tableWantsBackup, tableCheckQuality, tableBackupHasAd, tablePollBackup,
                     tableBreakStarted, tableBreakEnded, tableLogBlank, tableStripped,
@@ -843,7 +843,13 @@
                                 resolve(response);
                             }
                         };
-                        read().then(processAfter).catch(reject);
+                        const primary = read();
+                        const done = primary.then(processAfter).catch(reject);
+                        const stream = StreamInfosByUrl[url];
+                        if (stream?.MobilePrepared && !stream.FirstListStarted && stream.Urls[url] && MobileManager) {
+                            stream.FirstListStarted = true;
+                            prepareFirstMobile(stream, url, primary, done);
+                        }
                     });
                 } else if (path.includes('/channel/hls/') && !url.includes('picture-by-picture')) {
                     V2API = url.includes('/api/v2/');
@@ -1949,13 +1955,53 @@
         }
         return best;
     }
+    // MATTEO12SA 40.0.16: overlap a slow first playlist with ONE mobile playlist.
+    // No segments or session creation here. A clean page never waits for this.
+    function prepareFirstMobile(stream, url, primary, done) {
+        const timer = setTimeout(() => {
+            const master = stream.BackupEncodingsM3U8Cache.mobile_feed;
+            if (!master || !stream.MayShowAds || stream.ViewerAdFree || stream.Retired || stream.IsShowingAd ||
+                stream.firstMediaAt || stream.TableActive || SimulatedAdsDepth || StreamInfosByUrl[url] !== stream) return;
+            const want = stream.Urls[url];
+            const variant = want && tablePickVariant(master, want);
+            if (!variant || ManagedMedia.get(variant.url) !== stream.ChannelName) return;
+            const probe = stream.FirstMobile = {master, url:variant.url, at:Date.now()};
+            (stream.TableSpent ??= new Set()).add('mobile_feed');
+            probe.pending = workerRequest({mobile:stream.ChannelName, variant:variant.url, ms:4000, early:true}, 4000)
+                .then(async r => {
+                    if (!r.ok) throw Error();
+                    const body = await r.text();
+                    if (!body.trimStart().startsWith('#EXTM3U')) throw Error();
+                    return {status:200, body};
+                }).catch(() => {
+                    probe.failed = true;
+                    return {status:503, body:''};
+                });
+        }, 120);
+        const stop = () => clearTimeout(timer);
+        primary.then(stop, stop);
+        done.then(() => {
+            const probe = stream.FirstMobile;
+            if (!probe) return;
+            stream.FirstMobile = null;
+            // Discard the spent session on a clean start, never while Twitch is still answering.
+            if (!stream.IsShowingAd && stream.BackupEncodingsM3U8Cache.mobile_feed === probe.master) {
+                stream.BackupEncodingsM3U8Cache.mobile_feed = null;
+                stream.TableSpent.delete('mobile_feed');
+            }
+        });
+    }
     // Twitch may map two player qualities to the very same fallback.
     // Share only the pending bytes, never the per-quality timeline or a completed answer.
     function tableReadBackup(stream, realFetch, url, ms) {
         const reads = stream.BackupReads ??= new Map();
         const old = reads.get(url), now = Date.now();
         if (old && old.ms === ms && now - old.at < 250) return old.pending;
-        const pending = fetchPlaylistWithin(realFetch, url, ms).finally(() => {
+        const probe = stream.FirstMobile;
+        const reuse = probe && !probe.failed && probe.url === url && ms === 4000 && now - probe.at < 800 &&
+            stream.IsShowingAd && !stream.IsMidroll && !stream.Retired && stream.BackupEncodingsM3U8Cache.mobile_feed === probe.master;
+        if (reuse) stream.FirstMobile = null;
+        const pending = (reuse ? probe.pending : fetchPlaylistWithin(realFetch, url, ms)).finally(() => {
             if (reads.get(url)?.pending === pending) reads.delete(url);
         });
         reads.set(url, {pending, ms, at:now});
@@ -2698,6 +2744,7 @@
         vaftLog('Pub détectée sur ' + streamInfo.ChannelName + (streamInfo.IsMidroll ? ' (mid-roll)' : ' (pré-roll)'), 'info');
     }
     function tableBreakEnded(streamInfo, now) {
+        streamInfo.FirstMobile = null;
         streamInfo.OpeningArchiveInfo = streamInfo.OpeningArchiveMaster = null;
         const seconds = streamInfo.AdBreakStartedAt ? Math.round((now - streamInfo.AdBreakStartedAt) / 1000) : 0;
         streamInfo.IsShowingAd = false;
@@ -3486,9 +3533,15 @@
             if (stopped || !current()) { clearTimeout(warning); clearTimeout(timeout); return; }
             const at = Math.round(performance.timeOrigin + f.presentationTime);
             if (!video.paused && !video.seeking && video.clientWidth >= 240 && f.height >= 140 && at >= data.selected) {
-                if (!previous || at - previous.at > 350 || f.mediaTime <= previous.time || f.mediaTime - previous.time > 0.5)
+                // Edge may skip callbacks while presenting the whole interval. Require both
+                // new frames and matching media time before bridging a sparse sample.
+                const gap = previous && at - previous.at;
+                const advance = previous && (f.mediaTime - previous.time) * 1000;
+                const continuous = gap > 350 && gap <= 1250 && Math.abs(advance - gap) <= 100 &&
+                    f.presentedFrames - previous.frames >= gap / 50;
+                if (!previous || advance <= 0 || (!continuous && (gap > 350 || advance > 500)))
                     first = {at, time:f.mediaTime, height:f.height};
-                previous = {at, time:f.mediaTime};
+                previous = {at, time:f.mediaTime, frames:f.presentedFrames};
                 if (at - first.at >= 650 && f.mediaTime - first.time >= 0.3) {
                     clearTimeout(warning);
                     clearTimeout(timeout);
@@ -4897,7 +4950,7 @@
     // the userscript manager. Keep privileges here. A worker cannot specify
     // a request body, headers, an arbitrary endpoint or a different channel.
     const managedSessions = new WeakMap();
-    async function managerMobile(worker, {id, mobile, variant, ms}, prepare = false) {
+    async function managerMobile(worker, {id, mobile, variant, ms, early}, prepare = false) {
         const unavailable = {id, status:503, body:''};
         const current = () => typeof GM_xmlhttpRequest === 'function' && !_isNested &&
             /^https:\/\/(?:www\.)?twitch\.tv$/.test(location.origin) &&
@@ -4919,7 +4972,7 @@
                 if (session?.channel !== mobile || !session.urls.has(variant)) return unavailable;
                 const body = await request(variant, undefined, Math.min(4000, Math.max(100, Number(ms) || 1000)));
                 if (managedSessions.get(worker) !== session) return unavailable;
-                if (!session.read) {
+                if (!session.read && !early) {
                     session.read = true;
                     vaftLog('Secours mobile via GM_xmlhttpRequest sur ' + mobile, 'info');
                 }

@@ -1150,6 +1150,155 @@ function fastOpening() {
     return {...ctx,small,ad,opens,reads,poll,timers};
 }
 
+// Real Edge timings: 599 ms for the first page list, with the mobile master ready at +72 ms.
+function opening15() {
+    const ctx=fastOpening(), {scope,stream,ad}=ctx;
+    const url='https://fixture.ttvnw.net/fast.m3u8';
+    const list='#EXTM3U\n'+variant('1920x1080',60,url);
+    const calls=[];
+    let send, complete;
+    Object.assign(stream,{MobilePrepared:true,MayShowAds:true});
+    stream.BackupEncodingsM3U8Cache.mobile_feed=list;
+    stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+    scope.MobileManager=true;
+    scope.ManagedMedia.set(url,'test');
+    scope.fetch=async input=>{
+        if(input===media) return new Promise(resolve=>{send=body=>resolve(new Response(body));});
+        return new Response(ad);
+    };
+    scope.workerRequest=({variant})=>{
+        calls.push(variant);
+        return new Promise(resolve=>{complete=body=>resolve(new Response(body));});
+    };
+    scope.hookWorkerFetch();
+    const start=()=>scope.fetch(media).then(response=>response.text());
+    return {...ctx,calls,url,list,start,deliver:body=>send(body),answer:body=>complete(body)};
+}
+
+test('first mobile list: overlap a slow eligible opening and use exactly one matching list',async()=>{
+    for (const ready of [true,false]) {
+        const {start,scope,ad,poll,deliver,answer,calls,url,lane,stream}=opening15();
+        let text;
+        start().then(t=>{text=t;});
+        await poll(120);
+        assert.deepEqual(calls,[url]);
+        assert.equal(text,undefined);
+        if(ready)answer(playlist(100));
+        scope.advance(479);
+        deliver(ad);
+        await new Promise(setImmediate);
+        if(!ready)answer(playlist(100));
+        await new Promise(setImmediate);
+        assert.match(text,/102\.ts/);
+        assert.doesNotMatch(text,/ad\.ts|Amazon/);
+        assert.equal(lane.backup.playerType,'mobile_feed');
+        assert.deepEqual(calls,[url]);
+        assert.ok(!stream.FirstMobile);
+        assert.ok(stream.TableSpent.has('mobile_feed'));
+    }
+});
+
+test('first mobile list: a prepared commercial never wins over the page live edge',async()=>{
+    const {start,ad,poll,deliver,answer,calls,url,scope}=opening15();
+    let text;
+    start().then(t=>{text=t;});
+    await poll(120);
+    answer(ad);
+    deliver(ad+'#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:101\n'+
+        '#EXTINF:2,live\nhttps://fixture.invalid/live-101.ts\n');
+    await new Promise(setImmediate);
+    assert.match(text,/live-101\.ts/);
+    assert.doesNotMatch(text,/ad\.ts|stitched-ad|Amazon|CUE-OUT/);
+    assert.deepEqual(calls,[url]);
+    assert.ok(!scope.messages.some(m=>m.key==='ReloadPlayer'));
+});
+
+test('first mobile list: keep direct playback independent and discard the spent session',async()=>{
+    const {start,poll,deliver,answer,stream,calls,url}=opening15();
+    let text;
+    start().then(t=>{text=t;});
+    await poll(120);
+    deliver(playlist(99));
+    await new Promise(setImmediate);
+    assert.equal(text,playlist(99));
+    assert.deepEqual(calls,[url]);
+    assert.ok(!stream.FirstMobile);
+    assert.ok(!stream.BackupEncodingsM3U8Cache.mobile_feed);
+    assert.ok(!stream.TableSpent.has('mobile_feed'));
+    answer(playlist(200));
+    await new Promise(setImmediate);
+    assert.ok(!stream.FirstMobile);
+    assert.equal(text,playlist(99));
+});
+
+test('first mobile list: no speculative read for a fast, uncertain, retired or unrelated stream',async()=>{
+    for(const mode of ['fast','unknown','ad-free','retired','switched','unmanaged','not-ready','prior','disabled','audio','simulated']) {
+        const {start,deliver,timers,stream,scope,calls,url}=opening15();
+        if(mode==='unknown')stream.MayShowAds=false;
+        if(mode==='ad-free')stream.ViewerAdFree=true;
+        if(mode==='disabled')scope.MobileManager=false;
+        if(mode==='audio')delete stream.Urls[media];
+        if(mode==='prior')stream.firstMediaAt=scope.Date.now();
+        if(mode==='not-ready')delete stream.BackupEncodingsM3U8Cache.mobile_feed;
+        if(mode==='unmanaged')scope.ManagedMedia.delete(url);
+        if(mode==='simulated')scope.SimulatedAdsDepth=1;
+        start();
+        if(mode==='fast')deliver(playlist(99));
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='switched')delete scope.StreamInfosByUrl[media];
+        await new Promise(setImmediate);
+        for(const [fn,ms] of timers)if(ms===120)fn();
+        await new Promise(setImmediate);
+        assert.deepEqual(calls,[],mode);
+    }
+});
+
+test('first mobile list: never reuse a stale, failed, different-quality or replaced answer',async()=>{
+    for(const mode of ['age','session','failure','quality','midroll']) {
+        const {start,scope,stream,poll,answer,url,calls}=opening15();
+        start();
+        await poll(120);
+        answer(mode==='failure'?'not a list':playlist(100));
+        await new Promise(setImmediate);
+        if(mode==='age')scope.advance(801);
+        if(mode==='session')stream.BackupEncodingsM3U8Cache.mobile_feed+='#EXT-X-VERSION:4\n';
+        const chosen=mode==='quality'?url+'?other':url;
+        scope.ManagedMedia.set(chosen,'test');
+        scope.tableBreakStarted(stream,mode==='midroll'?'"MIDROLL"':'"PREROLL"',scope.Date.now());
+        scope.workerRequest=async({variant})=>{calls.push(variant);return new Response(playlist(300));};
+        const got=await scope.tableReadBackup(stream,scope.fetch,chosen,4000);
+        assert.deepEqual(calls,[url,chosen],mode);
+        assert.equal(got.body,playlist(300),mode);
+    }
+});
+
+test('opening clock: Edge may still present every frame between infrequent callbacks',()=>{
+    for(const mode of ['normal','gap','seek','few','backwards','unknown','stuck','paused','too-late']) {
+        const {scope}=engine();
+        const logs=[],worker={};
+        let frame;
+        const video={clientWidth:960,isConnected:true,readyState:4,requestVideoFrameCallback:f=>{frame=f;return 42;}};
+        scope.getPlayerAndState=()=>({player:{core:{worker},getHTMLVideoElement:()=>video}});
+        scope.isPageHidden=()=>false;
+        scope.location.pathname='/test';
+        scope.performance={timeOrigin:1000};
+        scope.setTimeout=()=>1;
+        scope.clearTimeout=()=>{};
+        scope.playerBufferState={openingClick:{at:1000,path:'/test'}};
+        scope.vaftLog=t=>logs.push(t);
+        scope.observeOpeningVideo(worker,{channel:'test',started:2360,selected:2819});
+        const emit=(ms,mt,n)=>frame(0,{height:1080,presentationTime:ms,mediaTime:mt,presentedFrames:n});
+        emit(2681,0.034,2);
+        emit(3183,0.484,29);
+        if(mode==='paused')video.paused=true;
+        emit(mode==='too-late'?5183:4183,mode==='gap'?0.79:mode==='seek'?3.484:mode==='stuck'?0.484:
+            mode==='too-late'?2.484:1.484,mode==='few'?31:mode==='backwards'?5:
+            mode==='unknown'?undefined:mode==='too-late'?149:89);
+        if(mode==='normal')assert.match(logs[0],/1080p, 2681 ms après le clic .*1819 ms/);
+        else assert.deepEqual(logs,[],mode);
+    }
+});
+
 test('opening edge: Twitch already supplied the first live segment after the ad in its very first response', async () => {
     const {scope,ad,lane,opens,reads}=fastOpening();
     // An ad marker can outlive the ad file. No earlier request established a cold start.
