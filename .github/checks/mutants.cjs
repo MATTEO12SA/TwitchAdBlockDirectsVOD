@@ -17,6 +17,12 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['clic-retour', 'une ancienne pub redémarre le lecteur au retour sur la chaîne', [['lastLiveChannel && lastLiveChannel !== channelName', 'false']], ['tests/stability.test.cjs']],
+    ['clic-meme-chaine', 'un rafraîchissement oublie la coupure de la chaîne active', [['lastLiveChannel !== channelName && streamInfo', 'true && streamInfo']], ['tests/stability.test.cjs']],
+    ['clic-lecture-native', 'lecture directe aussitôt suspendue par Twitch', [['monitor.play()?.catch?.', 'video.play()?.catch?.']], ['tests/stability.test.cjs']],
+    ['clic-ancien-lecteur', 'une ancienne sortie vidéo reçoit la commande', [['monitor?.video !== video', 'false']], ['tests/stability.test.cjs']],
+    ['clic-preroll-source', 'le pré-roll déclenche la lecture avant le choix du direct', [['!click.liveSources?.has(core.worker)', 'false']], ['tests/stability.test.cjs']],
+    ['clic-double-lecture', 'chaque nouvel événement relance la lecture', [['click.playAt || Date.now()', 'false || Date.now()']], ['tests/stability.test.cjs']],
     ['clic-pub-en-cache', 'une ancienne publicité masque le direct qui vient de revenir', [['if (!r.early || liveEdge(first.parsed)', 'if (true || liveEdge(first.parsed)']], ['tests/stability.test.cjs']],
     ['clic-budget-mobile', 'la lecture après une pub anticipée dispose à nouveau de tout le délai', [['const left = ms - (Date.now() - requested);','const left = ms;']], ['tests/stability.test.cjs']],
     ['clic-mobile-attribution', 'une requête mobile part pour une chaîne qui a changé', [['ManagedMedia.get(variant.url) !== streamInfo.ChannelName) return first;', 'false) return first;']], ['tests/stability.test.cjs']],
@@ -284,7 +290,8 @@ const nodeOnly = args.includes('--node-only');
 const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
-    stability: ['clic-pub-en-cache','clic-budget-mobile','clic-mobile-attribution',
+    stability: ['clic-retour','clic-meme-chaine','clic-lecture-native','clic-ancien-lecteur','clic-preroll-source','clic-double-lecture',
+        'clic-pub-en-cache','clic-budget-mobile','clic-mobile-attribution',
         'clic-qualites-tardives', 'clic-reponse-native', 'clic-ancienne-session',
         'clic-lecture-tardive', 'clic-liste-perimee', 'clic-session-utilisee', 'clic-sans-pub', 'clic-rappels', 'clic-sans-images',
         'ouverture-pub-seule', 'ouverture-attente-double', 'titre-perime', 'table-fin-prematuree', 'table-sans-saut', 'table-purge-incomplete', 'secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',

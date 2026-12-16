@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.17
+// @version      40.0.18
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.17';
+    const MATTEO12SA_VERSION = '40.0.18';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -760,7 +760,7 @@
         // Twitch rejects an empty paced VOD immediately (PlayerError 1000).
         // Continue the same rendition on its presentation clock. A new VOD,
         // a different seek or a new live master invalidates the response.
-        let vodGeneration = 0, vodAddress = '';
+        let vodGeneration = 0, vodAddress = '', lastLiveChannel = '';
         const continueVod = async (url, input, options, start, generation) => {
             const request = typeof Request === 'function' && input instanceof Request;
             const signal = options?.signal ?? (request ? input.signal : null);
@@ -855,6 +855,7 @@
                     V2API = url.includes('/api/v2/');
                     const parsedUrl = new URL(url);
                     const channelName = parsedUrl.pathname.match(/([^\/]+)(?=\.\w+$)/)?.[0];
+                    const generation = vodGeneration;
                     if (ForceAccessTokenPlayerType) {
                         // parent_domains is used to determine if the player is embeded and stripping it gets rid of fake ads
                         parsedUrl.searchParams.delete('parent_domains');
@@ -866,6 +867,18 @@
                                 const encodingsM3u8 = await response.text();
                                 const serverTime = getServerTimeFromM3u8(encodingsM3u8);
                                 let streamInfo = StreamInfos[channelName];
+                                // A → B → A is a new visit. The old A can still be in a break.
+                                // Reusing it probes a stale rendition and fires a post-ad reload
+                                // on the new player. Keep same-channel reloads and pauses intact.
+                                if (generation === vodGeneration && channelName &&
+                                    encodingsM3u8.startsWith('#EXTM3U') && /^#EXT-X-STREAM-INF:[^\r\n]*\r?\nhttps:\/\/[^\r\n]+\.m3u8(?:\?[^\r\n]*)?\r?$/m.test(encodingsM3u8)) {
+                                    if (lastLiveChannel && lastLiveChannel !== channelName && streamInfo) {
+                                        retireStream(streamInfo);
+                                        delete StreamInfos[channelName];
+                                        streamInfo = undefined;
+                                    }
+                                    lastLiveChannel = channelName;
+                                }
                                 // MATTEO12SA: only checked when the cached master has a variant URL to test; fetching undefined
                                 // rejected, and with it the player's master playlist request.
                                 const cachedVariantUrl = streamInfo?.EncodingsM3U8?.match(/^https:.*\.m3u8(?:\?[^\r\n]*)?$/m)?.[0];
@@ -3177,7 +3190,9 @@
                 vaftLog('Retour au direct sur ' + streamInfo.ChannelName + ' · flux disponible', 'ok');
                 postMessage({key:'ArchiveReturn', channel:streamInfo.ChannelName});
             } else {
-                postMessage({key:'OpeningVideoReady', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt, selected:t});
+                const ads = parsed.items.filter(item => !item.hint && !item.live).length;
+                postMessage({key:'OpeningVideoReady', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt,
+                    selected:t, ads, native:parsed.segments - ads, backup:out.used.backup});
             }
         }
         if (out.used.newBackup > 0) {
@@ -3465,6 +3480,7 @@
         const path = data ? '/' + data.channel : click.path;
         if (data && (location.pathname.toLowerCase() !== path || !Number.isFinite(data.started))) return;
         const timed = click && click.path === path && (!data || (click.at <= data.started && data.started - click.at < 20000));
+        if (timed && data) click.liveSources ??= new WeakSet();
         const start = timed ? click.at : data.started;
         const old = playerBufferState.openingWatch;
         if (old && old.start === start && old.path === path && old.click === click) {
@@ -3525,6 +3541,9 @@
         const origin = timed ? 'après le clic' : 'après détection de la pub';
         const owner = getPlayerAndState()?.player;
         if (owner?.core?.worker !== worker) return;
+        // A pre-roll can be announced before the banner. Only the worker that
+        // selected live video for this click can start it early. Exclude archives.
+        if (timed && worker) click.liveSources = new WeakSet(data.delayed ? [] : [worker]);
         const watch = playerBufferState.openingWatch;
         if (watch?.start === start && watch.path === path.toLowerCase() && watch.click === click) {
             clearTimeout(watch.timer);
@@ -3570,6 +3589,9 @@
                     vaftLog((slow ? 'Démarrage lent · ' : '') + 'Vidéo en mouvement sur ' + data.channel + ' en ' + first.height + 'p, ' +
                         (first.at - start) + ' ms ' + origin + ' (flux trouvé à ' + (data.selected - start) + ' ms)' +
                         (data.delayed ? ' · léger différé' : '') +
+                        (timed && click.playAt ? ' · lecture demandée au lecteur à ' + (click.playAt - start) + ' ms' : '') +
+                        (Number.isInteger(data.ads) ? ' · segments Twitch ' + data.ads + ' pub, ' + data.native +
+                            ' direct · secours fourni ' + data.backup : '') +
                         (slow ? ' · du flux à l’image ' + (first.at - data.selected) + ' ms' : ''), slow ? 'warn' : 'ok');
                     return;
                 }
@@ -3609,29 +3631,34 @@
         };
         setTimeout(check, 250);
     }
-    // On a live click Twitch can already be in play mode while the HTML
-    // video stays paused at zero. Try once, only on that player's ready event.
+    // Twitch's onVideoPlay pauses a direct video.play() and asks its core to
+    // start again. Use its own synchronous monitor after canplay, so a queued
+    // sink update cannot start playback after a pause or channel change.
     function startReadyLive(video, click) {
         try {
-            if (!click || click !== playerBufferState.openingClick || click.tried || Date.now() - click.at > 7000 ||
-                location.pathname.toLowerCase() !== click.path || isPageHidden() || playerBufferState.inAdBreak ||
+            if (!click || click !== playerBufferState.openingClick || click.playAt || Date.now() - click.at > 7000 ||
+                location.pathname.toLowerCase() !== click.path || isPageHidden() ||
                 playerBufferState.lastUserInputAt >= click.at || playerBufferState.userPausedByInput ||
                 !video?.isConnected || !video.paused || video.currentTime !== 0 || video.ended || video.error ||
-                video.seeking || !(video.readyState >= 3 && video.videoWidth > 0) || video.dataset?.tasAdHidden) return;
+                video.seeking || video.played?.length !== 0 || video.dataset?.tasAdHidden ||
+                !(video.readyState >= 3 && video.videoWidth > 0 && video.clientWidth >= 240)) return;
+            const buffer = video.buffered;
+            if (!buffer?.length || buffer.start(0) > 0.25 || buffer.end(0) - buffer.start(0) < 0.1) return;
             const {player,state} = getPlayerAndState() || {};
+            const core = player?.core, sink = core?.mediaSinkManager?.sink;
+            const monitor = sink?.playbackMonitor;
             if (state?.props?.content?.type !== 'live' || player?.isPaused?.() !== false ||
-                player.getHTMLVideoElement?.() !== video || !player.core?.state?.path?.split('?')[0].toLowerCase().endsWith(click.path + '.m3u8') ||
+                player.getState?.() !== 'Buffering' || core?.isLoaded !== true || core.paused !== false ||
+                player.getHTMLVideoElement?.() !== video || !core.state?.path?.split('?')[0].toLowerCase().endsWith(click.path + '.m3u8') ||
+                ((playerBufferState.inAdBreak || click.liveSources) && !click.liveSources?.has(core.worker)) ||
+                sink?.video !== video || monitor?.video !== video || monitor.paused !== true || typeof monitor.play !== 'function' ||
                 document.querySelector('[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"]')) return;
-            click.tried = true;
-            video.play()?.catch?.(() => {});
+            click.playAt = Date.now();
+            monitor.play()?.catch?.(() => {});
         } catch {}
     }
     function trackUserInput() {
-        document.addEventListener('canplay', e => {
-            const click = playerBufferState.openingClick, video = e.target;
-            if (click && !click.tried && Date.now() - click.at < 7000 && video?.paused && video.currentTime === 0)
-                setTimeout(() => startReadyLive(video, click), 180);
-        }, true);
+        document.addEventListener('canplay', e => startReadyLive(e.target, playerBufferState.openingClick), true);
         document.addEventListener('click', e => {
             if (!e.isTrusted || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
             const link = e.target?.closest?.('a[href]');

@@ -1681,6 +1681,9 @@ test('pre-roll: mobile comes back during the first search, with no second token 
     assert.equal(messages.length,1);
     assert.equal(messages[0].channel,'test');
     assert.equal(messages[0].selected-messages[0].started,1000);
+    assert.equal(messages[0].ads,(ad.match(/^#EXTINF:.*Amazon/gm)||[]).length);
+    assert.equal(messages[0].native,0);
+    assert.equal(messages[0].backup,(first.match(/^#EXTINF:/gm)||[]).length);
     finish(new Response(playlist(200)));
     await new Promise(setImmediate);
     assert.equal(lane.top,102);
@@ -2510,6 +2513,56 @@ test('per-quality media offsets and MAP discontinuities survive a sliding window
     assert.match(after, /DISCONTINUITY-SEQUENCE:8\n/);
 });
 
+test('returning to a live after another channel starts a fresh visit, never a stale post-ad reload',async()=>{
+    for (const step of ['return','same','invalid','late','preview','unavailable']){
+        const {scope,stream}=engine();
+        const other=master.replace('/test.','/other.'), old=media+'&old', next=media+'&next';
+        const full=url=>'#EXTM3U\n'+variant('1920x1080',60,url);
+        stream.EncodingsM3U8=full(old);
+        scope.StreamInfosByUrl[old]=stream;
+        const reads=[];
+        let release,late;
+        scope.fetch=async input=>{
+            reads.push(input);
+            if(input===master)return new Response(full(next));
+            if(input===other&&step==='late')return new Promise(r=>{release=()=>r(new Response(full(media+'&other')));});
+            if(input.startsWith(other))return step==='unavailable'?new Response('',{status:503}):
+                new Response(step==='invalid'?'#EXTM3U\n#EXT-X-VERSION:3\n':full(media+'&other'));
+            return new Response(playlist(105));
+        };
+        scope.hookWorkerFetch();
+        await scope.fetch(master);
+        stream.IsShowingAd=true;
+        stream.AdBreakStartedAt=scope.Date.now();
+        stream.TableBackupNumbers=3;
+        if(step==='late'){
+            late=scope.fetch(other);
+            await scope.fetch(master);
+            release();
+            await late;
+        }else if(step!=='same')await scope.fetch(step==='preview'?other+'&picture-by-picture':other);
+        scope.advance(103000);
+        reads.length=0;
+        const result=await (await scope.fetch(master)).text();
+        if(step==='return'){
+            assert.deepEqual(reads,[master],step);
+            assert.equal(stream.Retired,true);
+            assert.equal(scope.StreamInfosByUrl[old],undefined);
+            assert.notEqual(scope.StreamInfos.test,stream);
+            assert.equal(scope.StreamInfosByUrl[next],scope.StreamInfos.test);
+            assert.equal(scope.StreamInfos.test.IsShowingAd,false);
+            assert.ok(result.includes(next));
+            await scope.fetch(next);
+            assert.ok(!scope.messages.some(m=>m.key==='ReloadPlayer'));
+        }else{
+            assert.deepEqual(reads,[master,old],step);
+            assert.equal(scope.StreamInfos.test,stream,step);
+            assert.equal(stream.IsShowingAd,true,step);
+            assert.ok(result.includes(old),step);
+        }
+    }
+});
+
 test('URL and Request, query strings, and a failed cached-variant check do not break a good master', async () => {
     const { scope, stream } = engine();
     stream.EncodingsM3U8 = '#EXTM3U\n' + variant('1920x1080', 60, media);
@@ -2561,25 +2614,80 @@ test('a live command completing after a navigation cannot play, seek or reload a
     }
 });
 
-test('try playback once at zero only on the newly clicked ready live element',()=>{
-    for(const change of ['same','ad','paused','user','away','other','input','progress','replay','hidden','late','overlay']){
-        const {scope}=engine();
-        let plays=0;
-        const click={path:'/test',at:scope.Date.now()};
-        scope.location.pathname=change==='away'?'/other':'/test';
-        scope.isPageHidden=()=>change==='hidden';
-        scope.document={querySelector:()=>change==='overlay'?{}:null};
-        scope.playerBufferState={openingClick:click,lastUserInputAt:change==='input'?click.at+1:0,
-            inAdBreak:change==='ad',userPausedByInput:change==='user'};
-        const v={currentTime:change==='progress'?1:0,readyState:4,isConnected:true,
-            paused:true,videoWidth:1280,play:()=>{plays++;return Promise.resolve();}};
-        const player={getHTMLVideoElement:()=>change==='other'?{}:v,isPaused:()=>change==='paused',
-            core:{state:{path:'https://fixture.invalid/channel/hls/test.m3u8?x=1'}}};
-        scope.getPlayerAndState=()=>({state:{props:{content:{type:change==='replay'?'vod':'live'}}},player});
+function readyPlayer(change='same'){
+    const {scope}=engine(), events={}, plays=[];
+    const click={path:'/test',at:scope.Date.now()};
+    scope.location.pathname=change==='away'?'/other':'/test';
+    scope.isPageHidden=()=>change==='hidden';
+    scope.document={querySelector:()=>change==='overlay'?{}:null,addEventListener:(k,f)=>{events[k]=f;}};
+    scope.playerBufferState={openingClick:click,lastUserInputAt:change==='input'?click.at+1:0,
+        inAdBreak:change==='ad',userPausedByInput:change==='user'};
+    const v={currentTime:change==='progress'?1:0,readyState:4,isConnected:true,clientWidth:960,
+        paused:true,videoWidth:1280,played:{length:0},buffered:{length:1,start:()=>0.034,end:()=>0.277},
+        play:()=>plays.push('native')};
+    const monitor={video:v,paused:true,play(){plays.push(this===monitor?'monitor':'unbound');}};
+    const sink={video:v,playbackMonitor:monitor,play:()=>plays.push('queued')};
+    const core={worker:{},state:{path:master},isLoaded:true,paused:false,mediaSinkManager:{sink}};
+    const player={getHTMLVideoElement:()=>change==='other'?{}:v,isPaused:()=>change==='paused',core,
+        getState:()=>change==='idle'?'Idle':'Buffering'};
+    scope.getPlayerAndState=()=>({state:{props:{content:{type:change==='replay'?'vod':'live'}}},player});
+    scope.setTimeout=()=>0;
+    scope.trackUserInput();
+    return {scope,plays,v,core,sink,click,ready:()=>events.canplay({target:v})};
+}
+
+test('canplay asks the active Twitch monitor once at zero, never native play, with no delay',()=>{
+    for(const change of ['same','ad','paused','user','away','other','input','progress','replay','hidden','late','overlay',
+        'playing','idle','played','empty','gap','short','seeking','error','small','detached','ad-video','paused-core',
+        'wrong-channel','loading','retired','monitor','running','missing','unknown','rejected','throw','key']){
+        const {scope,plays,v,core,sink,ready,click}=readyPlayer(change);
         if(change==='late')scope.advance(7100);
-        scope.startReadyLive(v,click);
-        scope.startReadyLive(v,click);
-        assert.equal(plays,Number(change==='same'),change);
+        if(change==='playing')v.paused=false;
+        if(change==='played')v.played.length=1;
+        if(change==='empty')v.buffered.length=0;
+        if(change==='gap')v.buffered={length:1,start:()=>1,end:()=>2};
+        if(change==='short')v.buffered.end=()=>0.06;
+        if(change==='seeking')v.seeking=true;
+        if(change==='error')v.error={code:3};
+        if(change==='small')v.clientWidth=180;
+        if(change==='detached')v.isConnected=false;
+        if(change==='ad-video')v.dataset={tasAdHidden:'1'};
+        if(change==='paused-core')core.paused=true;
+        if(change==='wrong-channel')core.state.path=master.replace('test.m3u8','other.m3u8');
+        if(change==='loading')core.isLoaded=false;
+        if(change==='retired')sink.video={};
+        if(change==='monitor')sink.playbackMonitor.video={};
+        if(change==='running')sink.playbackMonitor.paused=false;
+        if(change==='missing')delete core.mediaSinkManager;
+        if(change==='unknown')delete sink.playbackMonitor.play;
+        if(change==='rejected')sink.playbackMonitor.play=()=>{plays.push('monitor');return Promise.reject(Error('denied'));};
+        if(change==='throw')sink.playbackMonitor.play=()=>{plays.push('monitor');throw Error('disposed');};
+        if(change==='key')scope.playerBufferState.lastUserInputAt=click.at;
+        ready();
+        ready();
+        assert.deepEqual(plays,['same','rejected','throw'].includes(change)?['monitor']:[],change);
+    }
+});
+
+test('a pre-roll must supply a real live selection for this click and this worker before canplay',()=>{
+    for(const change of ['confirmed','early','pending','replaced','wrong','old','archive','input','another-click']){
+        const {scope,plays,core,click,ready}=readyPlayer('ad');
+        const data={channel:'test',started:click.at+510,selected:click.at+1459};
+        if(change==='early'||change==='pending')scope.playerBufferState.inAdBreak=false;
+        scope.watchOpeningDelay(core.worker,data);
+        scope.advance(1459);
+        ready();
+        assert.deepEqual(plays,[],change);
+        if(change==='old')data.started=click.at-1;
+        if(change==='archive')data.delayed=true;
+        if(change!=='pending')scope.observeOpeningVideo(change==='wrong'?{}:core.worker,data);
+        if(change==='replaced')core.worker={};
+        if(change==='input')scope.playerBufferState.lastUserInputAt=scope.Date.now();
+        if(change==='another-click')scope.playerBufferState.openingClick={path:'/test',at:scope.Date.now()};
+        scope.advance(552);
+        ready();
+        ready();
+        assert.deepEqual(plays,['confirmed','early'].includes(change)?['monitor']:[],change);
     }
 });
 

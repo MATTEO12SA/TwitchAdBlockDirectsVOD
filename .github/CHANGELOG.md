@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 40.0.18 — 16 décembre 2026
+
+Quand tu ouvres un direct, Twitch pouvait remettre la vidéo en pause juste après la demande de lecture du script. Le script s’adresse maintenant au lecteur Twitch dès que la vidéo est prête. Il tente cette aide une seule fois, si le lecteur veut déjà démarrer et que tu n’as pas touché à ses commandes.
+
+Si tu reviens sur une chaîne quittée pendant une pub, le script utilise les nouvelles qualités reçues de Twitch. Il évite ainsi de recharger le lecteur à cause d’une ancienne coupure.
+
+Pendant une pub au démarrage, cette aide attend la confirmation du direct de la chaîne choisie. Le diagnostic TAB40 indique aussi quand la lecture a été demandée et combien de segments ont été trouvés. Le délai dépend encore des images disponibles et de la connexion. Les VOD et les autorisations restent inchangées.
+
 ## 40.0.17 — 16 décembre 2026
 
 Cette mise à jour réunit aussi les améliorations des versions de test 40.0.15 et 40.0.16 décrites ci-dessous. Elle conserve les autorisations de la 40.0.14.
