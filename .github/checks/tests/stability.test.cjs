@@ -1371,6 +1371,7 @@ test('slow opening: one warning separates the first search, the ad on mobile and
         if(!['before','replay','different','media-error','normal'].includes(change)){
             scope.watchOpeningDelay(worker,ad);
             if(change!=='search')scope.watchOpeningDelay(worker,{...ad,exhausted:true,adSeen:change!=='unavailable',mobileAd:change!=='other'&&change!=='unavailable'});
+            if(change==='mobile')scope.watchOpeningDelay(worker,{...ad,archive:'format'});
         }
         if(change==='worker')player.core.worker={};
         if(change==='new-click')scope.playerBufferState.openingClick={...click};
@@ -1390,7 +1391,7 @@ test('slow opening: one warning separates the first search, the ad on mobile and
         assert.match(line,/Démarrage lent sur test · 3000 ms/);
         assert.doesNotMatch(line,/secret|https|fixture|m3u8/);
         if(change==='search')assert.match(line,/recherche des secours en cours/);
-        if(change==='mobile')assert.match(line,/pub sur mobile_feed.*750 ms/);
+        if(change==='mobile')assert.match(line,/pub sur mobile_feed.*différé format incompatible.*750 ms/);
         if(change==='other')assert.match(line,/pub sur un secours/);
         if(change==='unavailable')assert.doesNotMatch(line,/pub sur/);
         if(change==='no-click')assert.match(line,/après détection de la pub/);
@@ -1509,6 +1510,29 @@ test('pre-roll: an aligned dated second answer wins while the first is stalled',
     finish(new Response(ad));
     await new Promise(setImmediate);
     assert.equal(lane.backup.playerType,'site');
+});
+
+test('pre-roll: a managed mobile answer past 1.5 s still wins against stalled alternatives',async()=>{
+    const {scope,ad,lane,poll,opens}=fastOpening();
+    scope.PreferLowQualityBackup=false;
+    scope.MobileManager=true;
+    const open=scope.openBackupSession;
+    let finish;
+    scope.openBackupSession=async(info,type)=>{
+        if(type!=='mobile_feed')return new Promise(()=>{});
+        await new Promise(r=>{finish=r;});
+        return open(info,type);
+    };
+    let text;
+    scope.processPlaylist(media,ad,async()=>new Response(playlist(100))).then(t=>{text=t;});
+    await new Promise(setImmediate);
+    await poll(300);
+    await poll(1500);
+    finish();
+    await new Promise(setImmediate);
+    assert.equal(lane.backup?.playerType,'mobile_feed');
+    assert.deepEqual(opens,['mobile_feed']);
+    assert.match(text,/102\.ts/);
 });
 
 test('pre-roll: timed-out masters release both slots and cannot claim a later first picture', async () => {
@@ -2918,6 +2942,7 @@ test('mobile manager reuses the clicked master and serves only its Twitch varian
     assert.equal((await read(mediaUrl)).body,playlist(100));
     assert.deepEqual(calls.map(r=>new URL(r.url).hostname),['gql.twitch.tv','usher.ttvnw.net','video-weaver.test.ttvnw.net']);
     assert.ok(calls.every(r=>r.anonymous && !r.headers.Authorization && r.redirect==='error'));
+    assert.ok(calls[0].timeout+calls[1].timeout<=2800);
     assert.equal(JSON.parse(calls[0].data).variables.login,'test');
     scope.location.pathname='/changed';
     assert.equal((await read(mediaUrl)).status,503);
@@ -2978,6 +3003,7 @@ function archiveFixture(change='') {
         fetched.push(u);
         const host=change==='redirect'?'other.invalid':'test.cloudfront.net';
         return new Response(u.includes('/vod/')?'#EXTM3U\n'+variant('1920x1080',60,'https://test.cloudfront.net/large.m3u8')+
+            (change==='dual'?variant('640x360',30,'https://test.cloudfront.net/360/list.m3u8'):'')+
             variant('1280x720',60,'https://'+host+'/720/list.m3u8'):
             (change==='late'&&fetched.length===2?'#EXTM3U\n':'#EXTM3U\n#EXTINF:10,\n0.ts\n#EXTINF:10,\n1.ts\n'));
     };
@@ -3014,6 +3040,61 @@ test('a fast clean mobile answer stops the archive before a token or video is re
     await new Promise(resolve=>setImmediate(resolve));
     assert.deepEqual(queries,[[true,true,'test']]);
     assert.equal(fetched.length,0);
+});
+
+test('a verified archive wakes the empty player without waiting for the mobile probe to fail',async()=>{
+    const {scope,stream,lane,queries,fetched,timers,get}=archiveFixture();
+    lane.mobileAd=false;
+    lane.roundFoundNothing=false;
+    let wakes=0;
+    lane.finishOpening=()=>{wakes++};
+    scope.prepareOpeningArchive(stream,lane,get);
+    scope.prepareOpeningArchive(stream,lane,get);
+    await new Promise(setImmediate);
+    assert.deepEqual(queries,[[true,true,'test']]);
+    assert.equal(fetched.length,0);
+    const fire=[...timers].find(([,delay])=>delay===500)[0];
+    scope.advance(500);
+    fire();
+    await new Promise(setImmediate);
+    assert.equal(wakes,1);
+    assert.match(scope.openingArchiveWindow(stream,lane,scope.Date.now()),/720\/1\.ts/);
+    lane.top=100;
+    assert.equal(scope.openingArchiveWindow(stream,lane,scope.Date.now()),null,'available live wins');
+});
+
+test('simultaneous 360p and Source share the archive master but not rendition selection or segment queues', async()=>{
+    const {scope,stream,lane,queries,fetched,get}=archiveFixture('dual');
+    const url='https://video-weaver.test.ttvnw.net/large.m3u8';
+    const hd=scope.tableLane(stream,url);
+    stream.ResolutionList.push(stream.Urls[url]={Codecs:'avc1.4d', Resolution:'1920x1080', FrameRate:60});
+    scope.StreamInfosByUrl[url]=stream;
+    Object.assign(hd,{coldStart:true,breakActive:true,mainSeenAt:scope.Date.now(),mainMs:0,mobileAd:true,discSeq:0});
+    stream.Urls[lane.url].Resolution='640x360';
+    scope.prepareOpeningArchive(stream,lane,get);
+    scope.prepareOpeningArchive(stream,hd,get);
+    await new Promise(setImmediate);
+    assert.deepEqual(queries,[[true,true,'test'],[false,true,'test']]);
+    assert.equal(fetched.filter(x=>x.includes('/vod/')).length,1);
+    assert.notEqual(lane.archive.queue,hd.archive.queue);
+    assert.match(scope.openingArchiveWindow(stream,lane,scope.Date.now()),/360\/1\.ts/);
+    assert.match(scope.openingArchiveWindow(stream,hd,scope.Date.now()),/cloudfront\.net\/1\.ts/);
+    assert.equal(scope.messages.filter(x=>x.delayed).length,1);
+    scope.tableBreakEnded(stream,scope.Date.now());
+    assert.equal(stream.OpeningArchiveMaster,null);
+    assert.equal(scope.openingArchiveWindow(stream,lane,scope.Date.now()),null);
+});
+
+test('a failed archive exposes a short diagnostic only, never raw errors, addresses or tokens',async()=>{
+    for (const [mode,reason] of [['denied','access'],['different','archive'],['redirect','format']]){
+        const {scope,stream,lane,get}=archiveFixture(mode);
+        scope.prepareOpeningArchive(stream,lane,get);
+        await new Promise(setImmediate);
+        const messages=scope.messages.filter(x=>x.key==='OpeningVideoPending');
+        assert.equal(messages.length,1,mode);
+        assert.equal(messages[0].archive,reason,mode);
+        assert.doesNotMatch(JSON.stringify(messages),/https|token|signature|m3u8/i);
+    }
 });
 
 test('one public archive serves current video and hands the next number to the live edge',async()=>{

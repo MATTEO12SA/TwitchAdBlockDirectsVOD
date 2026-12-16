@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 40.0.14 — en test le 16 décembre 2026
+
+Quand le lecteur n’a encore aucune image et que le direct tarde, une vidéo récente de la même émission peut démarrer sans attendre la fin de toutes les recherches. Le direct reste prioritaire s’il est disponible. Les différentes qualités partagent la recherche de la rediffusion. Le secours mobile dispose du temps nécessaire pour terminer les deux requêtes préparées au clic pendant que les autres sources avancent. En cas de démarrage lent, le diagnostic TAB40 peut préciser ce qui empêche le différé.
+
 ## 40.0.13 — en test le 16 décembre 2026
 
 Sur certaines VOD, retirer une liste entièrement publicitaire laissait le lecteur à 00:00 avec l’erreur 1000. Le script demande maintenant la suite de la même vidéo en additionnant les durées des morceaux publicitaires. Il vérifie que la position dans l’émission reste identique. Il arrête la recherche après trois demandes ou 2,2 secondes. Si Twitch ne fournit toujours aucun contenu utilisable, le lecteur garde la liste d’origine. Une pub peut alors passer et la console le signale sous le filtre `TAB40`. Ce dernier recours concerne uniquement les rediffusions.

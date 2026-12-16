@@ -235,10 +235,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      deadline, read a clean low feed early, recognize live search clicks.
 //  46. 40.0.13: advance the paced VOD presentation clock across complete ad
 //      windows without advancing the content clock. Never deliver an empty list.
+//  47. 40.0.14: prefer an available live source, release an already verified
+//      archive when probes stall, share the master and report missing fallback.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'c944fc830fa9912d3a3e263bdbc725e14841533f5b78c101532613eb7247b958');
+        'bc339c3fa19945a458383ea737a0548caa9f96f9acdfc839e19ace28f8772a33');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.13
+// @version      40.0.14
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.13';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.14';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -1995,7 +1995,9 @@
         const load = async () => {
             if (playerType === 'mobile_feed' && typeof MobileManager !== 'undefined' && MobileManager) {
                 try {
-                    const answer = await workerRequest({mobile:streamInfo.ChannelName}, 1450);
+                    // The click can have a mobile master already in flight.
+                    // Give its two requests room to complete while other sources race.
+                    const answer = await workerRequest({mobile:streamInfo.ChannelName}, 2850);
                     if (!current()) return null;
                     if (answer.ok) {
                         const master = await answer.text();
@@ -2133,7 +2135,8 @@
             // Let the slot try another type without starting a second request.
             const open = async playerType => {
                 let master;
-                try { master = await within(openBackupSession(streamInfo, playerType, realFetch), 1500, null); }
+                const budget = playerType === 'mobile_feed' && firstMobile && MobileManager ? 2900 : 1500;
+                try { master = await within(openBackupSession(streamInfo, playerType, realFetch), budget, null); }
                 catch { master = null; }
                 if (!master && !finished && active()) lane.backupTried.add(playerType);
                 return master;
@@ -2568,7 +2571,8 @@
                     const adSeen = tableBackupTypes(streamInfo, lane).some(type => !!streamInfo.BackupSessionAdSince[type]);
                     if (lane.coldStart && !lane.backupRounds && !streamInfo.OpeningVideoSent && !streamInfo.ArchiveServed && !streamInfo.IsMidroll) {
                         postMessage({key:'OpeningVideoPending', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt,
-                            exhausted:true, adSeen, mobileAd:!!streamInfo.BackupSessionAdSince.mobile_feed});
+                            exhausted:true, adSeen, mobileAd:!!streamInfo.BackupSessionAdSince.mobile_feed,
+                            archive:lane.archive?.reason || (lane.archive ? 'pending' : 'off')});
                     }
                     streamInfo.AllBackupsAdLaden = adSeen;
                     lane.roundFoundNothing = true;
@@ -2730,7 +2734,9 @@
         streamInfo.TableLoggedBlank = false;
         streamInfo.OpeningVideoSent = false;
         streamInfo.ArchiveServed = false;
+        streamInfo.OpeningArchiveFailure = false;
         streamInfo.OpeningArchiveInfo = null;
+        streamInfo.OpeningArchiveMaster = null;
         streamInfo.OpeningArchiveAllowed = OpeningArchive && /"preroll"/i.test(textStr) && !SimulatedAdsDepth;
         streamInfo.TableBackupNumbers = 0;
         streamInfo.TableBlankNumbers = 0;
@@ -2739,6 +2745,7 @@
         vaftLog('Pub détectée sur ' + streamInfo.ChannelName + (streamInfo.IsMidroll ? ' (mid-roll)' : ' (pré-roll)'), 'info');
     }
     function tableBreakEnded(streamInfo, now) {
+        streamInfo.OpeningArchiveInfo = streamInfo.OpeningArchiveMaster = null;
         const seconds = streamInfo.AdBreakStartedAt ? Math.round((now - streamInfo.AdBreakStartedAt) / 1000) : 0;
         streamInfo.IsShowingAd = false;
         streamInfo.ActiveBackupPlayerType = null;
@@ -2860,8 +2867,9 @@
                 '") { stream { id createdAt archiveVideo { id broadcastType broadcast { id } } } } }';
             stream.OpeningArchiveInfo = gqlRequest({query}, true, channel).then(response => response.json()).catch(() => null);
         }
-        if (!lane.mobileAd && !lane.roundFoundNothing && !d.timer && Date.now() - stream.AdBreakStartedAt < 500) {
-            d.timer = setTimeout(() => { if (current()) prepareOpeningArchive(stream, lane, realFetch); }, 500);
+        const remaining = stream.AdBreakStartedAt + 500 - Date.now();
+        if (!lane.mobileAd && !lane.roundFoundNothing && remaining > 0) {
+            d.timer ??= setTimeout(() => { if (current()) prepareOpeningArchive(stream, lane, realFetch); }, remaining);
             return;
         }
         d.busy = true;
@@ -2874,16 +2882,23 @@
                 if (!live?.id || vod?.broadcast?.id !== live.id || vod.broadcastType !== 'ARCHIVE' ||
                     !/^\d+$/.test(vod.id) || !Number.isFinite(Date.parse(live.createdAt))) throw Error('archive');
                 d.start = Date.parse(live.createdAt);
-                const token = await (await gqlRequest({operationName:'PlaybackAccessToken',
-                    variables:{isLive:false, isVod:true, vodID:vod.id, login:'', playerType:'site', platform:'web'},
-                    extensions:{persistedQuery:{version:1, sha256Hash:'ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9'}}
-                }, true, channel)).json();
-                if (!current()) return;
-                const t = token?.data?.videoPlaybackAccessToken;
-                if (!t?.value || !t.signature || JSON.parse(t.value).authorization?.forbidden) throw Error('access');
-                const master = new URL('https://usher.ttvnw.net/vod/' + vod.id + '.m3u8');
-                master.search = new URLSearchParams({allow_source:'true', fast_bread:'true', platform:'web', sig:t.signature, token:t.value});
-                const response = await fetchPlaylistWithin(realFetch, master.href, 2500);
+                // IVS can request both 360p and Source before either has a
+                // picture. Share the master only, each lane selects its own media.
+                const lookup = stream.OpeningArchiveInfo;
+                stream.OpeningArchiveMaster ??= (async () => {
+                    const token = await (await gqlRequest({operationName:'PlaybackAccessToken',
+                        variables:{isLive:false, isVod:true, vodID:vod.id, login:'', playerType:'site', platform:'web'},
+                        extensions:{persistedQuery:{version:1, sha256Hash:'ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9'}}
+                    }, true, channel)).json();
+                    if (stream.Retired || stream.OpeningVideoSent || !stream.IsShowingAd ||
+                        stream.OpeningArchiveInfo !== lookup || StreamInfos[channel] !== stream) throw Error('cancelled');
+                    const t = token?.data?.videoPlaybackAccessToken;
+                    if (!t?.value || !t.signature || JSON.parse(t.value).authorization?.forbidden) throw Error('access');
+                    const master = new URL('https://usher.ttvnw.net/vod/' + vod.id + '.m3u8');
+                    master.search = new URLSearchParams({allow_source:'true', fast_bread:'true', platform:'web', sig:t.signature, token:t.value});
+                    return fetchPlaylistWithin(realFetch, master.href, 2500);
+                })();
+                const response = await stream.OpeningArchiveMaster;
                 if (!current()) return;
                 const variant = response.status === 200 && tablePickVariant(response.body, want, 0);
                 if (!variant || !/^https:\/\/[\w.-]+\.(?:cloudfront\.net|ttvnw\.net)\/[^?#\\]+\.m3u8$/.test(variant.url)) throw Error('format');
@@ -2906,7 +2921,9 @@
             const delay = Math.max(1400, Math.min(8500, 10300 - list.age));
             d.next = now + delay;
             d.timer = setTimeout(() => { if (current()) prepareOpeningArchive(stream, lane, realFetch); }, delay);
-            if (lane.roundFoundNothing || lane.mobileAd) lane.finishOpening?.();
+            // A verified, recent segment can arrive while a probe is still
+            // outstanding. The live table always gets first refusal on wake.
+            lane.finishOpening?.();
         };
         load().catch(error => {
             if (!current()) return;
@@ -2918,13 +2935,18 @@
                 return;
             }
             d.failed = true;
+            d.reason = ['archive','access','format','segments','gap'].includes(error?.message) ? error.message : 'network';
+            if (!stream.ArchiveServed && !stream.OpeningArchiveFailure) {
+                stream.OpeningArchiveFailure = true;
+                postMessage({key:'OpeningVideoPending', channel, started:stream.AdBreakStartedAt, archive:d.reason});
+            }
             vaftLog('[AD DEBUG] Recent public archive unavailable, live search continues');
         }).finally(() => { d.busy = false; });
     }
     function openingArchiveWindow(stream, lane, now) {
         const d = lane.archive;
         if (!d?.queue.length || d.generation !== lane.generation || stream.Retired || stream.OpeningVideoSent ||
-            (!lane.roundFoundNothing && !lane.mobileAd) ||
+            !stream.IsShowingAd || !lane.breakActive || lane.top !== null || lane.servedTo !== null || lane.rawServedTo !== null ||
             now >= d.expiry || now >= d.until || tableOpeningObsolete(stream, lane)) return null;
         d.base ??= lane.lastMs ?? lane.mainMs ?? 0;
         const tail = d.queue.slice(-3), first = d.base + d.queue.length - tail.length;
@@ -3079,7 +3101,8 @@
             lane.servedTo === null && lane.rawServedTo === null && !lane.lastText;
         if (cold()) prepareOpeningArchive(streamInfo, lane, realFetch);
         if (lane.coldStart && lane.top !== null) lane.finishOpening?.();
-        if (inBreak && lane.backupPolling && (!lane.backupDelivered || cold()) && lane.archiveLast == null) {
+        if (inBreak && lane.backupPolling && (!lane.backupDelivered || cold()) && lane.archiveLast == null &&
+            !(cold() && lane.archive?.queue.length && now < lane.archive.expiry)) {
             const generation = lane.generation;
             if (!lane.openingWait) {
                 lane.openingWait = new Promise(resolve => {
@@ -3425,7 +3448,10 @@
         const start = timed ? click.at : data.started;
         const old = playerBufferState.openingWatch;
         if (old && old.start === start && old.path === path && old.click === click) {
-            if (data && !old.done) Object.assign(old, {worker, data});
+            if (data && !old.done) {
+                const same = old.worker === worker && old.data?.started === data.started;
+                Object.assign(old, {worker, data:same ? {...old.data, ...data} : data});
+            }
             return;
         }
         if (old) clearTimeout(old.timer);
@@ -3447,6 +3473,10 @@
                 reason = !pending.exhausted ? 'pré-roll, recherche des secours en cours' :
                     'pré-roll, aucun secours utilisable au premier essai' +
                     (pending.mobileAd ? ', pub sur mobile_feed' : pending.adSeen ? ', pub sur un secours' : '');
+                const status = new Map([['archive','aucune archive publique correspondante'],['access','accès refusé'],
+                    ['format','format incompatible'],['segments','vidéo trop ancienne ou illisible'],['gap','coupure dans la vidéo'],
+                    ['network','réponse indisponible'],['pending','recherche en cours'],['off','non disponible sur cette piste']]);
+                if (status.has(pending.archive)) reason += ' · différé ' + status.get(pending.archive);
             } else {
                 const playlist = player.core.state?.path;
                 if (state?.props?.content?.type !== 'live' || typeof playlist !== 'string' ||
@@ -4957,12 +4987,12 @@
             const op = {operationName:'PlaybackAccessToken',
                 variables:{isLive:true,login:mobile,isVod:false,vodID:'',playerType:'mobile_feed',platform:'android'},
                 extensions:{persistedQuery:{version:1,sha256Hash:'ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9'}}};
-            const answer = await request('https://gql.twitch.tv/gql',JSON.stringify(op),prepare ? 1600 : 850);
+            const answer = await request('https://gql.twitch.tv/gql',JSON.stringify(op),1600);
             const token = JSON.parse(answer)?.data?.streamPlaybackAccessToken;
             if (!token?.value || !token.signature || JSON.parse(token.value).authorization?.forbidden) return unavailable;
             const url = new URL('https://usher.ttvnw.net/api/channel/hls/' + mobile + '.m3u8');
             url.search = new URLSearchParams({allow_source:'true',fast_bread:'true',platform:'android',sig:token.signature,token:token.value});
-            const body = await request(url.href,undefined,prepare ? 900 : 500);
+            const body = await request(url.href,undefined,1100);
             const urls = new Set();
             for (const line of body.split(/\r?\n/)) {
                 if (!line.startsWith('https://')) continue;
