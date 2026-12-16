@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.6 — 16 décembre 2026
+
+Au démarrage pendant une pub, quand un secours tarde et qu’un autre ne donne que de la publicité, le script vérifie le suivant sans attendre le plus lent. Il vérifie au maximum deux sources à la fois pour la qualité demandée. Une réponse tardive ne remplace pas le flux déjà retenu.
+
+Si un secours en basse qualité fournit la première image à la place de la HD, le premier contrôle de qualité peut commencer après deux secondes au lieu de quatre. La lecture continue pendant la vérification. Les contrôles suivants gardent leur calendrier. Si un secours s’arrête, le script redemande une liste récente aux autres au lieu de rejouer leur réponse de démarrage.
+
 ## 40.0.5 — 16 décembre 2026
 
 Quand une pub précède la première image du direct, un premier secours lent pouvait retarder tous les autres. Après 300 ms d’attente, le script peut vérifier en parallèle un deuxième flux de même résolution et de codec compatible. L’ouverture ordinaire sans pub ne lance pas cette recherche.

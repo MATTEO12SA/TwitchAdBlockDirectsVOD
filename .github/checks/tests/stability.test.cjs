@@ -966,6 +966,7 @@ test('pre-roll: a slow mobile playlist cannot block a compatible site picture or
 test('pre-roll: never accept a second source carrying an ad or lower the requested quality in a race', async () => {
     for (const mode of ['ad','low','retired','fast']) {
         const {scope,stream,lane}=engine();
+        scope.BackupPlayerTypes=['mobile_feed','site'];
         const reads=[],opens=[],timers=new Map();
         scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
         scope.clearTimeout=fn=>timers.delete(fn);
@@ -1003,6 +1004,242 @@ test('pre-roll: never accept a second source carrying an ad or lower the request
         else assert.match(result,/102\.ts/);
         assert.ok(![...timers.values()].includes(300));
     }
+});
+
+test('pre-roll: a third source can play while a slow first source is pending, with at most two reads', async () => {
+    const {scope,stream,lane}=engine();
+    const timers=new Map(),reads=[],opens=[];
+    scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
+    scope.clearTimeout=fn=>timers.delete(fn);
+    scope.openBackupSession=async (info,type)=>{
+        opens.push(type);
+        info.BackupSessionStartedAt[type]=scope.Date.now();
+        return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant('1920x1080',60,type);
+    };
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+    let late, inFlight=0, peak=0, result;
+    const pending=scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        peak=Math.max(peak,++inFlight);
+        try {
+            if(url==='mobile_feed') await new Promise(resolve=>{late=resolve;});
+            if(url==='site') return new Response(ad);
+            return new Response(playlist(url==='popout'?100:200));
+        } finally { inFlight--; }
+    }).then(text=>{result=text;});
+    await new Promise(setImmediate);
+    assert.deepEqual(reads,['mobile_feed']);
+    const second=[...timers].find(([,ms])=>ms===300)?.[0];
+    assert.ok(second);
+    timers.delete(second);
+    scope.advance(300);
+    second();
+    await new Promise(setImmediate);
+    assert.equal(lane.backup?.playerType,'popout');
+    assert.match(result,/102\.ts/);
+    assert.doesNotMatch(result,/ad\.ts/);
+    assert.equal(peak,2);
+    late();
+    await pending;
+    await new Promise(setImmediate);
+    assert.deepEqual(reads,['mobile_feed','site','popout']);
+    assert.deepEqual(opens,reads);
+    assert.equal(lane.top,102);
+    assert.equal(lane.backup.playerType,'popout');
+    assert.deepEqual([...timers.values()],[1000]);
+});
+
+test('pre-roll: a dated first source is ready before a later unresponsive probe', async () => {
+    const {scope,stream,lane}=engine();
+    const timers=new Map(),reads=[];
+    scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
+    scope.clearTimeout=fn=>timers.delete(fn);
+    scope.openBackupSession=async (info,type)=>{
+        info.BackupSessionStartedAt[type]=scope.Date.now();
+        return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant('1920x1080',60,type);
+    };
+    const ad=sessionList(100,20,2).replaceAll(',live\n',',Amazon|fixture\n').replaceAll('/live-','/ad-')+adTag;
+    let mobile, popout, result;
+    const pending=scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if(url==='mobile_feed') return new Promise(r=>{mobile=r;});
+        if(url==='site') return new Response(ad);
+        return new Promise(r=>{popout=r;});
+    }).then(text=>{result=text;});
+    await new Promise(setImmediate);
+    const second=[...timers].find(([,ms])=>ms===300)?.[0];
+    assert.ok(second);
+    timers.delete(second);
+    scope.advance(300);
+    second();
+    await new Promise(setImmediate);
+    assert.deepEqual(reads,['mobile_feed','site','popout']);
+    scope.advance(40);
+    mobile(new Response(sessionList(800,18,5)));
+    await new Promise(setImmediate);
+    assert.equal(lane.backup?.playerType,'mobile_feed');
+    assert.match(result,/live-21\.ts/);
+    assert.doesNotMatch(result,/ad-20\.ts/);
+    popout(new Response(playlist(400)));
+    await pending;
+    await new Promise(setImmediate);
+    assert.equal(lane.backup.playerType,'mobile_feed');
+    assert.equal(stream.TableBackupNumbers,2);
+    assert.deepEqual([...timers.values()],[1000]);
+});
+
+test('pre-roll: rejected and missing masters cost one opening per type per round', async () => {
+    const {scope,stream,lane}=engine();
+    const calls=[];
+    scope.setTimeout=()=>{};
+    scope.openBackupSession=async (info,type)=>{
+        calls.push(type);
+        if(type==='site') return null;
+        if(type!=='autoplay') throw Error('network');
+        info.BackupSessionStartedAt[type]=scope.Date.now();
+        return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant('640x360',30,type);
+    };
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+    const text=await scope.processPlaylist(media,ad,async ()=>new Response(playlist(100)));
+    assert.match(text,/102\.ts/);
+    assert.deepEqual(calls,[...scope.BackupPlayerTypes,'autoplay']);
+    assert.equal(lane.backup.playerType,'autoplay');
+    assert.equal(stream.TableBackupNumbers,3);
+});
+
+test('pre-roll: the first mobile master offering only 720p does not displace a pending 1080p site', async () => {
+    const {scope,stream,lane}=engine();
+    const timers=new Map(),reads=[];
+    scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
+    scope.clearTimeout=fn=>timers.delete(fn);
+    let mobile,site;
+    scope.openBackupSession=async (info,type)=>{
+        if(type==='mobile_feed') await new Promise(resolve=>{mobile=resolve;});
+        info.BackupSessionStartedAt[type]=scope.Date.now();
+        return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant(type==='mobile_feed'?'1280x720':'1920x1080',60,type);
+    };
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+    const pending=scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if(url==='site') await new Promise(resolve=>{site=resolve;});
+        return new Response(playlist(100));
+    });
+    await new Promise(setImmediate);
+    const timer=[...timers].find(([,ms])=>ms===300)?.[0];
+    assert.ok(timer);
+    timers.delete(timer);
+    scope.advance(300);
+    timer();
+    await new Promise(setImmediate);
+    scope.advance(40);
+    mobile();
+    await new Promise(setImmediate);
+    assert.deepEqual(reads,['site']);
+    scope.advance(40);
+    site();
+    assert.match(await pending,/102\.ts/);
+    assert.equal(lane.backup.resolution,'1920x1080');
+    assert.equal(stream.ActiveBackupPlayerType,'site');
+});
+
+test('pre-roll: a later failure rechecks the other sessions instead of replaying their opening ads', async () => {
+    const {scope,stream,lane}=engine();
+    const timers=new Map(),reads=[];
+    scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
+    scope.clearTimeout=fn=>timers.delete(fn);
+    let mobile, playing=false;
+    scope.openBackupSession=async (info,type)=>{
+        if(type==='mobile_feed') await new Promise(resolve=>{mobile=resolve;});
+        info.BackupSessionStartedAt[type]=scope.Date.now();
+        return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant(type==='mobile_feed'?'1280x720':'1920x1080',60,type);
+    };
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+    const pending=scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        const clean=playing ? url==='popout' : url==='mobile_feed';
+        return new Response(clean?playlist(playing?102:100):ad);
+    });
+    const runTimer=async (delay,elapsed)=>{
+        const timer=[...timers].find(([,ms])=>ms===delay)?.[0];
+        assert.ok(timer);
+        timers.delete(timer);
+        scope.advance(elapsed);
+        timer();
+        await new Promise(setImmediate);
+    };
+    await new Promise(setImmediate);
+    await runTimer(300,300);
+    assert.deepEqual(reads,['site','popout','mobile_web','embed']);
+    scope.advance(40);
+    mobile();
+    assert.match(await pending,/102\.ts/);
+    playing=true;
+    await runTimer(1000,5000);
+    assert.deepEqual(reads.slice(-3),['mobile_feed','site','popout']);
+    assert.equal(lane.backup?.playerType,'popout');
+    assert.equal(stream.ActiveBackupPlayerType,'popout');
+    assert.equal(lane.top,104);
+});
+
+test('pre-roll: the extra HD check cannot delay the site coming back at 7 s', async () => {
+    const {scope,stream,lane,low}=autoplayFixture();
+    const started=scope.Date.now(),calls=[];
+    low.openedLow=true;
+    low.checkAfter=started+4000;
+    const read=async url=>{
+        const elapsed=scope.Date.now()-started;
+        calls.push([elapsed,url]);
+        return new Response(playlist(41)+(url==='site'&&elapsed>=7000?'':commercial));
+    };
+    for(let i=1;i<=8;i++){
+        scope.advance(1000);
+        if(i>=2) await scope.tableCheckQuality(stream,lane,low,read);
+    }
+    assert.deepEqual(calls,[[2000,'mobile_feed'],[4000,'mobile_feed'],[8000,'site']]);
+    assert.equal(lane.backup.playerType,'site');
+    assert.equal(lane.backup.resolution,'1920x1080');
+});
+
+test('pre-roll: forward each ad response once, play the low fallback, then check HD at 2 s without blocking it', async () => {
+    const {scope,stream,lane}=engine();
+    const timers=new Map(),reads=[];
+    scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
+    scope.clearTimeout=fn=>timers.delete(fn);
+    scope.openBackupSession=async (info,type)=>{
+        info.BackupSessionStartedAt[type]=scope.Date.now();
+        return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant(type==='autoplay'?'640x360':'1920x1080',60,type);
+    };
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+    let release;
+    const result=await scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if(url==='autoplay') return new Response(playlist(100));
+        if(url==='mobile_feed'&&lane.servedTo!==null) return new Promise(r=>{release=r;});
+        return new Response(ad);
+    });
+    assert.match(result,/102\.ts/);
+    assert.doesNotMatch(result,/ad\.ts/);
+    assert.deepEqual(reads,[...scope.BackupPlayerTypes,'autoplay']);
+    const tick=async ()=>{
+        const timer=[...timers].find(([,ms])=>ms===1000)?.[0];
+        assert.ok(timer);
+        timers.delete(timer);
+        scope.advance(1000);
+        timer();
+        await new Promise(setImmediate);
+    };
+    await tick();
+    assert.equal(release,undefined);
+    await tick();
+    assert.equal(typeof release,'function');
+    await tick();
+    assert.equal(lane.backup.playerType,'autoplay');
+    assert.deepEqual(reads.slice(-4),['autoplay','autoplay','mobile_feed','autoplay']);
+    release(new Response(playlist(101)));
+    await new Promise(setImmediate);
+    assert.equal(lane.backup.playerType,'mobile_feed');
+    assert.equal(lane.top,103);
+    assert.equal(stream.QualityCheck,false);
 });
 
 for (const mode of ['timeout', 'retire', 'end']) {
