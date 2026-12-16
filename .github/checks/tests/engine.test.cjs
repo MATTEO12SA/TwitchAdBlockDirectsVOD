@@ -237,10 +237,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      windows without advancing the content clock. Never deliver an empty list.
 //  47. 40.0.14: prefer an available live source, release an already verified
 //      archive when probes stall, share the master and report missing fallback.
+//  48. 40.0.15: release the first real post-ad segment at startup. Share
+//      in-flight media reads, with independent sequence alignment for each quality.
+//      Cache only constant worker code and use named options for player recovery.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'bc339c3fa19945a458383ea737a0548caa9f96f9acdfc839e19ace28f8772a33');
+        'bee559c6ce8cdf96e514b5127499bf432d6c66335a52a51300c6278ea538ff50');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -398,7 +401,7 @@ test('late start: an unhooked live worker gets one player reload, then one guard
     late.state.now += 1500; late.check(stranger);
     assert.equal(late.events.length, 2);
     assert.match(late.events[0], /^warn: Le script a démarré après le lecteur/);
-    assert.equal(late.events[1], 'player-reload false,true,worker-recovery');
+    assert.equal(late.events[1], 'player-reload worker-recovery');
     late.state.now += 6000; late.check(stranger);
     assert.match(late.events[2], /^warn: .*rechargement de la page$/);
     assert.equal(late.events[3], 'page-reload');
@@ -412,7 +415,7 @@ test('late start: an unhooked live worker gets one player reload, then one guard
     assert.deepEqual(offline.events, [], 'nothing while offline');
     offline.state.offline = false;
     offline.check(w4);
-    assert.equal(offline.events.at(-1), 'player-reload false,true,worker-recovery');
+    assert.equal(offline.events.at(-1), 'player-reload worker-recovery');
     offline.state.now += 6000; offline.state.offline = true; offline.check(w4); offline.check(w4);
     assert.ok(!offline.events.some(e => e === 'page-reload' || /Recharge la page pour l'activer/.test(e)), 'the page reload is not given up offline: ' + offline.events.join(' | '));
     offline.state.offline = false; offline.check(w4);
@@ -506,7 +509,7 @@ test('dead player: error screen or empty video after our reload gets an error-re
         t.check(); t.clock.now += 1500; t.check();
         assert.deepEqual(t.reloads(), []);
         t.clock.now += 600; t.check();
-        assert.deepEqual(t.reloads(), ['reload false,true,error-recovery']);
+        assert.deepEqual(t.reloads(), ['reload error-recovery']);
         assert.ok(t.events.some(e => /^warn: Le lecteur est bloqué \(erreur [24]000\)/.test(e)));
     }
 
@@ -528,7 +531,7 @@ test('dead player: error screen or empty video after our reload gets an error-re
     for (let s = 0; s < 14; s++) { empty.clock.now += 1000; empty.check(); }
     assert.deepEqual(empty.reloads(), []);
     empty.clock.now += 1500; empty.check();
-    assert.deepEqual(empty.reloads(), ['reload false,true,error-recovery']);
+    assert.deepEqual(empty.reloads(), ['reload error-recovery']);
     // A loading video (data on the way) is not dead, and nor is an idle player in a hidden tab when Twitch sees it hidden.
     // A video the user paused (pause right after their input) can hold no data either: never reloaded.
     const paused = make(); paused.ourReload(); paused.video.readyState = 0; paused.video.buffered = { length: 0 }; paused.playerBufferState.userPausedByInput = true;

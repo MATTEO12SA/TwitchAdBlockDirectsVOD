@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.15 — en test le 16 décembre 2026
+
+Twitch peut envoyer la fin d’une pub et le début du direct ensemble. Dans ce cas, le lecteur peut prendre le premier morceau du direct sans attendre un autre flux. Une image située avant la pub ne doit pas arrêter la recherche. Si le lecteur commence déjà sur le direct de la chaîne, la fin de la pub ne force plus de rechargement pendant le décodage de cette première image.
+
+Quand deux qualités demandent simultanément le même fichier de secours, elles partagent le téléchargement. Chacune garde ses propres repères de lecture. Le script réutilise aussi les fonctions communes du lecteur lors d’un changement de chaîne.
+
 ## 40.0.14 — 16 décembre 2026
 
 Cette version réunit les améliorations testées dans les versions 40.0.11 à 40.0.13 ci-dessous. Lors de la mise à jour depuis la 40.0.10, Violentmonkey peut demander une confirmation pour les nouvelles autorisations du flux mobile.

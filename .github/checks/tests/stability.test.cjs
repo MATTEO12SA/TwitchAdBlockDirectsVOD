@@ -7,6 +7,8 @@ const { legacySource } = require('./helpers.cjs');
 
 const source = [...legacySource.matchAll(/^    (?:async )?function \w+\([^\n]*\) \{\n[\s\S]*?^    \}$/gm)]
     .map(m => m[0]).join('\n');
+// Compile once per script under test. Each case still gets its own fresh global state.
+const script = new vm.Script(source + '\ndeclareOptions(globalThis);');
 const media = 'https://fixture.invalid/live.m3u8?version=1';
 const master = 'https://fixture.invalid/api/channel/hls/test.m3u8?token=test';
 const variant = (resolution, fps, url) => '#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=' +
@@ -20,7 +22,7 @@ function engine() {
     const scope = vm.createContext({ Date: Clock, Blob, Request, Headers, Response, URL, AbortController, atob,
         setTimeout, clearTimeout, postMessage: m => messages.push(m), messages,
         location: { href: 'https://www.twitch.tv/test' } });
-    vm.runInContext(source + '\ndeclareOptions(globalThis);', scope);
+    script.runInContext(scope);
     scope.WarmBackupTypes = [];
     scope.vaftLog = () => {};
     scope.postTwitchWorkerMessage = () => {};
@@ -249,6 +251,21 @@ test('prefer 720p30 over 360p60 for a 1080p60 player, fps still breaks ties', ()
 });
 
 // 39.1.1: end-of-break races and enhanced-only players.
+test('a session ending during JSON decoding cannot start the master either',async()=>{
+    const {scope,stream}=engine();
+    let release,reads=0;
+    scope.getAccessToken=async()=>({status:200,json:()=>new Promise(r=>{release=r;})});
+    const pending=scope.openBackupSession(stream,'site',async()=>{
+        reads++;
+        return new Response('#EXTM3U\n'+variant('1920x1080',60,media));
+    });
+    await new Promise(setImmediate);
+    scope.tableBreakEnded(stream,scope.Date.now());
+    release({streamPlaybackAccessToken:{value:'sample',signature:'sample'}});
+    assert.equal(await pending,null);
+    assert.equal(reads,0);
+});
+
 test('a late token must not start a master request after the session is discarded', async () => {
     const { scope, stream } = engine();
     let release, reads = 0;
@@ -1132,6 +1149,135 @@ function fastOpening() {
     };
     return {...ctx,small,ad,opens,reads,poll,timers};
 }
+
+test('opening edge: Twitch already supplied the first live segment after the ad in its very first response', async () => {
+    const {scope,ad,lane,opens,reads}=fastOpening();
+    // An ad marker can outlive the ad file. No earlier request established a cold start.
+    const mixed=ad+'#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:101\n'+
+        '#EXTINF:2,live\nhttps://fixture.invalid/live-101.ts\n';
+    let first;
+    scope.processPlaylist(media,mixed,async url=>{
+        reads.push(url);
+        return new Promise(()=>{});
+    }).then(text=>{ first=text; });
+    await new Promise(setImmediate);
+    assert.ok(first,'a live tail on the page must not wait for a backup or timer');
+    assert.match(first,/live-101\.ts/);
+    assert.doesNotMatch(first,/ad\.ts|stitched-ad|Amazon|CUE-OUT/);
+    assert.equal(lane.servedFrom,lane.servedTo);
+    assert.deepEqual(opens,[]);
+    assert.deepEqual(reads,[]);
+    const more=await scope.processPlaylist(media,mixed+'#EXTINF:2,live\nhttps://fixture.invalid/live-102.ts\n',async()=>{ throw Error('unexpected'); });
+    assert.match(more,/live-102\.ts/);
+    assert.doesNotMatch(more,/ad\.ts/);
+    assert.ok(!scope.messages.some(m=>m.key==='ReloadPlayer'),'do not reload a player still decoding its first native segment');
+});
+
+test('opening edge: a backup returning live after the ad can win even if an earlier HD request is stuck', async () => {
+    const {scope,ad,reads,poll}=fastOpening();
+    const tail=ad+'#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:101\n'+
+        '#EXTINF:2,live\nhttps://fixture.invalid/tail-101.ts\n';
+    let first,release;
+    scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if(url==='mobile_feed')return new Promise(r=>{release=r;});
+        return new Response(url==='site'?tail:ad);
+    }).then(text=>{first=text;});
+    await new Promise(setImmediate);
+    await poll(300);
+    assert.ok(first,'a returning live tail must beat the pending first request');
+    assert.match(first,/tail-101\.ts/);
+    assert.doesNotMatch(first,/ad\.ts|stitched-ad|Amazon/);
+    assert.equal(reads.filter(r=>r==='site').length,1);
+    release(new Response(ad));
+    await new Promise(setImmediate);
+});
+
+test('opening edge: video BEFORE a commercial must not end the search for the real live edge',async()=>{
+    const {scope,ad,reads,poll}=fastOpening();
+    const past=playlist(98,2)+adTag+commercial;
+    let first,release;
+    scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if(url==='mobile_feed')return new Promise(r=>{release=r;});
+        return new Response(url==='site'?past:url==='popout'?playlist(100):ad);
+    }).then(text=>{first=text;});
+    await new Promise(setImmediate);
+    await poll(300);
+    assert.ok(first,'the next source should win before a slow request');
+    assert.match(first,/102\.ts/);
+    assert.doesNotMatch(first,/ad\.ts|98\.ts|99\.ts/);
+    release(new Response(ad));
+    await new Promise(setImmediate);
+});
+
+test('opening edge: two quality requests sharing one fallback URL need one download and independent timelines',async()=>{
+    const {scope,stream,lane,ad,reads}=fastOpening();
+    const hd='https://fixture.invalid/hd.m3u8';
+    scope.StreamInfosByUrl[hd]=stream;
+    stream.Urls[hd]={...stream.Urls[media],Resolution:'1280x720',Url:hd};
+    const other=scope.tableLane(stream,hd);
+    scope.PreferLowQualityBackup=false;
+    const replies=[];
+    const get=async url=>{
+        reads.push(url);
+        return new Promise(r=>replies.push(r));
+    };
+    const x=scope.processPlaylist(media,ad,get);
+    const y=scope.processPlaylist(hd,ad,get);
+    await new Promise(setImmediate);
+    assert.deepEqual(reads,['mobile_feed']);
+    replies[0](new Response(playlist(100)));
+    // Both must finish in this turn. A broken timer path must fail here
+    // instead of waiting forever on our intentionally stopped test clock.
+    await new Promise(setImmediate);
+    assert.ok(lane.rows.size && other.rows.size,'both qualities should have consumed the same response');
+    await Promise.all([x,y]);
+    assert.notEqual(lane.rows.get(100).backup,other.rows.get(100).backup);
+    assert.equal(stream.BackupReads.size,0);
+});
+
+test('opening edge: an in-flight read expires, fails or crosses a break without contaminating its replacement',async()=>{
+    const {scope,stream,reads}=fastOpening();
+    const replies=[];
+    const get=url=>{reads.push(url);return new Promise((ok,no)=>replies.push({ok,no}));};
+    const read=()=>scope.tableReadBackup(stream,get,'one',4000);
+    const stale=read();
+    scope.advance(501);
+    const fresh=read();
+    assert.equal(reads.length,2);
+    replies[0].ok(new Response('old'));
+    assert.equal((await stale).body,'old');
+    const other=read();
+    assert.equal(reads.length,2);
+    replies[1].no(new Error('offline'));
+    await Promise.all([assert.rejects(fresh),assert.rejects(other)]);
+    assert.equal(stream.BackupReads.size,0);
+    const previous=read();
+    scope.tableBreakStarted(stream,adTag,scope.Date.now());
+    const next=read();
+    assert.equal(reads.length,4);
+    replies[2].ok(new Response('previous'));
+    replies[3].ok(new Response('next'));
+    assert.deepEqual((await Promise.all([previous,next])).map(r=>r.body),['previous','next']);
+    assert.equal(stream.BackupReads.size,0);
+});
+
+test('opening edge: do not start a second mobile read on a master replaced before the retry',async()=>{
+    const {scope,stream,ad,small,poll,reads}=fastOpening();
+    let finish;
+    const pending=scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if(url==='mobile_feed'||url===small||url==='autoplay')return new Response(ad);
+        return new Promise(r=>{finish=r;});
+    });
+    await new Promise(setImmediate);
+    stream.BackupEncodingsM3U8Cache.mobile_feed='replacement';
+    await poll(1000);
+    assert.equal(reads.filter(r=>r==='mobile_feed').length,1,'avoid even requesting stale video');
+    finish(new Response(playlist(100)));
+    assert.match(await pending,/102\.ts/);
+});
 
 test('a mobile-only 360p starts before an unresponsive site and warms the HD session',async()=>{
     const {scope,stream,lane,ad,opens,reads}=fastOpening();
@@ -2114,9 +2260,9 @@ test('a live command completing after a navigation cannot play, seek or reload a
     scope.skipRepairOffline=()=>false;
     for(const type of ['vod','archive','highlight']){
         scope.getPlayerAndState=()=>({state:{props:{content:{type}}},player:{isPaused:()=>assert.fail('stale live operation')}});
-        scope.doTwitchPlayerTask(true,false);
-        scope.doTwitchPlayerTask(false,true,'post-ad');
-        scope.doTwitchPlayerTask(false,true,'early');
+        scope.doTwitchPlayerTask('resume');
+        scope.doTwitchPlayerTask('post-ad');
+        scope.doTwitchPlayerTask('early');
     }
 });
 

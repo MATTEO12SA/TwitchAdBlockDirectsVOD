@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.14
+// @version      40.0.15
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.14';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.15';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -365,6 +365,7 @@
         const chain = inspectWorkerChain(originalWorker) || [];
         const reinsert = chain.filter(({ text }) => workerStringReinsert.some(x => text.includes(x))).map(({ proto }) => proto);
         const cleanWorker = getCleanWorker(chain) || originalWorker;
+        let helpers;
         const newWorker = class Worker extends cleanWorker {
             constructor(twitchBlobUrl, options) {
                 let isTwitchWorker = false;
@@ -393,66 +394,27 @@
                 // hookWorkerFetch twice and double-process every m3u8 response.
                 // Reuse it as-is, but still register below so its messages are heard.
                 const alreadyHooked = prefetchedWorkerJs.includes('hookWorkerFetch');
-                const newBlobStr = `
+                // The helper functions are constant for this page. Each worker
+                // still gets its own Twitch code, options and connection state.
+                if (!alreadyHooked && !helpers) helpers = [
+                    vaftLog, hasAdTags, removeClientAdSlotMarkers, reportUnmarkedAdSegments,
+                    planUntrackedAdReload, nextVodWindow, stripVodAds, untrackedPlaylist,
+                    getMatchedAdSignifiers, videoCodecFamily, sendPlaylistState, tableParse, tableLane,
+                    tablePrune, tableInBreak, tableAbsorb, tableReach, tableAbsorbBlanks,
+                    tableMainNumbers, tableAlignByDate, tableObserve, tableServe, tablePickVariant,
+                    tableReadBackup, openBackupSession, tableBackupTypes, tableRaceOpening,
+                    tableOpenBackup, tableMoveToAvc, tableOpeningObsolete, tableFindOpeningAvc,
+                    tableWantsBackup, tableCheckQuality, tableBackupHasAd, tablePollBackup,
+                    tableBreakStarted, tableBreakEnded, tableLogBlank, tableStripped,
+                    tableWaitingPlaylist, archiveTail, prepareOpeningArchive, openingArchiveWindow,
+                    serveLiveTable, checkSilentBreak, processPlaylist, hookWorkerFetch, declareOptions,
+                    getAccessToken, backupMasterUrl, keepBackupsReady, gqlRequest, workerRequest,
+                    parseAttributes, fetchPlaylistWithin, getServerTimeFromM3u8,
+                    replaceServerTimeInM3u8, retireStream, pruneStreamInfos, createStreamInfo,
+                ].join('\n');
+                const newBlobStr = alreadyHooked ? null : `
                     const pendingFetchRequests = new Map();
-                    ${vaftLog.toString()}
-                    ${hasAdTags.toString()}
-                    ${removeClientAdSlotMarkers.toString()}
-                    ${reportUnmarkedAdSegments.toString()}
-                    ${planUntrackedAdReload.toString()}
-                    ${nextVodWindow.toString()}
-                    ${stripVodAds.toString()}
-                    ${untrackedPlaylist.toString()}
-                    ${getMatchedAdSignifiers.toString()}
-                    ${videoCodecFamily.toString()}
-                    ${sendPlaylistState.toString()}
-                    ${tableParse.toString()}
-                    ${tableLane.toString()}
-                    ${tablePrune.toString()}
-                    ${tableInBreak.toString()}
-                    ${tableAbsorb.toString()}
-                    ${tableReach.toString()}
-                    ${tableAbsorbBlanks.toString()}
-                    ${tableMainNumbers.toString()}
-                    ${tableAlignByDate.toString()}
-                    ${tableObserve.toString()}
-                    ${tableServe.toString()}
-                    ${tablePickVariant.toString()}
-                    ${openBackupSession.toString()}
-                    ${tableBackupTypes.toString()}
-                    ${tableOpenBackup.toString()}
-                    ${tableMoveToAvc.toString()}
-                    ${tableOpeningObsolete.toString()}
-                    ${tableFindOpeningAvc.toString()}
-                    ${tableWantsBackup.toString()}
-                    ${tableCheckQuality.toString()}
-                    ${tableBackupHasAd.toString()}
-                    ${tablePollBackup.toString()}
-                    ${tableBreakStarted.toString()}
-                    ${tableBreakEnded.toString()}
-                    ${tableLogBlank.toString()}
-                    ${tableStripped.toString()}
-                    ${tableWaitingPlaylist.toString()}
-                    ${archiveTail.toString()}
-                    ${prepareOpeningArchive.toString()}
-                    ${openingArchiveWindow.toString()}
-                    ${serveLiveTable.toString()}
-                    ${checkSilentBreak.toString()}
-                    ${processPlaylist.toString()}
-                    ${hookWorkerFetch.toString()}
-                    ${declareOptions.toString()}
-                    ${getAccessToken.toString()}
-                    ${backupMasterUrl.toString()}
-                    ${keepBackupsReady.toString()}
-                    ${gqlRequest.toString()}
-                    ${workerRequest.toString()}
-                    ${parseAttributes.toString()}
-                    ${fetchPlaylistWithin.toString()}
-                    ${getServerTimeFromM3u8.toString()}
-                    ${replaceServerTimeInM3u8.toString()}
-                    ${retireStream.toString()}
-                    ${pruneStreamInfos.toString()}
-                    ${createStreamInfo.toString()}
+                    ${helpers}
                     const workerString = ${JSON.stringify(prefetchedWorkerJs)};
                     declareOptions(self);
                     vaftLog.debug = ${vaftLog.debug === true};
@@ -602,7 +564,7 @@
                         // MATTEO12SA: the worker's clue goes to the missed-ad alarm, which writes the whole report.
                         window.dispatchEvent(new CustomEvent('matteo12sa-missed-ad', { detail: String(e.data.clue) }));
                     } else if (e.data.key == 'PauseResumePlayer') {
-                        doTwitchPlayerTask(true, false);
+                        doTwitchPlayerTask('resume');
                     } else if (e.data.key == 'ReloadPlayer') {
                         // The first normal poll after a silent restart can finally send
                         // post-ad. The new instance may still have no latency estimate.
@@ -636,14 +598,14 @@
                                             const raw = getPlayerAndState()?.player?.getLiveLatency?.();
                                             if (typeof raw === 'number') latency = raw;
                                         } catch {}
-                                        if (Number.isFinite(latency) && latency >= 0 && latency < 3600) doTwitchPlayerTask(false, true, 'post-ad', gap.moved, keepPlace, undefined, true);
+                                        if (Number.isFinite(latency) && latency >= 0 && latency < 3600) doTwitchPlayerTask('post-ad', {afterHoleJump:gap.moved, keepPlace, noBlindReload:true});
                                         return;
                                     }
                                     if (video.seeking || video.currentTime !== time) {
                                         if (again) check(video.currentTime, false);
                                         return;
                                     }
-                                    doTwitchPlayerTask(false, true, 'post-ad', gap.moved, keepPlace);
+                                    doTwitchPlayerTask('post-ad', {afterHoleJump:gap.moved, keepPlace});
                                 }, PlayerBufferingDelay * 2);
                                 check(gap.time, true);
                                 return;
@@ -660,11 +622,11 @@
                                 setTimeout(() => {
                                     if (!ownsPlayer() || location.pathname !== path || playerBufferState.lastUserInputAt !== input ||
                                         playerBufferState.lastReloadAt !== reload || playerBufferState.inAdBreak) return;
-                                    doTwitchPlayerTask(false, true, 'post-ad', true, keepPlace);
+                                    doTwitchPlayerTask('post-ad', {afterHoleJump:true, keepPlace});
                                 }, wait);
                                 return;
                             }
-                            doTwitchPlayerTask(false, true, e.data.kind, movedInBreak, e.data.keepPlace === true);
+                            doTwitchPlayerTask(e.data.kind, {afterHoleJump:movedInBreak, keepPlace:e.data.keepPlace === true});
                         }
                     }
                 });
@@ -709,7 +671,7 @@
                         workerCrashReloads.push(crashNow);
                         vaftLog('[AD DEBUG] IVS WASM worker crashed: ' + errorText + ' — triggering hard reload to recover');
                         vaftLog('Le lecteur vidéo a planté, rechargement automatique', 'warn');
-                        try { doTwitchPlayerTask(false, true, 'early', false, false, 'erreur du moteur vidéo'); } catch (err) {
+                        try { doTwitchPlayerTask('early', {reason:'erreur du moteur vidéo'}); } catch (err) {
                             vaftLog('[AD DEBUG] Worker crash recovery failed: ' + err.message);
                         }
                     };
@@ -1651,7 +1613,7 @@
     // MATTEO12SA 40.0.0: a backup numbered otherwise than the page (by its own session, or the page by its own) is moved
     // onto the page's numbers by the dates of its segments: the same moment has the same date in every session (as
     // 38.1.0's renumbering, from Helli24 and xBandaku, MIT). False when no date matches: the backup is not used.
-    function tableAlignByDate(lane, parsed) {
+    function tableAlignByDate(lane, parsed, probeOnly = false) {
         if (!parsed.sessionNumbers && !lane.sessionNumbers && !lane.numberShift) return true;
         const dates = [];
         // MATTEO12SA 40.0.0: no live segment on the page yet. Only a matching backup may anchor this lane.
@@ -1682,6 +1644,7 @@
         }
         if (!numbered) return true;
         if (shift === null) return false;
+        if (probeOnly) return true;
         if (opening) {
             // A longer backup may start before the first position of this session. Keep the overlap and its future.
             lane.low = opening.mediaSequence;
@@ -1986,47 +1949,48 @@
         }
         return best;
     }
-    // A backup session of its own (token and usher master), kept in the stream's cache.
+    // Twitch may map two player qualities to the very same fallback.
+    // Share only the pending bytes, never the per-quality timeline or a completed answer.
+    function tableReadBackup(stream, realFetch, url, ms) {
+        const reads = stream.BackupReads ??= new Map();
+        const old = reads.get(url), now = Date.now();
+        if (old && old.ms === ms && now - old.at < 250) return old.pending;
+        const pending = fetchPlaylistWithin(realFetch, url, ms).finally(() => {
+            if (reads.get(url)?.pending === pending) reads.delete(url);
+        });
+        reads.set(url, {pending, ms, at:now});
+        return pending;
+    }
     async function openBackupSession(streamInfo, playerType, realFetch) {
-        // Warm-up and the first ad poll share one request per stream and type.
         const opening = streamInfo.BackupOpening;
-        const current = () => !streamInfo.Retired && opening.get(playerType) === request;
         if (opening.has(playerType)) return opening.get(playerType);
+        const current = () => !streamInfo.Retired && opening.get(playerType) === request;
+        const valid = text => text?.trimStart().startsWith('#EXTM3U') && /^#EXT-X-STREAM-INF:/m.test(text);
         const load = async () => {
+            let master;
             if (playerType === 'mobile_feed' && typeof MobileManager !== 'undefined' && MobileManager) {
                 try {
-                    // The click can have a mobile master already in flight.
-                    // Give its two requests room to complete while other sources race.
                     const answer = await workerRequest({mobile:streamInfo.ChannelName}, 2850);
-                    if (!current()) return null;
-                    if (answer.ok) {
-                        const master = await answer.text();
-                        if (!current()) return null;
-                        if (master.trimStart().startsWith('#EXTM3U') && /^#EXT-X-STREAM-INF:/m.test(master)) {
-                            if (ManagedMedia.size > 64) ManagedMedia.clear();
-                            for (const raw of master.split(/\r?\n/)) {
-                                if (raw.startsWith('https://')) ManagedMedia.set(raw.trim(), streamInfo.ChannelName);
-                            }
-                            delete streamInfo.BackupSessionAdSince[playerType];
-                            streamInfo.BackupEncodingsM3U8Cache[playerType] = master;
-                            streamInfo.BackupSessionStartedAt[playerType] = Date.now();
-                            return master;
-                        }
-                    }
+                    if (answer.ok && current()) master = await answer.text();
                 } catch {}
                 if (!current()) return null;
             }
-            const response = await getAccessToken(streamInfo.ChannelName, playerType);
-            if (response.status !== 200 || streamInfo.Retired) return null;
-            const json = await response.json();
-            const spat = json?.data?.streamPlaybackAccessToken || json?.streamPlaybackAccessToken;
-            if (!spat?.value || !spat.signature) return null;
-            // MATTEO12SA 39.1.1: the ad can end while the token or its JSON body is still in flight.
-            if (!current()) return null;// session discarded before master
-            const masterResponse = await fetchPlaylistWithin(realFetch, backupMasterUrl(streamInfo, spat), 5000);
-            if (masterResponse.status !== 200) return null;
-            const master = masterResponse.body;
-            if (!current() || !master.trimStart().startsWith('#EXTM3U') || !/^#EXT-X-STREAM-INF:/m.test(master)) return null;
+            if (valid(master)) {
+                if (ManagedMedia.size > 64) ManagedMedia.clear();
+                for (const raw of master.split(/\r?\n/)) {
+                    if (raw.startsWith('https://')) ManagedMedia.set(raw.trim(), streamInfo.ChannelName);
+                }
+            } else {
+                const response = await getAccessToken(streamInfo.ChannelName, playerType);
+                if (response.status !== 200 || !current()) return null;
+                const json = await response.json();
+                const spat = json?.data?.streamPlaybackAccessToken || json?.streamPlaybackAccessToken;
+                if (!spat?.value || !spat.signature) return null;
+                if (!current()) return null;// session discarded before master
+                const list = await fetchPlaylistWithin(realFetch, backupMasterUrl(streamInfo, spat), 5000);
+                if (!current() || list.status !== 200 || !valid(list.body)) return null;
+                master = list.body;
+            }
             delete streamInfo.BackupSessionAdSince[playerType];
             streamInfo.BackupEncodingsM3U8Cache[playerType] = master;
             streamInfo.BackupSessionStartedAt[playerType] = Date.now();
@@ -2078,6 +2042,168 @@
         }
         if (report?.length) vaftLog('[AD DEBUG] Backups kept ready (token and master, playlist not read): ' + report.join('; '));
     }
+    // Race only during an empty pre-roll. The caller owns the choice and the polling loop.
+    async function tableRaceOpening(streamInfo, lane, realFetch, {want, types, active, preferHigher}) {
+        const reads = lane.openingReads = new Map();
+        const regularCount = types.length - (PreferLowQualityBackup ? 1 : 0);
+        let finished = false, cursor = 0, pending = 0;
+        const deadlines = new Set();
+        const within = async (promise, ms, fallback) => {
+            let timer, expire;
+            const deadline = new Promise(resolve => {
+                expire = () => resolve(fallback);
+                timer = setTimeout(expire, ms);
+            });
+            deadlines.add(expire);
+            try { return await (promise ? Promise.race([promise, deadline]) : deadline); }
+            finally { clearTimeout(timer); deadlines.delete(expire); }
+        };
+        // A slow token/master may still populate the shared cache later.
+        // Let the slot try another type without starting a second request.
+        const open = async playerType => {
+            let master;
+            const budget = playerType === 'mobile_feed' && firstMobile && MobileManager ? 2900 : 1500;
+            try { master = await within(openBackupSession(streamInfo, playerType, realFetch), budget, null); }
+            catch { master = null; }
+            if (!master && !finished && active()) lane.backupTried.add(playerType);
+            return master;
+        };
+        const current = () => !finished && active() && !tableOpeningObsolete(streamInfo, lane);
+        const aligned = parsed => !parsed.sessionNumbers || tableAlignByDate(lane, parsed, true);
+        // Keep each candidate's parse local to the quality that will use it.
+        // A dry timing check must never shift its numbers before the real alignment.
+        const inspect = async (playerType, master, variant, ms, repeat = false) => {
+            if (master) (streamInfo.TableSpent ??= new Set()).add(playerType);
+            const read = tableReadBackup(streamInfo, realFetch, variant.url, ms)
+                .then(r => r.status === 200 ? {status:200, parsed:tableParse(r.body)} : r)
+                .catch(() => ({status:0}));
+            // A speculative second look must not replace the first result
+            // with a pending promise when all the other candidates finish.
+            if (master && !repeat) reads.set(playerType, {master, variant, read, want});
+            const {parsed} = await read;
+            if (!current() || !parsed?.ok || parsed.ended || parsed.unnumberedLive ||
+                (master && streamInfo.BackupEncodingsM3U8Cache[playerType] !== master)) return null;
+            if (!parsed.lastLive) {
+                if (!repeat && playerType === 'mobile_feed' && parsed.hasAdSegment) {
+                    if (mobile) revisit(master, variant).catch(() => {});
+                    lane.mobileAd = true;
+                    if (lane.archive?.queue.length) lane.finishOpening?.();
+                    else prepareOpeningArchive(streamInfo, lane, realFetch);
+                }
+                return null;
+            }
+            if (!aligned(parsed)) return null;
+            // A mixed list can win on its new live tail, never on a picture from before the ad.
+            if (tableBackupHasAd(parsed) && !(parsed.hasAdSegment && parsed.liveAfterAds)) return null;
+            return {playerType, master, variant, index:types.indexOf(playerType), read};
+        };
+        const started = Date.now();
+        const firstMobile = !lane.backupRounds && lane.coldStart && streamInfo.ResolutionList.length;
+        let foundMobile;
+        const mobile = firstMobile && new Promise(resolve => { foundMobile = resolve; });
+        const revisit = async (master, variant) => {
+            const eligible = () => current() && lane.top === null && lane.servedTo === null &&
+                streamInfo.BackupEncodingsM3U8Cache.mobile_feed === master;
+            await within(null, Math.max(250, 1000 - (Date.now() - started)));
+            if (!eligible()) return;
+            const winner = await inspect('mobile_feed', master, variant, 1200, true);
+            if (winner && eligible()) foundMobile(winner);
+        };
+        const probe = async index => {
+            const playerType = types[index];
+            pending++;
+            try {
+                const age = Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0);
+                let master = streamInfo.BackupEncodingsM3U8Cache[playerType];
+                const kept = !!master && age < WarmBackupMaxAgeMs;
+                if (!kept) master = await open(playerType);
+                if (finished || !active() || !master) return null;
+                const variant = tablePickVariant(master, want);
+                if (!variant) return null;
+                // A clean mobile-only 360p can arrive well before a stalled HD source.
+                const lowMobile = firstMobile && index === 0 && PreferLowQualityBackup &&
+                    preferHigher && Number(variant.resolution.split('x')[1]) <= 360;
+                if (!lowMobile && preferHigher && Number(variant.resolution.split('x')[1]) <= 360) return null;
+                if (!lowMobile && variant.resolution !== want.Resolution && cursor === 2 && pending > 1) {
+                    // Briefly favour an exact rendition already in flight.
+                    // A playable 720p must not sit behind a stalled 1080p.
+                    await within(null, 120);
+                    if (finished || !active() || streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
+                }
+                const match = await inspect(playerType, master, variant, 4000);
+                return match && {...match, kept, age, lowMobile};
+            } catch { return null; }
+            finally { pending--; }
+        };
+        const search = async () => {
+            while (!finished && active() && cursor < regularCount) {
+                const match = await probe(cursor++);
+                if (match !== null) return match;
+            }
+            return null;
+        };
+        const firstUsable = (a, b) => Promise.race([a.then(r => r || b), b.then(r => r || a)]);
+        const regular = async () => {
+            const primary = search();
+            const match = await within(primary, 300, false);
+            if (match !== false || finished || !active()) return match || null;
+            return firstUsable(primary, search());
+        };
+        // 40.0.8: the channel's own 360p rendition is already in its master.
+        // Try it alongside mobile without waiting for any other session.
+        // If it is advertising too, autoplay is a separate low-quality source.
+        const quick = async () => {
+            const family = videoCodecFamily(want.Codecs);
+            if (family === 'unknown') return null;
+            const canUseAvc = (family === 'hevc' || family === 'av1') &&
+                streamInfo.ModifiedM3U8 && !streamInfo.IsUsingModifiedM3U8;
+            const height = Number(want.Resolution.split('x')[1]);
+            const small = streamInfo.ResolutionList.filter(v => v.Url !== lane.url &&
+                v.Resolution?.endsWith('x360') && height > 360 && streamInfo.Urls[v.Url] === v);
+            const page = small.find(v => videoCodecFamily(v.Codecs) === family) ||
+                (canUseAvc && small.find(v => videoCodecFamily(v.Codecs) === 'avc'));
+            const readLow = async playerType => {
+                if (!current()) return null;
+                try {
+                    let variant, master, switchAvc = false;
+                    if (playerType === 'page-360') {
+                        if (!page || !page.Url.startsWith('https://')) return null;
+                        variant = {url:page.Url, resolution:page.Resolution};
+                        switchAvc = videoCodecFamily(page.Codecs) !== family;
+                    } else {
+                        master = streamInfo.BackupEncodingsM3U8Cache[playerType];
+                        if (!master || Date.now() - streamInfo.BackupSessionStartedAt[playerType] >= WarmBackupMaxAgeMs)
+                            master = await open(playerType);
+                        if (finished || !active() || !master) return null;
+                        variant = tablePickVariant(master, want);
+                        if (!variant && canUseAvc) {
+                            variant = tablePickVariant(master, {...want, Codecs:'avc1'});
+                            switchAvc = true;
+                        }
+                        if (!variant || Number(variant.resolution.split('x')[1]) > Math.min(height,360)) return null;
+                    }
+                    const match = await inspect(playerType, master, variant, 1500);
+                    return match && {...match, switchAvc, fast:true};
+                } catch { return null; }
+            };
+            const smallRead = readLow('page-360');
+            const match = await within(smallRead, 200, null);
+            if (match || finished || !active()) return match;
+            return firstUsable(smallRead, readLow('autoplay'));
+        };
+        const normal = mobile ? Promise.race([regular(), mobile]) : regular();
+        let winner = PreferLowQualityBackup && lane.coldStart && streamInfo.ResolutionList.length ?
+            await firstUsable(normal, quick()) : await normal;
+        // An AVC switch means a player reload. Prefer a native stream
+        // already about to arrive, without waiting on a slow source.
+        if (winner?.switchAvc) {
+            const native = await within(normal, 150, null);
+            if (native) winner = native;
+        }
+        finished = true;
+        for (const expire of deadlines) expire();
+        return winner;
+    }
     // The next backup type for this table: its session (kept ready, or opened now) and its variant for the player's
     // quality. False once every type was tried.
     async function tableOpenBackup(streamInfo, lane, realFetch, generation) {
@@ -2097,7 +2223,7 @@
                 lane.backup.openedLow = true;
             }
             const ready = lane.openingReads?.get(playerType);
-            if (ready && ready.url === variant.url && ready.master === streamInfo.BackupEncodingsM3U8Cache[playerType]) {
+            if (ready && ready.variant.url === variant.url && ready.master === streamInfo.BackupEncodingsM3U8Cache[playerType]) {
                 lane.backup.firstRead = ready.read;
                 lane.openingReads.delete(playerType);
             }
@@ -2116,194 +2242,22 @@
             !lane.backupTried.size && !streamInfo.IsMidroll && SimulatedAdsDepth === 0 &&
             types[0] === 'mobile_feed' && types[1] === 'site' && Number(want.Resolution?.split('x')[1]) > 0 &&
             (!streamInfo.BackupEncodingsM3U8Cache[types[0]] || (lane.coldStart && streamInfo.ResolutionList.length)) && active()) {
-            const reads = lane.openingReads = new Map();
-            const replay = Symbol('check through the regular table');
-            const regularCount = types.length - (PreferLowQualityBackup ? 1 : 0);
-            let finished = false, cursor = 0, pending = 0;
-            const deadlines = new Set();
-            const within = async (promise, ms, fallback) => {
-                let timer, expire;
-                const deadline = new Promise(resolve => {
-                    expire = () => resolve(fallback);
-                    timer = setTimeout(expire, ms);
-                });
-                deadlines.add(expire);
-                try { return await (promise ? Promise.race([promise, deadline]) : deadline); }
-                finally { clearTimeout(timer); deadlines.delete(expire); }
-            };
-            // A slow token/master may still populate the shared cache later.
-            // Let the slot try another type without starting a second request.
-            const open = async playerType => {
-                let master;
-                const budget = playerType === 'mobile_feed' && firstMobile && MobileManager ? 2900 : 1500;
-                try { master = await within(openBackupSession(streamInfo, playerType, realFetch), budget, null); }
-                catch { master = null; }
-                if (!master && !finished && active()) lane.backupTried.add(playerType);
-                return master;
-            };
-            const aligned = parsed => {
-                if (!parsed.sessionNumbers) return true;
-                const check = tableLane({}, lane.url);
-                check.openingAds = lane.openingAds;
-                return tableAlignByDate(check, parsed) && !!parsed.lastLive;
-            };
-            // 40.0.10: mobile can return to live before the first search has
-            // finished. Revisit that playlist once, without a new token or
-            // waiting on this extra read if the rest of the search finishes.
-            const started = Date.now();
-            const firstMobile = !lane.backupRounds && lane.coldStart && streamInfo.ResolutionList.length;
-            let foundMobile;
-            const mobile = firstMobile && new Promise(resolve => { foundMobile = resolve; });
-            const revisit = async (master, variant) => {
-                const current = () => !finished && active() && !tableOpeningObsolete(streamInfo, lane) &&
-                    lane.top === null && lane.servedTo === null && streamInfo.BackupEncodingsM3U8Cache.mobile_feed === master;
-                await within(null, Math.max(250, 1000 - (Date.now() - started)));
-                if (!current()) return;
-                const read = fetchPlaylistWithin(realFetch, variant.url, 1200);
-                const response = await read;
-                if (!current() || response.status !== 200) return;
-                const parsed = tableParse(response.body);
-                if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive ||
-                    tableBackupHasAd(parsed) || !aligned(parsed)) return;
-                foundMobile({playerType:'mobile_feed', variant, index:0, fastRead:read});
-            };
-            const probe = async index => {
-                const playerType = types[index];
-                pending++;
-                try {
-                    const age = Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0);
-                    let master = streamInfo.BackupEncodingsM3U8Cache[playerType];
-                    const kept = !!master && age < WarmBackupMaxAgeMs;
-                    if (!kept) master = await open(playerType);
-                    if (finished || !active() || !master) return null;
-                    const variant = tablePickVariant(master, want);
-                    if (!variant) return null;
-                    // A clean mobile-only 360p can arrive well before a stalled HD source.
-                    const lowMobile = firstMobile && index === 0 && PreferLowQualityBackup &&
-                        preferHigher && Number(variant.resolution.split('x')[1]) <= 360;
-                    if (!lowMobile && preferHigher && Number(variant.resolution.split('x')[1]) <= 360) return null;
-                    if (!lowMobile && variant.resolution !== want.Resolution && cursor === 2 && pending > 1) {
-                        // Briefly favour an exact rendition already in flight.
-                        // A playable 720p must not sit behind a stalled 1080p.
-                        await within(null, 120);
-                        if (finished || !active() || streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
-                    }
-                    (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
-                    const read = fetchPlaylistWithin(realFetch, variant.url, 4000).catch(() => ({status:0}));
-                    reads.set(playerType, { master, url:variant.url, read });
-                    const response = await read;
-                    if (finished || !active() || response.status !== 200 ||
-                        streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
-                    const parsed = tableParse(response.body);
-                    if (index === 0 && parsed.ok && !parsed.ended && parsed.hasAdSegment &&
-                        !parsed.lastLive && !parsed.unnumberedLive) {
-                        if (mobile) revisit(master, variant).catch(() => {});
-                        lane.mobileAd = true;
-                        if (lane.archive?.queue.length) lane.finishOpening?.();
-                        else prepareOpeningArchive(streamInfo, lane, realFetch);
-                    }
-                    if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive) return null;
-                    if (!aligned(parsed)) return null;
-                    if (tableBackupHasAd(parsed)) return replay;
-                    return { playerType, variant, index, kept, age, lowMobile };
-                } catch { return null; }
-                finally { pending--; }
-            };
-            const search = async () => {
-                while (!finished && active() && cursor < regularCount) {
-                    const match = await probe(cursor++);
-                    // A mixed playlist can already contain playable video. Replay
-                    // it through the table instead of skipping ahead past it.
-                    if (match !== null) return match;
-                }
-                return null;
-            };
-            const firstUsable = (a, b) => Promise.race([a.then(r => r || b), b.then(r => r || a)]);
-            const regular = async () => {
-                const primary = search();
-                const match = await within(primary, 300, false);
-                if (match !== false || finished || !active()) return match || null;
-                return firstUsable(primary, search());
-            };
-            // 40.0.8: the channel's own 360p rendition is already in its master.
-            // Try it alongside mobile without waiting for any other session.
-            // If it is advertising too, autoplay is a separate low-quality source.
-            const quick = async () => {
-                const family = videoCodecFamily(want.Codecs);
-                if (family === 'unknown') return null;
-                const canUseAvc = (family === 'hevc' || family === 'av1') &&
-                    streamInfo.ModifiedM3U8 && !streamInfo.IsUsingModifiedM3U8;
-                const height = Number(want.Resolution.split('x')[1]);
-                const small = streamInfo.ResolutionList.filter(v => v.Url !== lane.url &&
-                    v.Resolution?.endsWith('x360') && height > 360 && streamInfo.Urls[v.Url] === v);
-                const page = small.find(v => videoCodecFamily(v.Codecs) === family) ||
-                    (canUseAvc && small.find(v => videoCodecFamily(v.Codecs) === 'avc'));
-                const readLow = async playerType => {
-                    if (finished || !active() || tableOpeningObsolete(streamInfo, lane)) return null;
-                    try {
-                        let variant, master;
-                        if (playerType === 'page-360') {
-                            if (!page || !page.Url.startsWith('https://')) return null;
-                            variant = {url:page.Url, resolution:page.Resolution};
-                        } else {
-                            master = streamInfo.BackupEncodingsM3U8Cache[playerType];
-                            if (!master || Date.now() - streamInfo.BackupSessionStartedAt[playerType] >= WarmBackupMaxAgeMs)
-                                master = await open(playerType);
-                            if (finished || !active() || !master) return null;
-                            variant = tablePickVariant(master, want);
-                            if (!variant && canUseAvc) variant = tablePickVariant(master, {...want, Codecs:'avc1'});
-                            if (!variant || Number(variant.resolution.split('x')[1]) > Math.min(height,360)) return null;
-                            (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
-                        }
-                        const read = fetchPlaylistWithin(realFetch, variant.url, 1500).catch(() => ({status:0}));
-                        if (master) reads.set(playerType, {master, url:variant.url, read});
-                        const response = await read;
-                        if (finished || !active() || tableOpeningObsolete(streamInfo, lane)) return null;
-                        if (master && streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
-                        if (response.status !== 200) return null;
-                        const parsed = tableParse(response.body);
-                        if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive ||
-                            tableBackupHasAd(parsed) || !aligned(parsed)) return null;
-                        const switchAvc = master ? !tablePickVariant(master, want) : videoCodecFamily(page.Codecs) !== family;
-                        return {playerType, variant, index:types.indexOf(playerType), fastRead:read, switchAvc};
-                    } catch { return null; }
-                };
-                const smallRead = readLow('page-360');
-                const match = await within(smallRead, 200, null);
-                if (match || finished || !active()) return match;
-                return firstUsable(smallRead, readLow('autoplay'));
-            };
-            const normal = mobile ? Promise.race([regular(), mobile]) : regular();
-            let winner = PreferLowQualityBackup && lane.coldStart && streamInfo.ResolutionList.length ?
-                await firstUsable(normal, quick()) : await normal;
-            // An AVC switch means a player reload. Prefer a native stream
-            // already about to arrive, without waiting on a slow source.
-            if (winner?.switchAvc) {
-                const native = await within(normal, 150, null);
-                if (native && native !== replay) winner = native;
-            }
-            finished = true;
-            for (const expire of deadlines) expire();
+            const winner = await tableRaceOpening(streamInfo, lane, realFetch, {want, types, active, preferHigher});
             if (!active() || tableOpeningObsolete(streamInfo, lane)) return false;
-            if (winner && winner !== replay) {
+            if (winner) {
                 if (winner.switchAvc) {
                     tableMoveToAvc(streamInfo, lane, 'first live 360p', true);
                     return false;
                 }
-                const selected = use(winner);
-                if (winner.lowMobile) {
-                    lane.backup.fastOpening = true;
-                    // Keep the HD probe available without holding the first video.
-                    if (!streamInfo.BackupEncodingsM3U8Cache.site && !lane.backupTried.has('site')) {
-                        openBackupSession(streamInfo, 'site', realFetch).catch(() => {});
-                    }
-                }
-                if (winner.fastRead) {
-                    lane.backup.firstRead = winner.fastRead;
-                    lane.backup.fastOpening = winner.playerType !== 'mobile_feed';
+                if (winner.master && streamInfo.BackupEncodingsM3U8Cache[winner.playerType] !== winner.master) return false;
+                use(winner);
+                lane.backup.firstRead = winner.read;
+                lane.backup.fastOpening = !!(winner.fast || winner.lowMobile);
+                if (winner.lowMobile && !streamInfo.BackupEncodingsM3U8Cache.site && !lane.backupTried.has('site')) {
+                    openBackupSession(streamInfo, 'site', realFetch).catch(() => {});
                 }
                 lane.openingReads = null;
-                return selected;
+                return true;
             }
             // Replay the responses once through the full validation below.
         }
@@ -2323,7 +2277,10 @@
                     vaftLog('[AD DEBUG] Live table: no ' + playerType + ' session');
                     continue;
                 }
-                const variant = tablePickVariant(master, want);
+                const ready = lane.openingReads?.get(playerType);
+                // Only autoplay may have been probed in a different codec.
+                const variant = playerType !== 'autoplay' && ready?.master === master && ready.want === want ?
+                    ready.variant : tablePickVariant(master, want);
                 if (!variant) {
                     lane.codecMissing++;
                     vaftLog('[AD DEBUG] Live table: ' + playerType + ' has no ' + videoCodecFamily(want.Codecs) + ' variant');
@@ -2392,7 +2349,7 @@
                     const variant = tablePickVariant(master, avc);
                     if (!variant) continue;
                     (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(type);
-                    const response = await fetchPlaylistWithin(realFetch, variant.url, 1500);
+                    const response = await tableReadBackup(streamInfo, realFetch, variant.url, 1500);
                     if (found || !current()) return false;
                     if (response.status !== 200 || streamInfo.BackupEncodingsM3U8Cache[type] !== master) continue;
                     const parsed = tableParse(response.body);
@@ -2403,13 +2360,7 @@
                         continue;
                     }
                     if (!parsed.lastLive) continue;
-                    // Date alignment mutates a lane. Use a disposable one, never
-                    // the decoder's actual table, while validating the candidate.
-                    if (parsed.sessionNumbers) {
-                        const check = tableLane({}, lane.url);
-                        check.openingAds = lane.openingAds;
-                        if (!tableAlignByDate(check, parsed) || !parsed.lastLive) continue;
-                    }
+                    if (parsed.sessionNumbers && !tableAlignByDate(lane, parsed, true)) continue;
                     found = true;
                     return true;
                 } catch { /* another session may already be live */ }
@@ -2625,9 +2576,9 @@
                 const backup = lane.backup;
                 let parsed = null, transient = false;
                 try {
-                    const response = backup.firstRead ? await backup.firstRead : await fetchPlaylistWithin(realFetch, backup.url, 4000);
+                    const response = await (backup.firstRead || tableReadBackup(streamInfo, realFetch, backup.url, 4000));
                     backup.firstRead = null;
-                    if (response.status === 200) parsed = tableParse(response.body);
+                    if (response.status === 200) parsed = response.parsed ?? tableParse(response.body);
                     // MATTEO12SA 39.7.0: no answer in time or a server error: maybe a passing fault, not a dead session.
                     else transient = response.timedOut === true || response.status === 0 || response.status === 429 || response.status >= 500;
                 } catch (err) {
@@ -2722,7 +2673,9 @@
             }
         }
     }
-    function tableBreakStarted(streamInfo, textStr, now) {
+    function tableBreakStarted(streamInfo, textStr, now, nativeOpening = false) {
+        streamInfo.NativeOpening = nativeOpening;
+        streamInfo.BackupReads?.clear();
         streamInfo.IsShowingAd = true;
         streamInfo.AdBreakStartedAt = now;
         streamInfo.EarlyQualityChecked = false;
@@ -2778,14 +2731,9 @@
         } else if (!NativeAdEnd) {
             postMessage({ key: 'ReloadPlayer', kind: 'forced-ad-end' });
         } else if (!streamInfo.ArchiveServed) {
-            // The archive uses a separate timeline. Its latency is not the live latency.
-            // A break the backups carried whole ends with 38.3.0's check of the page ('post-ad', see doTwitchPlayerTask): a
-            // player further behind live than a new one moves ahead in the video it has downloaded; a reload only past 7 s.
-            // Without it, the player stayed 0.7 to 1.3 s further behind live than with 38.5.0 (the bench on Twitch, 9 Dec
-            // 2026). After blank video the player keeps its place (see skipTo).
-            // MATTEO12SA 40.0.0: after blank video too, with keepPlace (no move ahead, 38.4.0): the check is the safety net
-            // of a player stuck after the break (a move past the hole, else a reload), as with the 38.5.0 engine. Before,
-            // nothing checked a player left stuck after a break no backup could carry.
+            // A native first frame still decoding has no latency estimate. No
+            // recovery is due when we only trimmed a prefix, without a splice.
+            if (streamInfo.NativeOpening && !streamInfo.TableBackupNumbers && !streamInfo.TableBlankNumbers) return;
             postMessage({ key: 'ReloadPlayer', kind: 'post-ad', keepPlace: !!streamInfo.TableBlankNumbers });
         }
     }
@@ -3003,6 +2951,12 @@
         head.total = parsed.total;
         if (!parsed.hasAds && parsed.head.length) head.lines = parsed.head;
         const simulated = SimulatedAdsDepth > 0;
+        // Take this snapshot before absorbing the first list. A playlist may
+        // already contain the first real segment behind the pre-roll.
+        const opening = !simulated && lane.top === null && lane.servedTo === null &&
+            lane.rawServedTo === null && !lane.lastText && !parsed.unnumberedLive &&
+            !(streamInfo.IsShowingAd && streamInfo.IsMidroll) && !/"midroll"/i.test(textStr);
+        const openingTail = opening && !parsed.ended && parsed.hasAdSegment && parsed.liveAfterAds > 0;
         if (simulated) {
             // The bench's simulated ad: the page's own segments stand for the ad, and so are what a blank would be.
             for (const item of parsed.items) {
@@ -3032,9 +2986,7 @@
         const inBreak = simulated || (!sameReturn && (tableInBreak(parsed) || heldTail));
         if (inBreak && !lane.breakActive) {
             lane.breakActive = true;
-            lane.coldStart = lane.top === null && !parsed.unnumberedLive && lane.servedTo === null &&
-                lane.rawServedTo === null && !lane.lastText && !simulated &&
-                !(streamInfo.IsShowingAd && streamInfo.IsMidroll) && !/"midroll"/i.test(textStr);
+            lane.coldStart = opening && (lane.top === null || openingTail);
             lane.generation++;
             lane.tailGap = false;
             lane.backupPolling = false;
@@ -3078,7 +3030,7 @@
             now - other.mainSeenAt < 6000 && !(confirmedReturn && other.returnNumber === lane.returnNumber));
         if (confirmedReturn && !otherInBreak) streamInfo.TableReturnedAt = lane.returnNumber;
         if (inBreak && !streamInfo.IsShowingAd) {
-            tableBreakStarted(streamInfo, textStr, now);
+            tableBreakStarted(streamInfo, textStr, now, openingTail);
             if (lane.coldStart) postMessage({key:'OpeningVideoPending', channel:streamInfo.ChannelName, started:now});
         }
         else if (!inBreak && streamInfo.IsShowingAd && !otherInBreak) tableBreakEnded(streamInfo, now);
@@ -3094,14 +3046,14 @@
             keepBackupsReady(streamInfo, realFetch);
         }
         if (!lane.breakActive && !tableWantsBackup(lane, now)) lane.backup = null;
-        if (tableWantsBackup(lane, now)) tablePollBackup(streamInfo, lane, realFetch);
+        if (!openingTail && tableWantsBackup(lane, now)) tablePollBackup(streamInfo, lane, realFetch);
         // MATTEO12SA: one deadline shared by overlapping requests. Wake immediately on usable video,
         // exhaustion, or cancellation. An ad-only response is not a successful opening.
         const cold = () => inBreak && !streamInfo.IsMidroll && (lane.coldStart || lane.openingAds) && lane.top === null &&
             lane.servedTo === null && lane.rawServedTo === null && !lane.lastText;
         if (cold()) prepareOpeningArchive(streamInfo, lane, realFetch);
         if (lane.coldStart && lane.top !== null) lane.finishOpening?.();
-        if (inBreak && lane.backupPolling && (!lane.backupDelivered || cold()) && lane.archiveLast == null &&
+        if (inBreak && !openingTail && lane.backupPolling && (!lane.backupDelivered || cold()) && lane.archiveLast == null &&
             !(cold() && lane.archive?.queue.length && now < lane.archive.expiry)) {
             const generation = lane.generation;
             if (!lane.openingWait) {
@@ -3725,7 +3677,7 @@
             deadPlayerState.since = 0;
             vaftLog('[AD DEBUG] Dead player (' + what + ', readyState=' + (video ? video.readyState : '?') + ', last reload ' + (sinceReload / 1000).toFixed(1) + 's ago, ad break: ' + (playerBufferState.inAdBreak ? 'yes' : 'no') + ') — replacing it [' + recoveries.length + '/2 in 10 min]');
             vaftLog('Le lecteur est bloqué (' + what + ') : nouveau rechargement', 'warn');
-            doTwitchPlayerTask(false, true, 'error-recovery');
+            doTwitchPlayerTask('error-recovery');
         } catch (err) {
             vaftLog('[AD DEBUG] Dead-player check failed: ' + err.message);
         }
@@ -3784,7 +3736,7 @@
             unhookedWorkerState.reloads++;
             unhookedWorkerState.firstSeenAt = Date.now();
             vaftLog('Le script a démarré après le lecteur : rechargement du lecteur pour activer le blocage', 'warn');
-            doTwitchPlayerTask(false, true, 'worker-recovery');
+            doTwitchPlayerTask('worker-recovery');
         } catch (err) {
             vaftLog('[AD DEBUG] Unhooked-worker check failed: ' + err.message);
         }
@@ -3848,8 +3800,8 @@
             state.silentBreak = null;
             state.lastSilentRecovery = now;
             const previousId = state.reloadId;
-            doTwitchPlayerTask(false, true, gap.autoPaused ? 'error-recovery' : 'early', false, false,
-                watch.live ? 'direct disponible, lecteur bloqué après la pub' : 'lecteur sans réponse pendant la pub');
+            doTwitchPlayerTask(gap.autoPaused ? 'error-recovery' : 'early', {reason:
+                watch.live ? 'direct disponible, lecteur bloqué après la pub' : 'lecteur sans réponse pendant la pub'});
             if (state.reloadId !== previousId) state.silentRestart = { worker: watch.worker, id: state.reloadId };
         } else if (!watch.id || now - watch.id >= 4000) {
             watch.id = now;
@@ -4040,7 +3992,7 @@
                                 if (video) {
                                     vaftLog('[AD DEBUG] Video state: readyState=' + video.readyState + ' networkState=' + video.networkState + ' buffered=' + (video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1).toFixed(1) : 0) + ' currentTime=' + video.currentTime.toFixed(1) + ' paused=' + video.paused);
                                 }
-                                if (!jumped) doTwitchPlayerTask(!escalateToReload, escalateToReload);
+                                if (!jumped) doTwitchPlayerTask(escalateToReload ? 'reload' : 'resume');
                                 playerBufferState.lastFixTime = Date.now();
                                 playerBufferState.numSame = 0;
                                 if (!jumped && escalateToReload) {
@@ -4143,12 +4095,12 @@
                                         if (wedgeReload) {
                                             playerBufferState.wedgeEvalsRemaining = 0;
                                             if (!recentReload) {
-                                                doTwitchPlayerTask(false, true, 'early', false, false, 'image figée après la pub');
+                                                doTwitchPlayerTask('early', {reason:'image figée après la pub'});
                                             } else {
                                                 vaftLog('[AD DEBUG] Post-break wedge reload SUPPRESSED — a reload fired <15s ago; relying on it');
                                             }
                                         } else {
-                                            doTwitchPlayerTask(true, false);
+                                            doTwitchPlayerTask('resume');
                                         }
                                         playerBufferState.lastFixTime = Date.now();
                                     }
@@ -4195,7 +4147,7 @@
                             playerBufferState.lastAdStallReloadAt = Date.now();
                             playerBufferState.adStallStartAt = 0;
                             // Hard reload: a stuck media player needs its MediaSource rebuilt, not just an m3u8 refetch.
-                            doTwitchPlayerTask(false, true, 'early', false, false, 'chargement bloqué pendant la pub');
+                            doTwitchPlayerTask('early', {reason:'chargement bloqué pendant la pub'});
                         }
                     } else if (!isStalled) {
                         playerBufferState.adStallStartAt = 0;
@@ -4512,7 +4464,8 @@
     // MATTEO12SA 38.4.0: afterHoleJump: the end-of-break check made again 3 s after a move past a hole, which moves no more.
     // keepPlace: the end of a break whose live playlist was released after blank video: no move ahead (see releaseReturn).
     // MATTEO12SA 39.7.0: noBlindReload: a playing player whose delay behind live cannot be read is left alone.
-    function doTwitchPlayerTask(isPausePlay, isReload, reloadKind, afterHoleJump, keepPlace, reason, noBlindReload) {
+    function doTwitchPlayerTask(reloadKind, {afterHoleJump, keepPlace, reason, noBlindReload} = {}) {
+        const isReload = reloadKind !== 'resume';
         if (isReload && skipRepairOffline()) return;// MATTEO12SA 38.2.0
         const playerAndState = getPlayerAndState();
         if (!playerAndState) {
@@ -4558,7 +4511,7 @@
         const path = location.pathname;
         const inputAt = playerBufferState.lastUserInputAt;
         const samePage = () => path === location.pathname && inputAt === playerBufferState.lastUserInputAt;
-        if (isPausePlay) {
+        if (!isReload) {
             // Inspired by ryanbr 68.5.129 (MIT). Only retry our own failed nudge on the same live player.
             const video = player.getHTMLVideoElement?.();
             const attempt = playerBufferState.weJustPaused = Date.now();
@@ -4572,7 +4525,7 @@
                 if (current?.player !== player || current.state?.props?.content?.type !== 'live' ||
                     player.getHTMLVideoElement?.() !== video || Date.now() - (playerBufferState.lastNudgeRecovery || 0) < 300000) return;
                 playerBufferState.lastNudgeRecovery = Date.now();
-                doTwitchPlayerTask(false, true, 'error-recovery', false, false, 'reprise automatique échouée');
+                doTwitchPlayerTask('error-recovery', {reason:'reprise automatique échouée'});
             }, 6000);
             return;
         }
@@ -4581,7 +4534,7 @@
         const isRecoveryReload = reloadKind === 'worker-recovery' || reloadKind === 'error-recovery' || reloadKind === 'untracked-ads' ||
             reloadKind === 'codec-restore' || reloadKind === 'forced-ad-end';
         // The AVC master belongs to this worker. Recreate the source on the same player to keep it.
-        if (isReload && !isRecoveryReload && reloadKind !== 'codec-avc') {
+        if (!isRecoveryReload && reloadKind !== 'codec-avc') {
             // Skip reload if the player is already healthy — avoids disrupting smooth playback.
             // But if we're way behind live edge (e.g. after a long ad break), proceed with reload to reset latency.
             const video = player.getHTMLVideoElement?.();
@@ -4666,7 +4619,7 @@
             const reloadAt0 = playerBufferState.lastReloadAt;
             setTimeout(() => {
                 if (!samePage() || getPlayerAndState()?.player !== player || playerBufferState.lastReloadAt !== reloadAt0 || playerBufferState.inAdBreak) return;
-                doTwitchPlayerTask(false, true, 'post-ad', true, keepPlace);
+                doTwitchPlayerTask('post-ad', {afterHoleJump:true, keepPlace});
             }, 3000);
             return;
         }
@@ -4676,7 +4629,7 @@
         if (reloadKind === 'post-ad') reloadKind = 'early';
         // MATTEO12SA 38.3.0: checked after the healthy player above (it was before), so that a player in picture in
         // picture that needs nothing at the end of a break gets nothing, instead of a pause and play.
-        if (isReload && document.pictureInPictureElement) {
+        if (document.pictureInPictureElement) {
             // Downgrade to pause/play to preserve PiP — setSrc exits PiP
             player.pause();
             player.play()?.catch?.(() => {});

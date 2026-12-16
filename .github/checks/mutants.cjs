@@ -17,6 +17,11 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['direct-deja-la', 'le premier morceau de direct attend le secours', [['const openingTail = opening &&', 'const openingTail = false &&']], ['tests/stability.test.cjs']],
+    ['direct-relance', 'la fin du pré-roll recharge le lecteur avant la première image', [['if (streamInfo.NativeOpening &&', 'if (false &&']], ['tests/stability.test.cjs']],
+    ['direct-passe', 'un morceau antérieur à la pub arrête la recherche', [['if (tableBackupHasAd(parsed) && !(parsed.hasAdSegment && parsed.liveAfterAds)) return null;', '']], ['tests/stability.test.cjs']],
+    ['direct-double', 'les qualités redemandent en parallèle le même fichier', [['if (old && old.ms === ms &&', 'if (false &&']], ['tests/stability.test.cjs']],
+    ['direct-expire', 'une ancienne lecture en vol remplace une lecture fraîche', [['now - old.at < 250', 'true']], ['tests/stability.test.cjs']],
     ['titre-perime', 'la durée et le titre du premier segment sont repris même si la balise change', [['if (line !== lastInfo) {','if (lastInfo === null) {']], ['tests/stability.test.cjs']],
     ['table-fin-prematuree', 'un seul segment de direct suffit à terminer une coupure', [['return parsed.hasAds && (!parsed.hasAdSegment || parsed.liveAfterAds < 2);', 'return parsed.hasAds && (!parsed.hasAdSegment || parsed.liveAfterAds < 1);']], ['tests/stability.test.cjs']],
     ['table-purge-incomplete', 'la table oublie de libérer les anciens numéros sur une petite avance', [['k = lane.low; k < floor; k++', 'k = lane.low; k < floor - 1; k++']], ['tests/stability.test.cjs']],
@@ -51,7 +56,7 @@ const MUTANTS = [
     ['surveillance-doublee', 'la surveillance du lecteur se dédouble (défaut corrigé en 38.0.1)', [['        clearTimeout(monitorPlayerBuffering.timer);\n        monitorPlayerBuffering.timer = setTimeout(monitorPlayerBuffering, nextDelay);', '        setTimeout(monitorPlayerBuffering, nextDelay);']]],
     ['onglet-cache-avoue', 'Twitch voit l\'onglet caché (et baisse en 360p)', [['    function keepPageVisibleForTwitch() {\n        try {', '    function keepPageVisibleForTwitch() {\n        return;\n        try {']]],
     ['demarrage-tardif-ignore', 'un script arrivé après le lecteur ne le répare plus', [['    function checkUnhookedPlayerWorker(player, isLive) {', '    function checkUnhookedPlayerWorker(player, isLive) {\n        return;']]],
-    ['lecteur-mort-ignore', 'un lecteur mort après un rechargement n\'est plus remplacé', [['            doTwitchPlayerTask(false, true, \'error-recovery\');', '            void 0;']]],
+    ['lecteur-mort-ignore', 'un lecteur mort après un rechargement n\'est plus remplacé', [['            doTwitchPlayerTask(\'error-recovery\');', '            void 0;']]],
     ['lecteur-mort-en-boucle', 'les remplacements du lecteur mort ne sont plus limités', [['            if (recoveries.length >= 2) {', '            if (recoveries.length >= 200) {']]],
     ['mort-en-pause-laisse', 'un lecteur mort qui paraît en pause n\'est plus remplacé', [['if (wasPaused && !(isReload && reloadKind === \'error-recovery\')) {', 'if (wasPaused) {']]],
     ['image-figee-ignoree', 'une image figée après une pub (le son continue) n\'est plus relancée', [['if (playerBufferState.wedgeEvidence >= 6 && !isOfflineNow()) {', 'if (playerBufferState.wedgeEvidence >= 6000 && !isOfflineNow()) {']]],
@@ -87,10 +92,10 @@ const MUTANTS = [
     // 38.4.0, fin de pub sur la marque du direct.
     ['saut-trou-jamais', 'un lecteur figé dans le trou laissé par la pub n\'avance jamais dans la vidéo déjà chargée', [['                    video.currentTime = start + 0.05;\n', '']]],
     ['saut-trou-en-pause', 'le saut du trou relance un lecteur mis en pause par la personne', [['if (!video || player.isPaused?.() || video.paused || video.ended || !(video.readyState < 3)) return false;', 'if (!video || video.ended || !(video.readyState < 3)) return false;']]],
-    ["saut-trou-sans-suite", "un lecteur encore figé après le saut du trou n'est plus rechargé", [["playerBufferState.inAdBreak) return;\n                doTwitchPlayerTask(false, true, 'post-ad', true, keepPlace);\n", "playerBufferState.inAdBreak) return;\n"]]],
+    ["saut-trou-sans-suite", "un lecteur encore figé après le saut du trou n'est plus rechargé", [["playerBufferState.inAdBreak) return;\n                doTwitchPlayerTask('post-ad', {afterHoleJump:true, keepPlace});\n", "playerBufferState.inAdBreak) return;\n"]]],
     ['saut-trou-en-boucle', 'le contrôle refait 3 s après le saut saute encore au lieu de recharger', [['if (reloadKind === \'post-ad\' && !afterHoleJump && jumpPastHole(player)) {', 'if (reloadKind === \'post-ad\' && jumpPastHole(player)) {']]],
     ['avance-apres-image-vide', 'après une pub à image vide, la page avance quand même dans la vidéo (le lecteur de Twitch repart du début de l\'après-pub, 9 s de retard)', [['if (reloadKind === \'post-ad\' && latencyKnown && keepPlace) {', 'if (false) {']]],
-    ["avance-message-perdu", "la page ne lit pas la consigne de ne pas avancer", [["doTwitchPlayerTask(false, true, e.data.kind, movedInBreak, e.data.keepPlace === true);", "doTwitchPlayerTask(false, true, e.data.kind, movedInBreak, false);"]]],
+    ["avance-message-perdu", "la page ne lit pas la consigne de ne pas avancer", [["doTwitchPlayerTask(e.data.kind, {afterHoleJump:movedInBreak, keepPlace:e.data.keepPlace === true});", "doTwitchPlayerTask(e.data.kind, {afterHoleJump:movedInBreak, keepPlace:false});"]]],
     ["qualite-annoncee-fausse", "la console annonce 360p quand le flux de secours donne une autre qualité", [["passage en ' + String(lane.backup.resolution).split('x')[1] + 'p'", "passage en 360p'"]]],
     // 38.5.0, "zero 360p" (zero-360p.cjs).
     ['secours-avec-identite', 'les jetons de secours sont demandés avec l\'identité de la page (comme la 38.4.0)', [['if (!BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0)', 'if (true || Date.now() - (AnonymousRefusedAt[playerType] || 0)']]],
@@ -218,7 +223,7 @@ const MUTANTS = [
     ['son-geste-ignore', 'la sourdine de la personne juste après la remise du son par le script est ignorée', [['target?.muted === playerBufferState.lastOwnMuted', 'true']], ['tests/engine.test.cjs']],
     ['son-clic-bloque', 'un clic ou la molette pendant le rechargement laisse le son coupé', [['const sameReload = () => reloadId === playerBufferState.reloadId && path === location.pathname &&', 'const sameReload = () => reloadId === playerBufferState.reloadId && samePage() &&']], ['tests/page-player.cjs']],
     ['reglages-oublies', 'un réglage remis à zéro par Twitch pendant le rechargement n\'est pas rétabli', [['} else if (!viewerActed && value !== null) {', '} else if (false) {']], ['tests/page-player.cjs']],
-    ['fin-de-pub-abandonnee', 'un lecteur reparti seul pendant l\'attente n\'a plus de contrôle du retard', [["if (Number.isFinite(latency) && latency >= 0 && latency < 3600) doTwitchPlayerTask(false, true, 'post-ad', gap.moved, keepPlace, undefined, true);", 'void latency;']], ['tests/page-player.cjs']],
+    ['fin-de-pub-abandonnee', 'un lecteur reparti seul pendant l\'attente n\'a plus de contrôle du retard', [["if (Number.isFinite(latency) && latency >= 0 && latency < 3600) doTwitchPlayerTask('post-ad', {afterHoleJump:gap.moved, keepPlace, noBlindReload:true});", 'void latency;']], ['tests/page-player.cjs']],
     // 40.0.0: one engine. Each protection of the 40, anchored on the line that brings it.
     ["numeros-de-session-absents", "une playlist sans numéros de Twitch n'est plus numérotée par sa position", [["!numbered ? parsed.mediaSequence + parsed.segments : null", "null"]]],
     ["numeros-sans-suite", "la perte des numéros de Twitch change les numéros du lecteur", [["lane.numberShift = parsed.mediaSequence + parsed.lastLive.index - parsed.lastLive.n - lane.mainK;", "lane.numberShift = 0;"]]],
@@ -278,6 +283,7 @@ const groups = {
         'retour-retarde', 'sonde-trop-tot', 'sonde-sans-limite', 'reprise-double', 'reprise-autre-lecteur',
         'secours-abandonne', 'secours-expire', 'preroll-attente', 'preroll-vide', 'preroll-troisieme', 'preroll-remontee',
         'preroll-rotation', 'preroll-rejet', 'preroll-dates', 'preroll-perime',
+        'direct-deja-la', 'direct-relance', 'direct-passe', 'direct-double', 'direct-expire',
         'preroll-avc-vide', 'preroll-avc-mixte', 'preroll-avc-tardif', 'preroll-avc-fin', 'preroll-silence', 'preroll-petit',
         'depart-page', 'depart-auto', 'depart-option', 'depart-hd', 'depart-bandeau',
         'depart-profil', 'depart-relire', 'depart-page-lente', 'depart-blanc', 'depart-maitre', 'depart-720',
