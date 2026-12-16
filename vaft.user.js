@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.3
+// @version      40.0.4
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.3';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.4';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -721,6 +721,13 @@
                         reloadAfterCrash();
                     }, 5000);
                 });
+            }
+            // MATTEO12SA 40.0.4: IVS can issue load between two React checks.
+            // Prime the matching Auto player synchronously while the initial
+            // estimate still matters. Forward every argument, including transfers.
+            postMessage(message) {
+                if (hookedTwitchWorkers.has(this) && message?.funcName === 'load') primeLiveQuality(0, this);
+                return super.postMessage(...arguments);
             }
             terminate() {
                 if (hookedTwitchWorkers.delete(this)) {
@@ -2027,6 +2034,16 @@
                         await sleep(500);
                         continue;
                     }
+                    // 40.0.4: after a quality switch, don't start another full
+                    // round for an idle variant that already exhausted its options.
+                    // A fresh player poll will restart this lane if needed.
+                    const nowIdle = Date.now();
+                    if (lane.roundFoundNothing && nowIdle - lane.mainSeenAt >= 4000 &&
+                        Object.values(streamInfo.TableLanes).some(other => other !== lane && other.breakActive &&
+                            other.backupPolling && nowIdle - other.mainSeenAt < 4000)) {
+                        vaftLog('[AD DEBUG] Idle quality stopped polling backups');
+                        break;
+                    }
                     if (await tableOpenBackup(streamInfo, lane, realFetch, generation)) continue;
                     if (!current() || !lane.breakActive) break;
                     // MATTEO12SA 40.0.0: every backup carries an ad only if one was seen with an ad. With no backup at all
@@ -2049,11 +2066,17 @@
                     let next = 4000;
                     for (const playerType of tableBackupTypes()) {
                         const since = streamInfo.BackupSessionAdSince[playerType];
-                        if (!KeepBackupSessions || (since && now - since >= BackupSessionMaxAdAgeMs)) {
+                        // 40.0.4: reopening just before a backup's own ad ends
+                        // can start another preroll. Its date only extends the
+                        // session briefly, never authorizes a video segment.
+                        const remaining = lane.backupAdEndsAt?.get(playerType) - now;
+                        const nearReturn = remaining >= -8000 && remaining <= 12000 &&
+                            now - since < BackupSessionMaxAdAgeMs + 15000;
+                        if (!KeepBackupSessions || (since && now - since >= BackupSessionMaxAdAgeMs && !nearReturn)) {
                             streamInfo.BackupEncodingsM3U8Cache[playerType] = null;
                             delete streamInfo.BackupSessionAdSince[playerType];
                         } else if (since && streamInfo.BackupEncodingsM3U8Cache[playerType]) {
-                            const wait = lane.backupAdEndsAt?.get(playerType) + 2500 - now;
+                            const wait = remaining + 2500;
                             // Allow one quick retry if the first live playlist is slightly late.
                             if (wait > -1000 && wait < next) next = wait;
                         }
@@ -2869,7 +2892,7 @@
     // MATTEO12SA 40.0.0: give Auto an initial estimate before it chooses its first variant. No quality
     // is pinned, and the player keeps its complete ladder for manual selection and bandwidth adaptation.
     const primedLivePlayers = new WeakSet();
-    function primeLiveQuality(attempt = 0) {
+    function primeLiveQuality(attempt = 0, worker) {
         try {
             if (navigator.connection?.saveData || /^(slow-)?2g$/.test(navigator.connection?.effectiveType)) return;
             // Claude, 14 Dec 2026: the browser's own estimate of the line (Mbit/s, capped at 10) bounds the first guess. A
@@ -2878,9 +2901,10 @@
             const bitrate = downlink > 0 ? Math.min(4500000, Math.round(downlink * 700000)) : 4500000;
             if (bitrate < 1500000) return;
             const { player, state } = getPlayerAndState() || {};
+            if (worker && player?.core?.worker !== worker) return;
             const type = state?.props?.content?.type;
             if (!player || !type) {
-                if (attempt < 5) primeLiveQuality.timer = setTimeout(() => primeLiveQuality(attempt + 1), 100);
+                if (!worker && attempt < 5) primeLiveQuality.timer = setTimeout(() => primeLiveQuality(attempt + 1), 100);
                 return;
             }
             if (type !== 'live' || primedLivePlayers.has(player) || player.isAutoQualityMode?.() !== true ||

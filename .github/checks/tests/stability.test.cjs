@@ -249,6 +249,55 @@ function backupFixture(codecs = 'avc1.4d') {
 const adTag = '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad"\n';
 const commercial = '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad.ts\n';
 
+test('only an idle rendition with no clean backup can yield its next round to the active one', async () => {
+    for (const [age, otherAge, polling, exhausted, skip] of [
+        [4000, 0, true, true, true], [3999, 0, true, true, false], [4500, 4000, true, true, false],
+        [4500, 0, false, true, false], [4500, 0, true, false, false]
+    ]) {
+        const { scope, stream, lane } = backupFixture();
+        const other = scope.tableLane(stream, media + '&alternate');
+        Object.assign(other, {mainSeenAt:scope.Date.now()-otherAge, backupPolling:polling, breakActive:true});
+        lane.mainSeenAt -= age;
+        lane.roundFoundNothing = exhausted;
+        const reads = [];
+        const read = async url => { reads.push(url); lane.breakActive = false; return new Response(playlist(100)); };
+        await scope.tablePollBackup(stream, lane, read);
+        assert.deepEqual(reads, skip ? [] : ['mobile_feed']);
+        assert.equal(lane.backupPolling, false);
+        if (skip) {
+            lane.mainSeenAt = scope.Date.now();
+            await scope.tablePollBackup(stream, lane, read);
+            assert.deepEqual(reads, ['mobile_feed'], 'the player came back to the old quality');
+        }
+    }
+});
+
+test('an ad close to its advertised end can keep its session briefly past 60 s without declaring video clean', async () => {
+    for (const [age, remaining, keep, enabled = true] of [
+        [60000, 6000, true], [61000, -8000, true], [62000, 12000, true], [60000, 12001, false],
+        [61000, -8001, false], [75000, 1000, false], [60000, null, false], [60000, 500, false, false]
+    ]) {
+        const { scope, stream, lane } = backupFixture();
+        scope.KeepBackupSessions = enabled;
+        scope.BackupPlayerTypes = ['mobile_feed'];
+        const since = scope.Date.now() - age;
+        stream.BackupSessionAdSince.mobile_feed = since;
+        const start = new Date(since).toISOString();
+        const marker = remaining === null ? adTag : adTag.trim() + ',START-DATE="' + start +
+            '",DURATION=' + ((age + remaining) / 1000) + '\n';
+        // Stop at the first wait after one unsuccessful round.
+        scope.setTimeout = (fn, ms) => {
+            if (ms === 500) { lane.breakActive = false; queueMicrotask(fn); }
+        };
+        await scope.tablePollBackup(stream, lane, async () => new Response(
+            '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n' + marker + commercial));
+        assert.equal(Boolean(stream.BackupEncodingsM3U8Cache.mobile_feed), keep, JSON.stringify({age,remaining,enabled}));
+        assert.equal(lane.rows.size, 0);
+        assert.equal(stream.AllBackupsAdLaden, true);
+        assert.equal(lane.backup, null);
+    }
+});
+
 test('one live segment on an abandoned quality cannot delay the same confirmed return on another quality', async () => {
     for (const first of [100, 101, null]) {
         const { scope, stream, lane } = engine();

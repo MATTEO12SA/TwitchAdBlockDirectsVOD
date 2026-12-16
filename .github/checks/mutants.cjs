@@ -29,7 +29,7 @@ const MUTANTS = [
     ['api-v2-ignoree', 'la playlist principale de la nouvelle API de Twitch (/api/v2/) est lue comme l\'ancienne', [['V2API = url.includes(\'/api/v2/\');', 'V2API = false;']]],
     ['secours-ancienne-api', 'les flux de secours sont demandés sur l\'ancienne API même quand Twitch sert la nouvelle', [['(V2API ? \'v2/\' : \'\') + \'channel/hls/\'', '\'channel/hls/\'']]],
     ["fin-de-pub-jamais", "la fin de la pub n'est jamais vue", [["else if (!inBreak && streamInfo.IsShowingAd && !otherInBreak) tableBreakEnded(streamInfo, now);", "else if (false) tableBreakEnded(streamInfo, now);"]]],
-    ["sessions-jetees", "une session de secours avec pub n'est plus gardée (nouveau jeton à chaque tour)", [["if (!KeepBackupSessions || (since && now - since >= BackupSessionMaxAdAgeMs)) {", "if (true) {"]]],
+    ["sessions-jetees", "une session de secours avec pub n'est plus gardée (nouveau jeton à chaque tour)", [["if (!KeepBackupSessions || (since && now - since >= BackupSessionMaxAdAgeMs && !nearReturn)) {", "if (true) {"]]],
     ['page-pas-prevenue', 'la page n\'est pas prévenue que tous les secours ont des pubs', [['allBackupsAdLaden: streamInfo.AllBackupsAdLaden// MATTEO12SA', 'allBackupsAdLaden: false// MATTEO12SA']]],
     ['flux-non-suivi-ignore', 'une pub dans un flux non suivi ne fait plus recharger', [['        UntrackedAdReloadAskedAt = now;\n        return true;', '        UntrackedAdReloadAskedAt = now;\n        return false;']]],
     ['flux-non-suivi-en-boucle', 'les rechargements pour flux non suivi ne sont plus limités côté Worker', [['now - UntrackedAdReloadAskedAt < 30000) return false;', 'now - UntrackedAdReloadAskedAt < 0) return false;']]],
@@ -132,6 +132,9 @@ const MUTANTS = [
     ['sonde-sans-limite', 'la relance sur silence ignore le délai entre deux tentatives', [['now - (state.lastSilentRecovery || 0) < 120000', 'false']]],
     ['reprise-double', 'la fin de pub recharge le lecteur une deuxième fois après une relance sur silence', [['if (state.reloadId !== previousId) state.silentRestart', 'if (false) state.silentRestart']]],
     ['reprise-autre-lecteur', 'une relance empêche la reprise sur un autre lecteur', [['restart.worker === worker && restart.id === state.reloadId', 'restart.id === state.reloadId']]],
+    ['demarrage-tardif', 'le chargement précède la demande de débit en Auto', [['primeLiveQuality(0, this);', 'void 0;']], ['tests/page-player-recovery.cjs']],
+    ['secours-abandonne', 'une qualité abandonnée continue de chercher des secours', [['nowIdle - lane.mainSeenAt >= 4000', 'false']]],
+    ['secours-expire', 'un secours proche du retour est renouvelé trop tôt', [['>= BackupSessionMaxAdAgeMs && !nearReturn', '>= BackupSessionMaxAdAgeMs']]],
     // 39.1.1: stale work and ad state on the backup itself.
     ['secours-jeton-tardif', 'un jeton arrivé après la coupure lance encore une demande de qualités', [['if (!current()) return null;// session discarded before master', '']], ['tests/stability.test.cjs']],
     ['secours-sans-avc', 'la recherche se termine même sans passage en AVC possible', [['if (lane.codecMissing > 0 && streamInfo.ModifiedM3U8 &&', 'if (lane.codecMissing > 0 &&']], ['tests/stability.test.cjs']],
@@ -216,7 +219,8 @@ const groups = {
         'numero-twitch-invente', 'fin-de-pub-du-secours-ignoree', 'qualite-ancienne-fenetre', 'retour-sans-numeros-perdu',
         'annonce-apres-nouvelle-pub', 'annonce-sous-cue', 'annonce-apres-coupure', 'annonce-adresse-pub',
         'numero-interne-publie', 'ouverture-date-ignoree', 'fin-perimee', 'secours-relu-tard', 'retour-page-sans-numero',
-        'retour-retarde', 'sonde-trop-tot', 'sonde-sans-limite', 'reprise-double', 'reprise-autre-lecteur'],
+        'retour-retarde', 'sonde-trop-tot', 'sonde-sans-limite', 'reprise-double', 'reprise-autre-lecteur',
+        'secours-abandonne', 'secours-expire'],
     engine: ['vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
@@ -254,10 +258,17 @@ const results = [];
 try {
     const intact = path.join(dir, 'intact.user.js');
     fs.writeFileSync(intact, original);
-    for (const testFile of files) {
+    // A named mutation may need just one browser file. Validate the intact
+    // script before each file's first use, including any fallback suite.
+    // Keep the full preflight for the quick sample and complete audit.
+    const checked = new Set();
+    function checkIntact(testFile) {
+        if (checked.has(testFile)) return;
         const failed = runFile(testFile, intact);
         if (failed.length) throw Error('Échec sur le script intact dans ' + testFile + ' — ' + failed.join(', '));
+        checked.add(testFile);
     }
+    if (!only.length || allFiles) for (const testFile of files) checkIntact(testFile);
     // Check that every transform still targets the current script. Parsing each variant in memory
     // also catches stale browser-only mutations on the short run without starting a browser.
     const { Script } = require('node:vm');
@@ -278,6 +289,7 @@ try {
         const order = quick ? [target.get(id)] : [...new Set([target.get(id), ...first, ...files])].filter(f => files.includes(f));
         const killers = [];
         for (const testFile of order) {
+            checkIntact(testFile);
             const failed = runFile(testFile, file);
             if (!failed.length) continue;
             const confirmed = quick ? runFile(testFile, file) : failed;

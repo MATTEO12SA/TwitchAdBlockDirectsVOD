@@ -4,6 +4,43 @@ const { test } = require('node:test');
 const { chromium, testBrowsers, assert, openPlayer, drive, player, until, adBreak, endBreak } = require('./page-player-common.cjs');
 
 for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
+    test(name + ': Auto bitrate reaches the right video worker before load even when the timer missed the player', async t => {
+        const browser = await chromium.launch({ executablePath, headless: true });
+        t.after(() => browser.close());
+        const fake = await openPlayer(browser, { before: [`
+            Object.defineProperty(navigator, 'connection', {value: {downlink: 10, effectiveType: '4g'}});
+            window.__sent = [];
+            const post = Worker.prototype.postMessage;
+            Worker.prototype.postMessage = function(message) {
+                if (message?.funcName) window.__sent.push(message.funcName);
+                return post.apply(this, arguments);
+            };
+        `] });
+        try {
+            const result = await fake.page.evaluate(() => {
+                const player = document.getElementById('root').__reactContainer$fixture.child.stateNode.props.mediaPlayerInstance;
+                const worker = window.__fixture.worker;
+                player.getQuality = () => ({ group: '' });
+                player.setAutoInitialBitrate = rate => worker.postMessage({funcName: 'setAutoInitialBitrate', args: [rate]});
+                const send = () => worker.postMessage({funcName: 'load'});
+                player.core.worker = {};
+                send();
+                player.core.worker = worker;
+                localStorage.setItem('video-quality', '{"default":"480p30"}');
+                send();
+                localStorage.removeItem('video-quality');
+                send();
+                send();
+                const buf = new ArrayBuffer(8);
+                worker.postMessage({funcName: 'other', buf}, [buf]);
+                return {sent: window.__sent, transferred: buf.byteLength === 0};
+            });
+            assert.deepEqual(result.sent, ['load', 'load', 'setAutoInitialBitrate', 'load', 'load', 'other']);
+            assert.equal(result.transferred, true);
+            assert.deepEqual(fake.pageErrors, []);
+        } finally { await fake.close(); }
+    });
+
     test(name + ': stalled midroll, distinguish an automatic pause from a viewer pause', { timeout: 40000 }, async t => {
         const browser = await chromium.launch({ executablePath, headless: true });
         t.after(() => browser.close());

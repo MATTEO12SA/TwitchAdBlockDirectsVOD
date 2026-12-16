@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.4 — 16 décembre 2026
+
+En mode Auto, le réglage de débit pouvait arriver après le début du chargement. Le script le vérifie désormais juste avant que le lecteur demande le direct. Les réglages manuels, les connexions lentes et l’économie de données gardent leurs protections.
+
+Lors d’une longue coupure, remplacer un flux de secours après une minute pouvait lui faire recevoir une nouvelle pub juste avant le retour de la vidéo. Si la fin annoncée est proche, le script conserve la session jusqu’à 15 secondes de plus. Seule la présence de vidéo sans pub autorise la reprise. Quand Twitch change de qualité, le script évite de relancer des recherches inutiles sur une qualité délaissée.
+
 ## 40.0.3 — 16 décembre 2026
 
 Après un blocage pendant une pub, le lecteur pouvait se recharger une seconde fois alors que le direct venait de reprendre. Le script reconnaît désormais la relance déjà effectuée pour cette coupure sur ce lecteur. Cette protection expire au bout de 15 secondes et laisse la coupure suivante suivre son cours normal.
