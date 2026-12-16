@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.6
+// @version      40.0.7
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.6';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.7';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -412,6 +412,8 @@
                     ${tableBackupTypes.toString()}
                     ${tableOpenBackup.toString()}
                     ${tableMoveToAvc.toString()}
+                    ${tableOpeningObsolete.toString()}
+                    ${tableFindOpeningAvc.toString()}
                     ${tableWantsBackup.toString()}
                     ${tableCheckQuality.toString()}
                     ${tableBackupHasAd.toString()}
@@ -563,7 +565,7 @@
                         playerBufferState.tableBreak = e.data.liveTable === true;
                         // A normal poll supersedes even an in-flight recovery check.
                         playerBufferState.silentBreak = e.data.hasAds && e.data.liveTable ? {
-                            worker: this, path: location.pathname, seen: Date.now()
+                            worker: this, path: location.pathname, seen: Date.now(), opening: e.data.waitingForLive === true
                         } : null;
                         playerBufferState.inAdBreak = !!e.data.hasAds;
                         playerBufferState.allBackupsAdLaden = e.data.allBackupsAdLaden === true;// MATTEO12SA
@@ -1909,7 +1911,7 @@
         // Leave different renditions and date alignment to the normal path.
         if (lane.openingAds && lane.servedTo === null && lane.top === null && !lane.backupRounds &&
             !lane.backupTried.size && !streamInfo.IsMidroll && SimulatedAdsDepth === 0 &&
-            types[0] === 'mobile_feed' && types[1] === 'site' && Number(want.Resolution?.split('x')[1]) > 360 &&
+            types[0] === 'mobile_feed' && types[1] === 'site' && Number(want.Resolution?.split('x')[1]) > 0 &&
             !streamInfo.BackupEncodingsM3U8Cache[types[0]] && active()) {
             const reads = lane.openingReads = new Map();
             const replay = Symbol('check through the regular table');
@@ -2013,12 +2015,16 @@
     // A player in HEVC or AV1 cannot play the blank video (AVC): the page's master is turned to AVC and the player
     // reloaded onto it, as 38.5.0 did at every break of such a stream (scamorza/TwitchAdBlock and ryanbr saw Twitch's
     // Error #3000/#4000 otherwise). True while the player still has to move: nothing blank is given meanwhile.
-    function tableMoveToAvc(streamInfo, lane, why) {
+    function tableMoveToAvc(streamInfo, lane, why, liveAvc = false) {
         const want = streamInfo.Urls[lane.url];
         const family = want ? videoCodecFamily(want.Codecs) : 'unknown';
         if (family !== 'hevc' && family !== 'av1') return false;
         // Never feed an AVC blank to an enhanced decoder, even on an enhanced-only master.
         if (!lane.breakActive || !streamInfo.IsShowingAd || !streamInfo.ModifiedM3U8) return true;
+        // 40.0.7: no AVC blank is needed before the very first frame. An
+        // empty waiting playlist works with the original codec. Do not reload
+        // onto a different decoder unless it can actually show live video.
+        if (lane.coldStart && lane.servedTo === null && !liveAvc) return true;
         if (!streamInfo.IsUsingModifiedM3U8) {
             streamInfo.IsUsingModifiedM3U8 = true;
             streamInfo.LastPlayerReload = Date.now();
@@ -2026,6 +2032,63 @@
             postMessage({ key: 'ReloadPlayer', kind: 'codec-avc' });
         }
         return true;
+    }
+    // A newer rendition has already sent the player live video. A late reply
+    // for the original opening must not restart it or put the wait banner back.
+    function tableOpeningObsolete(streamInfo, lane) {
+        return lane.coldStart && lane.servedTo === null && Object.values(streamInfo.TableLanes).some(other =>
+            other !== lane && other.mainSeenAt >= lane.mainSeenAt && other.servedTo !== null &&
+            (other.backup?.lastLive != null || (!other.breakActive && other.mainEdge !== null)));
+    }
+    // Check existing sessions without this codec or with an ad in this codec.
+    // Never put AVC samples in the HEVC/AV1 table. A cold codec change still
+    // goes through the player's own master, and only after proof of live video.
+    async function tableFindOpeningAvc(streamInfo, lane, realFetch, generation) {
+        const want = streamInfo.Urls[lane.url];
+        if (!want || !['hevc', 'av1'].includes(videoCodecFamily(want.Codecs))) return false;
+        const current = () => !streamInfo.Retired && lane.generation === generation &&
+            lane.breakActive && lane.top === null && lane.servedTo === null && !streamInfo.IsUsingModifiedM3U8 &&
+            tableWantsBackup(lane, Date.now()) && !tableOpeningObsolete(streamInfo, lane);
+        const types = tableBackupTypes();
+        const avc = { ...want, Codecs: 'avc1' };
+        let next = 0, found = false;
+        const search = async () => {
+            while (!found && current() && next < types.length) {
+                const index = next++, type = types[index];
+                const master = streamInfo.BackupEncodingsM3U8Cache[type];
+                if (!master || !lane.backupTried.has(type) || index < SimulatedAdsDepth - 1) continue;
+                try {
+                    if (!streamInfo.BackupSessionAdSince[type] && tablePickVariant(master, want)) continue;
+                    const variant = tablePickVariant(master, avc);
+                    if (!variant) continue;
+                    (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(type);
+                    const response = await fetchPlaylistWithin(realFetch, variant.url, 1500);
+                    if (found || !current()) return false;
+                    if (response.status !== 200 || streamInfo.BackupEncodingsM3U8Cache[type] !== master) continue;
+                    const parsed = tableParse(response.body);
+                    if (!parsed.ok || parsed.ended || parsed.unnumberedLive) continue;
+                    if (tableBackupHasAd(parsed)) {
+                        streamInfo.BackupSessionAdSince[type] ||= Date.now();
+                        if (Number.isFinite(parsed.adEndsAt)) (lane.backupAdEndsAt || (lane.backupAdEndsAt = new Map())).set(type, parsed.adEndsAt);
+                        continue;
+                    }
+                    if (!parsed.lastLive) continue;
+                    // Date alignment mutates a lane. Use a disposable one, never
+                    // the decoder's actual table, while validating the candidate.
+                    if (parsed.sessionNumbers) {
+                        const check = tableLane({}, lane.url);
+                        check.openingAds = lane.openingAds;
+                        if (!tableAlignByDate(check, parsed) || !parsed.lastLive) continue;
+                    }
+                    found = true;
+                    return true;
+                } catch { /* another session may already be live */ }
+            }
+            return false;
+        };
+        const first = search(), second = search();
+        const ready = await Promise.race([first.then(ok => ok || second), second.then(ok => ok || first)]);
+        return ready && current();
     }
     function tableWantsBackup(lane, now) {
         return now - lane.mainSeenAt < 12000 && (lane.breakActive ||
@@ -2131,7 +2194,14 @@
                         break;
                     }
                     if (await tableOpenBackup(streamInfo, lane, realFetch, generation)) continue;
-                    if (!current() || !lane.breakActive) break;
+                    if (!current() || !lane.breakActive || tableOpeningObsolete(streamInfo, lane)) break;
+                    const coldCodec = lane.coldStart && lane.servedTo === null;
+                    const canSwitch = (coldCodec || lane.codecMissing > 0) && streamInfo.ModifiedM3U8 && !streamInfo.IsUsingModifiedM3U8;
+                    if (canSwitch && coldCodec) {
+                        const ready = await tableFindOpeningAvc(streamInfo, lane, realFetch, generation);
+                        if (!current() || !lane.breakActive || tableOpeningObsolete(streamInfo, lane)) break;
+                        if (ready && tableMoveToAvc(streamInfo, lane, 'live AVC backup', true)) break;
+                    }
                     // MATTEO12SA 40.0.0: every backup carries an ad only if one was seen with an ad. With no backup at all
                     // (tokens refused, no session), a reload of a player stuck loading may still help, as with 38.5.0. Either
                     // way the round found nothing: blank video may fill the break at once (roundFoundNothing).
@@ -2140,8 +2210,7 @@
                     lane.roundFoundNothing = true;
                     // tableMoveToAvc also returns true to forbid blanks on an enhanced-only player.
                     // Without an AVC master, keep checking compatible sessions for the end of their own ad.
-                    if (lane.codecMissing > 0 && streamInfo.ModifiedM3U8 && !streamInfo.IsUsingModifiedM3U8 &&
-                        tableMoveToAvc(streamInfo, lane, 'no backup in its codec')) break;
+                    if (canSwitch && !coldCodec && tableMoveToAvc(streamInfo, lane, 'no backup in its codec')) break;
                     lane.finishOpening?.();
                     lane.backupRounds++;
                     lane.backupTried.clear();
@@ -2432,6 +2501,9 @@
         const inBreak = simulated || (!sameReturn && (tableInBreak(parsed) || heldTail));
         if (inBreak && !lane.breakActive) {
             lane.breakActive = true;
+            lane.coldStart = lane.top === null && !parsed.unnumberedLive && lane.servedTo === null &&
+                lane.rawServedTo === null && !lane.lastText && !simulated &&
+                !(streamInfo.IsShowingAd && streamInfo.IsMidroll) && !/"midroll"/i.test(textStr);
             lane.generation++;
             lane.tailGap = false;
             lane.backupPolling = false;
@@ -2489,7 +2561,7 @@
         if (tableWantsBackup(lane, now)) tablePollBackup(streamInfo, lane, realFetch);
         // MATTEO12SA: one deadline shared by overlapping requests. Wake immediately on usable video,
         // exhaustion, or cancellation. An ad-only response is not a successful opening.
-        const cold = () => inBreak && !streamInfo.IsMidroll && lane.openingAds && lane.top === null &&
+        const cold = () => inBreak && !streamInfo.IsMidroll && (lane.coldStart || lane.openingAds) && lane.top === null &&
             lane.servedTo === null && lane.rawServedTo === null && !lane.lastText;
         if (inBreak && lane.backupPolling && (!lane.backupDelivered || cold())) {
             const generation = lane.generation;
@@ -2509,7 +2581,7 @@
                 });
             }
             await lane.openingWait;
-            if (streamInfo.Retired || !lane.breakActive || generation !== lane.generation) {
+            if (streamInfo.Retired || !lane.breakActive || generation !== lane.generation || tableOpeningObsolete(streamInfo, lane)) {
                 return lane.lastText || tableWaitingPlaylist(lane);
             }
         }
@@ -3031,7 +3103,7 @@
         const state = playerBufferState, watch = state.silentBreak;
         const now = Date.now();
         if (!watch || !state.inAdBreak || watch.path !== location.pathname || player.core?.worker !== watch.worker ||
-            !state.hasHadData || !gap.video.isConnected || isPageHidden() || document.pictureInPictureElement ||
+            (!state.hasHadData && !watch.opening) || !gap.video.isConnected || isPageHidden() || document.pictureInPictureElement ||
             now - gap.since < 6000 || now - watch.seen < 6000 || now - state.lastReloadAt < 15000 ||
             now - (state.lastSilentRecovery || 0) < 120000) return;
         if (watch.gap !== gap) {
@@ -3042,7 +3114,9 @@
         }
         // A fresh ad response renews the wait. An unresponsive worker gets one
         // bounded recovery too, after 30 s without either a poll or an ad response.
-        if (watch.live || now - Math.max(watch.seen, watch.started) >= 30000) {
+        // A player waiting for its first frame may stop requesting playlists.
+        // Only confirmed live video can restart that opening, never elapsed time.
+        if (watch.live || (!watch.opening && now - Math.max(watch.seen, watch.started) >= 30000)) {
             state.silentBreak = null;
             state.lastSilentRecovery = now;
             const previousId = state.reloadId;

@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.7 — 16 décembre 2026
+
+Quand un direct commence sur une pub en HEVC ou AV1, le lecteur pouvait se recharger en AVC alors que ce flux ne proposait lui aussi que de la publicité. Le script vérifie maintenant que le secours AVC propose du direct avant de changer de décodeur. Une réponse tardive de l’ancienne qualité ne doit plus interrompre la vidéo qui vient de démarrer.
+
+La recherche en parallèle fonctionne aussi pour les demandes en 360p et en 160p. Si le lecteur cesse de demander la vidéo avant la première image, le script vérifie le retour du direct avant de tenter une reprise. Lorsque Twitch ne fournit encore aucune image du direct, une attente reste possible.
+
 ## 40.0.6 — 16 décembre 2026
 
 Au démarrage pendant une pub, quand un secours tarde et qu’un autre ne donne que de la publicité, le script vérifie le suivant sans attendre le plus lent. Il vérifie au maximum deux sources à la fois pour la qualité demandée. Une réponse tardive ne remplace pas le flux déjà retenu.

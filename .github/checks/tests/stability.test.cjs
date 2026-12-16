@@ -110,6 +110,30 @@ test('silent-break recovery respects the current player, renews the wait on ads 
     assert.equal(reloads.length, 1);
 });
 
+test('pre-roll: a silent player with no frame can restart only after the worker confirms live video', () => {
+    const {scope}=engine();
+    const posts=[],reloads=[];
+    const worker={postMessage: m=>posts.push(m)};
+    const gap={video:{isConnected:true},since:scope.Date.now()-7000};
+    const watch={worker,path:'/test',seen:gap.since,opening:true};
+    scope.location.pathname=watch.path;
+    scope.document={};
+    scope.isPageHidden=()=>false;
+    scope.doTwitchPlayerTask=(...args)=>reloads.push(args);
+    scope.playerBufferState={silentBreak:watch,inAdBreak:true,hasHadData:false,lastReloadAt:0};
+    const tick=()=>scope.recoverSilentBreak({core:{worker}},gap);
+    tick();
+    assert.equal(posts.length,1);
+    scope.advance(31000);
+    tick();
+    assert.equal(reloads.length,0);
+    assert.equal(posts.length,2);
+    watch.live=true;
+    tick();tick();
+    assert.equal(reloads.length,1);
+    assert.equal(scope.playerBufferState.silentBreak,null);
+});
+
 test('only an actual silent restart suppresses post-ad on this worker, page and break for 15 s', () => {
     const { scope } = engine();
     const worker = { postMessage() {} };
@@ -248,6 +272,135 @@ function backupFixture(codecs = 'avc1.4d') {
 
 const adTag = '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad"\n';
 const commercial = '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad.ts\n';
+
+for (const codec of ['hev1.1.6.L150.B0','av01.0.12M.08']) {
+    test('pre-roll: no decoder change for ads alone, then the main stream plays in '+codec, async () => {
+        const {scope,stream,lane}=backupFixture(codec);
+        stream.IsShowingAd=lane.breakActive=false;
+        stream.ModifiedM3U8='avc-master';
+        scope.setTimeout=()=>{};
+        const reads=[];
+        const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+        const waiting=await scope.processPlaylist(media,ad,async url=>{
+            reads.push(url);
+            return new Response(ad);
+        });
+        assert.deepEqual(reads,['mobile_feed','site']);
+        assert.doesNotMatch(waiting,/ad\.ts|EXT-X-MAP|EXT-X-ENDLIST/);
+        assert.ok(scope.messages.some(m=>m.waitingForLive));
+        assert.equal(stream.IsUsingModifiedM3U8,false);
+        assert.equal(lane.top,null);
+        const live=await scope.processPlaylist(media,playlist(102),scope.fetch);
+        assert.match(live,/104\.ts/);
+        assert.ok(!scope.messages.some(m=>m.kind?.startsWith('codec-')));
+    });
+}
+
+test('pre-roll: a marker alone or an ad without a sequence must not trigger an empty AVC reload', async () => {
+    for (const payload of [adTag, adTag+commercial]) {
+        const {scope,stream,lane}=backupFixture('hev1.1.6.L150.B0');
+        stream.IsShowingAd=lane.breakActive=false;
+        stream.ModifiedM3U8='avc-master';
+        scope.setTimeout=()=>{};
+        const waiting=await scope.processPlaylist(media,'#EXTM3U\n'+payload,async ()=>new Response('#EXTM3U\n'+adTag+commercial));
+        assert.doesNotMatch(waiting,/ad\.ts|EXT-X-MAP|EXT-X-ENDLIST/);
+        assert.ok(scope.messages.some(m=>m.waitingForLive));
+        assert.equal(stream.IsUsingModifiedM3U8,false);
+    }
+});
+
+test('pre-roll: live AVC alongside an HEVC ad in the same session is still usable', async () => {
+    const {scope,stream,lane}=backupFixture('hev1.1.6.L150.B0');
+    stream.IsShowingAd=lane.breakActive=false;
+    stream.ModifiedM3U8='avc-master';
+    scope.setTimeout=()=>{};
+    const reads=[];
+    for (const name of scope.BackupPlayerTypes)
+        stream.BackupEncodingsM3U8Cache[name]+=variant('1920x1080',60,name+'-hevc').replace('avc1.4d','hev1.1.6.L150.B0');
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+    await scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        return new Response(url==='mobile_feed'?playlist(100):ad);
+    });
+    assert.deepEqual(reads.slice(0,2),['mobile_feed-hevc','site-hevc']);
+    assert.ok(reads.includes('mobile_feed'));
+    assert.deepEqual(scope.messages.filter(m=>m.key==='ReloadPlayer').map(m=>m.kind),['codec-avc']);
+    assert.equal(lane.rows.size,0);
+});
+
+test('pre-roll: an old HEVC request cannot interrupt another rendition that has started playing', async () => {
+    const {scope,stream,lane}=backupFixture('hev1.1.6.L150.B0');
+    stream.IsShowingAd=lane.breakActive=false;
+    stream.ModifiedM3U8='avc-master';
+    scope.setTimeout=()=>{};
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+    let release;
+    const hold=new Promise(r=>{release=r;});
+    const first=scope.processPlaylist(media,ad,async ()=>{await hold;return new Response(playlist(100));});
+    await new Promise(setImmediate);
+    scope.advance(200);
+    const second=media+'-second';
+    scope.StreamInfosByUrl[second]=stream;
+    stream.Urls[second]={...stream.Urls[media],Codecs:'avc1.4d'};
+    assert.match(await scope.processPlaylist(second,ad,async ()=>new Response(playlist(100))),/102\.ts/);
+    const count=scope.messages.length;
+    release();
+    assert.doesNotMatch(await first,/ad\.ts|102\.ts/);
+    assert.equal(stream.IsUsingModifiedM3U8,false);
+    assert.equal(stream.AllBackupsAdLaden,false);
+    assert.ok(!scope.messages.slice(count).some(m=>m.waitingForLive || m.key==='ReloadPlayer'));
+});
+
+test('pre-roll: an AVC ad near its end retains the same session past 60 seconds', async () => {
+    const {scope,stream,lane}=backupFixture('hev1.1.6.L150.B0');
+    stream.ModifiedM3U8='avc-master';
+    const start=scope.Date.now();
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag.trim()+',START-DATE="'+new Date(start).toISOString()+'",DURATION=66\n'+commercial;
+    for (const type of scope.BackupPlayerTypes) stream.BackupSessionAdSince[type]=start;
+    scope.advance(60000);
+    lane.mainSeenAt=scope.Date.now();
+    lane.coldStart=true;
+    scope.setTimeout=()=>{};
+    scope.tablePollBackup(stream,lane,async ()=>new Response(ad));
+    await new Promise(setImmediate);
+    assert.equal(lane.backupRounds,1);
+    assert.ok(stream.BackupEncodingsM3U8Cache.mobile_feed);
+    assert.equal(stream.IsUsingModifiedM3U8,false);
+});
+
+test('pre-roll: a late AVC response requires the same opening, current session and live video', async () => {
+    for (const mode of ['live','ad','expired','retired','new-generation','main-back','stale-master','error']) {
+        const {scope,stream,lane}=backupFixture('hev1.1.6.L150.B0');
+        stream.ModifiedM3U8='avc-master';
+        lane.coldStart=true;
+        lane.backupTried.add('mobile_feed');
+        let release;
+        const pending=scope.tableFindOpeningAvc(stream,lane,async ()=>new Promise(r=>{release=r;}),lane.generation);
+        await new Promise(setImmediate);
+        if(mode==='expired')scope.advance(13000);
+        if(mode==='retired')scope.retireStream(stream);
+        if(mode==='new-generation')lane.generation++;
+        if(mode==='main-back')lane.top=101;
+        if(mode==='stale-master')stream.BackupEncodingsM3U8Cache.mobile_feed='replacement';
+        release(new Response(mode==='ad'?'#EXTM3U\n'+adTag+commercial:playlist(100),{status:mode==='error'?503:200}));
+        assert.equal(await pending,mode==='live',mode);
+        assert.equal(lane.rows.size,0);
+        assert.equal(stream.IsUsingModifiedM3U8,false);
+    }
+});
+
+test('pre-roll: HEVC can change decoder once an AVC session has actual video', async () => {
+    const {scope,stream,lane}=backupFixture('hev1.1.6.L150.B0');
+    stream.IsShowingAd=lane.breakActive=false;
+    stream.ModifiedM3U8='avc-master';
+    scope.setTimeout=()=>{};
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+    const first=await scope.processPlaylist(media,ad,async url=>new Response(url==='site'?playlist(100):ad));
+    assert.doesNotMatch(first,/ad\.ts|102\.ts|EXT-X-MAP|EXT-X-ENDLIST/);
+    assert.equal(lane.rows.size,0);
+    assert.equal(stream.IsUsingModifiedM3U8,true);
+    assert.deepEqual(scope.messages.filter(m=>m.key==='ReloadPlayer').map(m=>m.kind),['codec-avc']);
+});
 
 test('only an idle rendition with no clean backup can yield its next round to the active one', async () => {
     for (const [age, otherAge, polling, exhausted, skip] of [
@@ -926,15 +1079,17 @@ test('opening ad waits for playable video, then releases without a polling tick'
     await pending;
 });
 
-test('pre-roll: a slow mobile playlist cannot block a compatible site picture or replace it later', async () => {
+for (const resolution of ['1920x1080','640x360','284x160'])
+test('pre-roll: a slow mobile playlist cannot block a compatible site picture or replace it later at '+resolution, async () => {
     const {scope,stream,lane}=engine();
+    stream.Urls[media].Resolution=resolution;
     const timers=new Map(), reads=[], opens=[];
     scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
     scope.clearTimeout=fn=>timers.delete(fn);
     scope.openBackupSession=async (info,type)=>{
         opens.push(type);
         info.BackupSessionStartedAt[type]=scope.Date.now();
-        return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant('1920x1080',60,type);
+        return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant(resolution,60,type);
     };
     let late;
     const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;

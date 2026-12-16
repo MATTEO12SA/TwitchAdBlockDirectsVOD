@@ -317,6 +317,29 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
+        await t.test('pre-roll without a picture: HEVC waits for real video instead of reloading onto an AVC ad', async () => {
+            const fake = await open({ matteo12sa_warmBackups: 'false' });
+            try {
+                const state = fake.twitch.state;
+                state.enhanced = 'hevc';
+                state.enhancedBackups = [];
+                state.fmp4 = state.openingAd = state.mainAds = state.backupAds = true;
+                await fake.useVariant('-1440p60.');
+                const waiting = await fake.poll();
+                assert.equal(waiting.key, 'fixture-playlist');
+                assert.doesNotMatch(waiting.text, /\/ad-|#EXT-X-MAP|#EXT-X-ENDLIST/);
+                assert.equal(segments(waiting.text).length, 0);
+                assert.equal((await fake.messages()).filter(m => m.key === 'ReloadPlayer').length, 0);
+                assert.match((await fake.fetchText(USHER)).text, /hev1\./);
+                state.mainAds = false;
+                const live = await fake.poll();
+                assert.match(live.text, /\/live-/);
+                assert.doesNotMatch(live.text, /\/ad-/);
+                assert.deepEqual((await fake.messages()).filter(m => m.key === 'ReloadPlayer' && /^codec-/.test(m.kind)), []);
+                assert.deepEqual(fake.pageErrors, []);
+            } finally { await fake.close(); }
+        });
+
         await t.test('HEVC from the opening ad, AVC-only backups: no blank, no late switch back to AVC', async () => {
             const fake = await open({ matteo12sa_warmBackups: 'false' });
             try {
@@ -326,6 +349,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 // Cache the enhanced page master before the backup masters are requested.
                 await fake.fetchText(USHER);
                 state.enhanced = false;
+                state.openingAd = true;
                 state.mainAds = true;
                 const opening = await fake.poll();
                 assert.equal(opening.key, 'fixture-playlist');

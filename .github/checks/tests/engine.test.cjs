@@ -217,10 +217,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      waiting for live video without handing ad addresses to the player.
 //  39. 40.0.6: reuse a freed opening slot for the next source and
 //      recheck HD sooner when the first picture came from a low backup.
+//  40. 40.0.7: verify AVC video before a cold decoder change, include
+//      matching small renditions, and recover a silent opening on live proof.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'bb89437eae7085f2f64f82e92cc9f922e0fbaf6a5f4259089e0bd792553662a8');
+        'c175d9848ab6d577d12b35dbd1151d93d17dcbd0865b89488d00ae698f57073e');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
