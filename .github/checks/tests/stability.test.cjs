@@ -2681,3 +2681,199 @@ test('React player lookup skips a deleted instance before its replacement and a 
     current = root(owner(replacement));
     assert.equal(scope.getPlayerAndState().player, replacement);
 });
+
+// 40.0.11. The manager never accepts a worker-supplied network target.
+test('mobile manager reuses the clicked master and serves only its Twitch variants anonymously', async () => {
+    const {scope} = engine();
+    const mediaUrl = 'https://video-weaver.test.ttvnw.net/v1/live.m3u8';
+    const calls = [], worker = {}, click = {path:'/test'};
+    Object.assign(scope, {URLSearchParams, _isNested:false, managedSessions:new WeakMap(),
+        playerBufferState:{openingClick:click}, location:new URL('https://www.twitch.tv/previous'),
+        GM_xmlhttpRequest:r => {
+            calls.push(r);
+            const responseText = r.method === 'POST' ? JSON.stringify({data:{
+                streamPlaybackAccessToken:{value:'{}', signature:'sig'}
+            }}) : r.url === mediaUrl ? playlist(100) : '#EXTM3U\n' + variant('1920x1080',60,mediaUrl) +
+                variant('640x360',30,'https://cdn.invalid/file.m3u8');
+            r.onload({status:200,responseText});
+        }});
+    const read = variant => scope.managerMobile(worker, {mobile:'test',id:55,variant});
+    assert.equal((await read()).status,503);
+    click.master = scope.managerMobile(click, {mobile:'test'}, true);
+    await click.master;
+    assert.equal(calls.length,2);
+    scope.location.pathname = '/test';
+    assert.equal((await read()).id,55);
+    assert.equal((await read('https://cdn.invalid/file.m3u8')).status,503);
+    assert.equal((await read(mediaUrl+'?extra=1')).status,503);
+    assert.equal((await scope.managerMobile({}, {mobile:'test',variant:mediaUrl})).status,503);
+    assert.equal((await read(mediaUrl)).body,playlist(100));
+    assert.deepEqual(calls.map(r=>new URL(r.url).hostname),['gql.twitch.tv','usher.ttvnw.net','video-weaver.test.ttvnw.net']);
+    assert.ok(calls.every(r=>r.anonymous && !r.headers.Authorization && r.redirect==='error'));
+    assert.equal(JSON.parse(calls[0].data).variables.login,'test');
+    scope.location.pathname='/changed';
+    assert.equal((await read(mediaUrl)).status,503);
+    assert.equal(calls.length,3);
+});
+
+test('public archive rejects stale, ended, interrupted, malformed and advertising lists', () => {
+    const {scope} = engine();
+    const text = '#EXTM3U\n#EXTINF:12.200,\n0.ts\n#EXTINF:10.000,\n1.ts\n#EXTINF:10.000,\n2.ts\n';
+    const parse = (s, age=500) => scope.archiveTail(s, 1000, 33200+age);
+    assert.equal(parse(text).tail.at(-1).file, '2.ts');
+    const observed='#EXTM3U\n#EXTINF:11.084,\n610.ts\n#EXTINF:11.650,\n611.ts\n';
+    const recent=scope.archiveTail(observed, 1000, 25734);
+    assert.equal(recent.target,12);
+    assert.equal(recent.age,2000);
+    assert.equal(recent.tail.at(-1).file,'611.ts');
+    assert.equal(parse(text).target,13);
+    assert.equal(parse(text.replace('12.200','31.000')),null);
+    assert.equal(parse(text,25000),null);
+    assert.equal(parse(text,-5000),null);
+    assert.equal(parse(text.replace('2.ts','10.ts')),null);
+    assert.equal(parse(text.replace('2.ts','https://fixture.invalid/2.ts')),null);
+    assert.equal(parse(text.replace('2.ts','2.mp4')),null);
+    assert.equal(parse(text.replace('1.ts','../1.ts')),null);
+    for(const bad of ['#EXT-X-ENDLIST','#EXT-X-GAP','#EXT-X-DATERANGE:ID="x"','#EXT-X-DISCONTINUITY',
+        '#EXT-X-BYTERANGE:10','#EXT-X-KEY:METHOD=AES-128','#EXTINF:10,Amazon|fixture\n3.ts']) {
+        assert.equal(parse(text+bad+'\n'),null,bad);
+    }
+    const mp4 = text.replace('#EXTM3U','#EXTM3U\n#EXT-X-MAP:URI="init-0.mp4"').replaceAll('.ts','.mp4');
+    assert.equal(parse(mp4).map,'init-0.mp4');
+    assert.equal(parse(mp4.replace('init-0','../init-0')),null);
+});
+
+function archiveFixture(change='') {
+    const {scope,stream}=engine(), now=scope.Date.now();
+    const url='https://video-weaver.test.ttvnw.net/live.m3u8';
+    const lane=scope.tableLane(stream,url), queries=[], fetched=[], timers=new Map();
+    const options={Codecs:'avc1.4d', Resolution:'1280x720', FrameRate:60};
+    stream.ResolutionList.push(stream.Urls[url]=options);
+    scope.StreamInfosByUrl[url]=stream;
+    scope.tableBreakStarted(stream, '"PREROLL"', now);
+    Object.assign(lane,{coldStart:true, breakActive:true, mainSeenAt:now, mainMs:0, mobileAd:true, discSeq:0});
+    scope.URLSearchParams=URLSearchParams;
+    scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
+    scope.clearTimeout=fn=>timers.delete(fn);
+    scope.gqlRequest=async (body,anon,channel)=>{
+        queries.push([!!body.query,anon,channel]);
+        if(change==='retire')scope.retireStream(stream);
+        if(change==='live')lane.top=32;
+        if(change==='variant')lane.generation++;
+        if(change==='new')scope.StreamInfos.test={};
+        const vod={id:'91',broadcastType:'ARCHIVE',broadcast:{id:change==='different'?'wrong':'abc'}};
+        const live={id:'abc',createdAt:new Date(now-23000).toISOString(),archiveVideo:vod};
+        const value=JSON.stringify({authorization:{forbidden:change==='denied'}});
+        return {json:async()=>({data:body.query?{user:{stream:live}}:{videoPlaybackAccessToken:{signature:'sig',value}}})};
+    };
+    const get=async u=>{
+        fetched.push(u);
+        const host=change==='redirect'?'other.invalid':'test.cloudfront.net';
+        return new Response(u.includes('/vod/')?'#EXTM3U\n'+variant('1920x1080',60,'https://test.cloudfront.net/large.m3u8')+
+            variant('1280x720',60,'https://'+host+'/720/list.m3u8'):
+            (change==='late'&&fetched.length===2?'#EXTM3U\n':'#EXTM3U\n#EXTINF:10,\n0.ts\n#EXTINF:10,\n1.ts\n'));
+    };
+    return {scope,stream,lane,queries,fetched,timers,get};
+}
+
+test('archive is provisional and may never outrank a live response, a new channel or a denied token',async()=>{
+    for(const change of ['different','denied','redirect','retire','new','live','variant','ad-free','midroll','off','clean','hevc']) {
+        const {scope,stream,lane,queries,fetched,get}=archiveFixture(change);
+        if(change==='ad-free')stream.ViewerAdFree=true;
+        if(change==='midroll')stream.IsMidroll=true;
+        if(change==='off')stream.OpeningArchiveAllowed=false;
+        if(change==='hevc')stream.Urls[lane.url].Codecs='hev1';
+        if(change==='clean')lane.top=42;
+        scope.prepareOpeningArchive(stream,lane,get);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(scope.openingArchiveWindow(stream,lane,scope.Date.now()),null,change);
+        assert.equal(fetched.length,change==='redirect'?1:0,change);
+        if(['ad-free','midroll','off','clean','hevc'].includes(change))assert.equal(queries.length,0);
+        else assert.equal(queries.length,['denied','redirect'].includes(change)?2:1,change);
+    }
+});
+
+test('a fast clean mobile answer stops the archive before a token or video is requested',async()=>{
+    const {scope,stream,lane,queries,fetched,timers,get}=archiveFixture();
+    lane.mobileAd=false;
+    scope.prepareOpeningArchive(stream,lane,get);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(queries,[[true,true,'test']]);
+    assert.equal(fetched.length,0);
+    lane.top=100;
+    const retry=[...timers].find(([,delay])=>delay===500);
+    retry[0]();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(queries,[[true,true,'test']]);
+    assert.equal(fetched.length,0);
+});
+
+test('one public archive serves current video and hands the next number to the live edge',async()=>{
+    for(const change of ['','late']){
+        const {scope,stream,lane,queries,fetched,timers,get}=archiveFixture(change);
+        scope.prepareOpeningArchive(stream,lane,get);
+        scope.prepareOpeningArchive(stream,lane,get);
+        await new Promise(resolve=>setImmediate(resolve));
+        if(change==='late'){
+            assert.equal(scope.openingArchiveWindow(stream,lane,scope.Date.now()),null);
+            scope.advance(1200);
+            const retry=[...timers].find(([,delay])=>delay===1200);
+            retry[0]();
+            await new Promise(resolve=>setImmediate(resolve));
+        }
+        assert.deepEqual(queries,[[true,true,'test'],[false,true,'test']]);
+        assert.equal(fetched[1],'https://test.cloudfront.net/720/list.m3u8');
+        const text=scope.openingArchiveWindow(stream,lane,scope.Date.now());
+        assert.match(text,/#EXT-X-TARGETDURATION:10\n/);
+        assert.match(text,/https:\/\/test\.cloudfront\.net\/720\/1\.ts/);
+        assert.doesNotMatch(text,/0\.ts|Amazon/);
+        assert.equal(sequenceOf(text),0);
+        assert.equal(scope.openingArchiveWindow(stream,lane,scope.Date.now()),text);
+        assert.equal(scope.messages.filter(m=>m.delayed).length,1);
+        assert.equal(scope.openingArchiveWindow(stream,lane,scope.Date.now()+25001),null);
+        const parsed=scope.tableParse(playlist(600,4));
+        scope.tableAbsorb(lane,parsed,'main','test');
+        lane.mainEdge=603;
+        const result=scope.tableServe(stream,lane,scope.Date.now(),true);
+        assert.equal(sequenceOf(result.text),1);
+        assert.equal(result.lo,603);
+        assert.match(result.text,/#EXT-X-DISCONTINUITY\n/);
+        assert.doesNotMatch(result.text,/#EXT-X-DISCONTINUITY-SEQUENCE:/);
+        assert.doesNotMatch(result.text,/cloudfront|Amazon|602\.ts/);
+        assert.equal(scope.tableServe(stream,lane,scope.Date.now(),true).text,result.text);
+        const more=scope.tableParse(playlist(604,20));
+        scope.tableAbsorb(lane,more,'main','test');
+        lane.mainEdge=623;
+        const after=scope.tableServe(stream,lane,scope.Date.now(),true);
+        assert.match(after.text,/#EXT-X-DISCONTINUITY-SEQUENCE:1\n/);
+        assert.doesNotMatch(after.text,/#EXT-X-DISCONTINUITY\n/);
+        assert.equal(scope.tableServe(stream,lane,scope.Date.now(),true).text,after.text);
+    }
+});
+
+test('after the archive, follow a new buffered live range once and respect player changes or manual input',()=>{
+    for(const change of ['play','pause','input','new','stale','worker','route','hidden','short','hole','thin']){
+        const {scope}=engine();
+        let timer, end=12;
+        const video={currentTime:3,readyState:4,isConnected:true,
+            buffered:{length:1,start:()=>0,end:()=>end}};
+        const worker={}, player={core:{worker},getHTMLVideoElement:()=>video};
+        Object.assign(scope,{location:new URL('https://www.twitch.tv/test'),playerBufferState:{},
+            getPlayerAndState:()=>({player}),isPageHidden:()=>change==='hidden',setTimeout:fn=>{timer=fn;}});
+        scope.followArchiveReturn(worker,'test');
+        if(change==='pause')video.paused=true;
+        if(change==='input')scope.playerBufferState.lastUserInputAt=scope.Date.now()+1;
+        if(change==='new')scope.playerBufferState.openingClick={};
+        if(change==='route')scope.location.pathname='/other';
+        if(change==='worker')player.core.worker={};
+        if(change==='short')video.currentTime=10;
+        if(change==='hole'||change==='thin'){
+            video.readyState=2;
+            video.buffered={length:2,start:i=>i?14:0,end:i=>i?end:3};
+        }
+        if(change!=='stale')end=15;
+        if(change==='thin')end=14.25;
+        timer();
+        assert.equal(video.currentTime,change==='play'?13.5:change==='short'?10:change==='hole'?14.05:3,change);
+    }
+});

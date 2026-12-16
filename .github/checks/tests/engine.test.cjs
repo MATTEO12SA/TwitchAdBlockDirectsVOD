@@ -227,10 +227,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  43. 40.0.10: revisit the mobile playlist during a slow opening, observe
 //      actual frame movement, tag console output and ignore deleted players.
 //      Distinguish a slow search from missing video data after selection.
+//  44. 40.0.11: prepare the public mobile session on a live click, use the
+//      manager for its playlists and try the same ongoing broadcast's public
+//      archive only while a confirmed opening ad leaves the player empty.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '06d616525fb8cae4c04cc92ceb9c788efbefd463138080a2528a5a1590443d5c');
+        '29872b96e9622a63732e8b3978f873a8368474cfd447e8c47eb7098cc04a8015');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

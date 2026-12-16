@@ -273,10 +273,10 @@ function fakeTwitch() {
     // pre-rolls had four ad segments. Durations are in ms, zero means already live.
     // Neither concurrent reads nor the player's own retry timer advance this clock.
     let opening;
-    function startPreRoll({ pageMs = 20000, backupMs = 22000, sessionMs = {}, fmp4 = false, lookAhead = !fmp4 } = {}) {
+    function startPreRoll({ pageMs = 20000, backupMs = 22000, sessionMs = {}, fmp4 = false, lookAhead = !fmp4, retained = fmp4 } = {}) {
         const start = state.seq;
         let elapsed = 0;
-        opening = { start, backupMs, lengths: { page: pageMs, 'page-360': pageMs, ...sessionMs }, fmp4, lookAhead };
+        opening = { start, backupMs, lengths: { page: pageMs, 'page-360': pageMs, ...sessionMs }, fmp4, lookAhead, retained };
         return ms => {
             assert.ok(Number.isSafeInteger(ms) && ms >= 0);
             elapsed += ms;
@@ -284,13 +284,13 @@ function fakeTwitch() {
         };
     }
     const openingMedia = type => {
-        const { start, backupMs, lengths, fmp4, lookAhead } = opening;
+        const { start, backupMs, lengths, fmp4, lookAhead, retained } = opening;
         const duration = lengths[type] ?? backupMs;
         const end = start + Math.floor(duration / 2000);
-        // fMP4 pre-roll captures retain the opening ad as the next segment
-        // arrives. Advance the right edge, keeping all positions until live.
+        // Twitch also retained the initial short ad window on a transport
+        // stream without EXT-X-MAP. This is independent of the container.
         const last = state.seq + 3;
-        const first = fmp4 && last < end ? start : state.seq;
+        const first = retained && last < end ? start : state.seq;
         const lines = ['#EXTM3U', '#EXT-X-VERSION:' + (fmp4 ? 6 : 3), '#EXT-X-TARGETDURATION:6', '#EXT-X-MEDIA-SEQUENCE:' + first];
         const head = playlistHead(first, streamSource(first, date(first), first < end ? 'Amazon|fixture' : 'live'));
         if (first < end) {
@@ -303,12 +303,13 @@ function fakeTwitch() {
         // Model the return as in heldMedia, including a change of source inside
         // the two hints. A live hint is not yet a playable EXTINF segment.
         for (let n = first; n <= last + (lookAhead ? 2 : 0); n++) {
-            // The observed fMP4 opening had additional ranges before segments 0 and 3.
+            // Both captured openings had additional ranges before segments 0 and 3.
             // Their classes were not recorded. Only their positions and lengths are known.
-            if (fmp4 && n < end && (n === start || n === start + 3)) {
+            if (retained && n < end && (n === start || n === start + 3)) {
                 lines.push(dateRange('range-' + n, 'fixture-range', date(n), 'DURATION=2.000'));
             }
-            if (fmp4 && n === first) lines.push('#EXT-X-DISCONTINUITY', init(n < end ? 'ad' : 'live'));
+            if ((retained || fmp4) && n === first) lines.push('#EXT-X-DISCONTINUITY');
+            if (fmp4 && n === first) lines.push(init(n < end ? 'ad' : 'live'));
             if (n === end && n > first) {
                 lines.push(streamSource(n, date(n), 'live'), '#EXT-X-DISCONTINUITY', '#EXT-X-TWITCH-LIVE-SEQUENCE:' + n);
                 if (fmp4) lines.push(init('live'));

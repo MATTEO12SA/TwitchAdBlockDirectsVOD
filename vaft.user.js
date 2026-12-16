@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.10
+// @version      40.0.11
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -11,11 +11,14 @@
 // @match        *://*.twitch.tv/*
 // @run-at       document-start
 // @inject-into  page
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @connect      gql.twitch.tv
+// @connect      ttvnw.net
 // @license      MIT; https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/blob/main/LICENSE
 // @copyright    2020-present TwitchAdSolutions Contributors, 2026 MATTEO12SA (modifications)
 // ==/UserScript==
-(function() {
+(function(window) {
     // Skip injection in nested frames that aren't legitimate Twitch embed contexts.
     // Twitch's main channel page has 5+ hidden cross-origin iframes (auth, analytics,
     // ad SDK, etc.) and userscript managers / uBO inject into all matching ones. Each
@@ -57,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.10';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.11';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -152,6 +155,9 @@
         scope.WarmBackupTypes = ['mobile_feed', 'site'];// opened ahead outside a break, never read before it, see keepBackupsReady
         scope.WarmBackupCheckMs = 30 * 1000;// how often a missing or old one is opened again outside a break
         scope.WarmBackupMaxAgeMs = 8 * 60 * 1000;// a backup opened ahead this long ago is opened again
+        scope.MobileManager = false;
+        scope.OpeningArchive = true;
+        scope.ManagedMedia = new Map();
         scope.FullQualityFirst = true;// autoplay (360p) stays behind every full-quality type: each poll of a break checks full quality first
         scope.BackupDeviceID = null;// worker side: the backup viewer's own device ID, made once
         scope.AnonymousRefusedAt = Object.create(null);// worker side: per player type, when Twitch last refused its backup token asked as a viewer of its own
@@ -164,7 +170,10 @@
     function retireStream(streamInfo) {
         if (!streamInfo) return;
         streamInfo.Retired = true;
-        for (const lane of Object.values(streamInfo.TableLanes || {})) lane.finishOpening?.();
+        for (const lane of Object.values(streamInfo.TableLanes || {})) {
+            if (lane.archive) clearTimeout(lane.archive.timer);
+            lane.finishOpening?.();
+        }
         for (const url in StreamInfosByUrl) {
             if (StreamInfosByUrl[url] === streamInfo) delete StreamInfosByUrl[url];
         }
@@ -423,6 +432,9 @@
                     ${tableLogBlank.toString()}
                     ${tableStripped.toString()}
                     ${tableWaitingPlaylist.toString()}
+                    ${archiveTail.toString()}
+                    ${prepareOpeningArchive.toString()}
+                    ${openingArchiveWindow.toString()}
                     ${serveLiveTable.toString()}
                     ${checkSilentBreak.toString()}
                     ${processPlaylist.toString()}
@@ -432,6 +444,7 @@
                     ${backupMasterUrl.toString()}
                     ${keepBackupsReady.toString()}
                     ${gqlRequest.toString()}
+                    ${workerRequest.toString()}
                     ${parseAttributes.toString()}
                     ${fetchPlaylistWithin.toString()}
                     ${getServerTimeFromM3u8.toString()}
@@ -453,6 +466,8 @@
                     NativeAdEnd = ${NativeAdEnd};
                     BackupPlayerTypes = ${JSON.stringify(BackupPlayerTypes)};// MATTEO12SA 38.5.0: without mobile_feed when switched off
                     BackupAsOwnViewer = ${BackupAsOwnViewer};
+                    MobileManager = ${typeof GM_xmlhttpRequest === 'function' && !_isNested && BackupAsOwnViewer};
+                    OpeningArchive = ${OpeningArchive && !_isNested && BackupAsOwnViewer};
                     WarmBackupTypes = ${JSON.stringify(WarmBackupTypes)};
                     FullQualityFirst = ${FullQualityFirst};
                     ForceAccessTokenPlayerType = ${JSON.stringify(ForceAccessTokenPlayerType)};
@@ -573,6 +588,8 @@
                         watchOpeningDelay(this, e.data);
                     } else if (e.data.key === 'OpeningVideoReady') {
                         observeOpeningVideo(this, e.data);
+                    } else if (e.data.key === 'ArchiveReturn') {
+                        followArchiveReturn(this, e.data.channel);
                     } else if (e.data.key === 'SilentBreakStatus') {
                         const watch = playerBufferState.silentBreak;
                         if (watch?.worker === this && watch.id === e.data.id) {
@@ -653,7 +670,7 @@
                 this.addEventListener('message', async event => {
                     if (event.data?.key == 'FetchRequest' && hookedTwitchWorkers.has(this)) {
                         const fetchRequest = event.data.value;
-                        const responseData = await handleWorkerFetchRequest(fetchRequest);
+                        const responseData = fetchRequest?.mobile ? await managerMobile(this, fetchRequest) : await handleWorkerFetchRequest(fetchRequest);
                         if (!hookedTwitchWorkers.has(this)) return;
                         this.postMessage({
                             key: 'FetchResponse',
@@ -990,6 +1007,17 @@
     // limit: a request that hung held the player's playlist with it until the browser gave up, minutes later (ryanbr
     // 68.5.11, xBandaku, TTV-AB; shown by live-faults.cjs).
     async function fetchPlaylistWithin(realFetch, url, ms = 8000) {
+        const channel = typeof ManagedMedia !== 'undefined' && ManagedMedia.get(url);
+        if (channel) {
+            try {
+                const response = await workerRequest({mobile:channel, variant:url, ms}, ms);
+                if (response.status === 200) return {status:200, body:await response.text()};
+            } catch {
+                ManagedMedia.delete(url);
+                return {status:504, body:'', timedOut:true};
+            }
+            ManagedMedia.delete(url);
+        }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), ms);
         try {
@@ -1687,6 +1715,14 @@
             lo--;
             seconds += durOf(lo);
         }
+        if (lane.archiveLast != null && lane.servedTo === null) {
+            // Return at the live edge instead of downloading the previous
+            // 30 seconds behind the archive, or reusing its segment numbers.
+            lo = hi;
+            lane.offset = lane.archiveLast + 1 - lo;
+            lane.archiveCut = lo;
+            lane.archiveLast = null;
+        }
         if (resume) {
             if (lane.offset == null) lane.offset = lane.rawServedTo + 1 - lo;
         } else if (lane.offset == null) {
@@ -1776,6 +1812,12 @@
         }
         const header = ['#EXTM3U', '#EXT-X-VERSION:' + Math.max(3, lane.version || 3), '#EXT-X-TARGETDURATION:' + Math.max(lane.targetDuration || 0, Math.ceil(maxDur)),
             '#EXT-X-MEDIA-SEQUENCE:' + ms];
+        // The archive uses a different timeline. Signal the change explicitly
+        // until the first live segment leaves, then count it exactly once.
+        if (lane.archiveCut != null && lo > lane.archiveCut) {
+            lane.discSeq++;
+            lane.archiveCut = null;
+        }
         if (lane.discSeq > 0) header.push('#EXT-X-DISCONTINUITY-SEQUENCE:' + lane.discSeq);
         // MATTEO12SA 40.0.0: Twitch's live number only while the page's playlist has it (tableMainNumbers).
         const twitchLo = lo - lane.numberShift;
@@ -1786,6 +1828,7 @@
             if (Number.isFinite(head.total)) header.push('#EXT-X-TWITCH-TOTAL-SECS:' + head.total.toFixed(3));
             header.push(...head.lines);
         }
+        if (lane.archiveCut === lo) header.push('#EXT-X-DISCONTINUITY');
         lines.unshift(...header);
         // Twitch's look-ahead (2 segments): without it the player sits further from the live edge.
         for (let n = hi + 1; n <= hi + 2; n++) {
@@ -1843,6 +1886,27 @@
         const current = () => !streamInfo.Retired && opening.get(playerType) === request;
         if (opening.has(playerType)) return opening.get(playerType);
         const load = async () => {
+            if (playerType === 'mobile_feed' && typeof MobileManager !== 'undefined' && MobileManager) {
+                try {
+                    const answer = await workerRequest({mobile:streamInfo.ChannelName}, 1450);
+                    if (!current()) return null;
+                    if (answer.ok) {
+                        const master = await answer.text();
+                        if (!current()) return null;
+                        if (master.trimStart().startsWith('#EXTM3U') && /^#EXT-X-STREAM-INF:/m.test(master)) {
+                            if (ManagedMedia.size > 64) ManagedMedia.clear();
+                            for (const raw of master.split(/\r?\n/)) {
+                                if (raw.startsWith('https://')) ManagedMedia.set(raw.trim(), streamInfo.ChannelName);
+                            }
+                            delete streamInfo.BackupSessionAdSince[playerType];
+                            streamInfo.BackupEncodingsM3U8Cache[playerType] = master;
+                            streamInfo.BackupSessionStartedAt[playerType] = Date.now();
+                            return master;
+                        }
+                    }
+                } catch {}
+                if (!current()) return null;
+            }
             const response = await getAccessToken(streamInfo.ChannelName, playerType);
             if (response.status !== 200 || streamInfo.Retired) return null;
             const json = await response.json();
@@ -2018,8 +2082,13 @@
                     if (finished || !active() || response.status !== 200 ||
                         streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
                     const parsed = tableParse(response.body);
-                    if (mobile && index === 0 && parsed.ok && !parsed.ended && parsed.hasAdSegment &&
-                        !parsed.lastLive && !parsed.unnumberedLive) revisit(master, variant).catch(() => {});
+                    if (index === 0 && parsed.ok && !parsed.ended && parsed.hasAdSegment &&
+                        !parsed.lastLive && !parsed.unnumberedLive) {
+                        if (mobile) revisit(master, variant).catch(() => {});
+                        lane.mobileAd = true;
+                        if (lane.archive?.queue.length) lane.finishOpening?.();
+                        else prepareOpeningArchive(streamInfo, lane, realFetch);
+                    }
                     if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive) return null;
                     if (!aligned(parsed)) return null;
                     if (tableBackupHasAd(parsed)) return replay;
@@ -2380,7 +2449,7 @@
                     // (tokens refused, no session), a reload of a player stuck loading may still help, as with 38.5.0. Either
                     // way the round found nothing: blank video may fill the break at once (roundFoundNothing).
                     const adSeen = tableBackupTypes(streamInfo, lane).some(type => !!streamInfo.BackupSessionAdSince[type]);
-                    if (lane.coldStart && !lane.backupRounds && !streamInfo.OpeningVideoSent && !streamInfo.IsMidroll) {
+                    if (lane.coldStart && !lane.backupRounds && !streamInfo.OpeningVideoSent && !streamInfo.ArchiveServed && !streamInfo.IsMidroll) {
                         postMessage({key:'OpeningVideoPending', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt,
                             exhausted:true, adSeen, mobileAd:!!streamInfo.BackupSessionAdSince.mobile_feed});
                     }
@@ -2543,6 +2612,9 @@
         streamInfo.TableLoggedBlocked = false;
         streamInfo.TableLoggedBlank = false;
         streamInfo.OpeningVideoSent = false;
+        streamInfo.ArchiveServed = false;
+        streamInfo.OpeningArchiveInfo = null;
+        streamInfo.OpeningArchiveAllowed = OpeningArchive && /"preroll"/i.test(textStr) && !SimulatedAdsDepth;
         streamInfo.TableBackupNumbers = 0;
         streamInfo.TableBlankNumbers = 0;
         streamInfo.TableBackupTypesUsed = new Set();
@@ -2581,7 +2653,8 @@
             postMessage({ key: 'ReloadPlayer', kind: 'codec-restore' });
         } else if (!NativeAdEnd) {
             postMessage({ key: 'ReloadPlayer', kind: 'forced-ad-end' });
-        } else {
+        } else if (!streamInfo.ArchiveServed) {
+            // The archive uses a separate timeline. Its latency is not the live latency.
             // A break the backups carried whole ends with 38.3.0's check of the page ('post-ad', see doTwitchPlayerTask): a
             // player further behind live than a new one moves ahead in the video it has downloaded; a reload only past 7 s.
             // Without it, the player stayed 0.7 to 1.3 s further behind live than with 38.5.0 (the bench on Twitch, 9 Dec
@@ -2620,6 +2693,135 @@
         if (parsed.lastLive) lane.rawLiveTo = Math.max(lane.rawLiveTo ?? -Infinity, parsed.lastLive.n);
         lane.lastMs = parsed.mediaSequence;
         return textStr.split(/\r?\n/).filter(line => !(line.startsWith('#EXT-X-DATERANGE') && /twitch-stitched-ad|twitch-ad-quartile/.test(line))).join('\n');
+    }
+    // Last resort for an empty pre-roll. Only an anonymous, still-growing
+    // archive whose broadcast ID equals this channel's current live ID.
+    // Keep its timestamps, initialization and sequence separate from live.
+    function archiveTail(text, start, now) {
+        if (!text.startsWith('#EXTM3U') || text.length > 2000000 ||
+            /ENDLIST|DATERANGE|CUE-|EXT-X-(?:KEY|DISCONTINUITY|BYTERANGE|GAP)|stitched-ad|,Amazon\|/i.test(text)) return null;
+        const map = /^#EXT-X-MAP:URI="([\w-]+\.mp4)"\r?$/m.exec(text)?.[1];
+        if ((text.match(/^#EXT-X-MAP:/gm) || []).length !== Number(!!map)) return null;
+        let duration = 0, count = 0, last, target = 10;
+        const tail = [];
+        for (const match of text.matchAll(/^#EXTINF:(\d+(?:\.\d+)?),\r?\n(\d+)\.(ts|mp4)\r?$/gm)) {
+            const id = Number(match[2]), seconds = Number(match[1]);
+            if (!Number.isSafeInteger(id) || (last != null && id !== last + 1) ||
+                !(seconds > 0 && seconds <= 30) || (match[3] === 'mp4') !== !!map) return null;
+            duration += Math.round(seconds * 1000);
+            target = Math.max(target, Math.ceil(seconds));
+            last = id;
+            count++;
+            if (tail.length === 2) tail.shift();
+            tail.push({id, seconds, file:match[2] + '.' + match[3]});
+        }
+        const age = now - start - duration;
+        // Live archives nominally use 10 s segments, but even the newest
+        // segment can run over 12 s. Size the HLS target to the actual media.
+        if (!count || count !== (text.match(/^#EXTINF:/gm) || []).length || !(age >= -3000 && age < 25000)) return null;
+        return {map, tail, age, target};
+    }
+    function prepareOpeningArchive(stream, lane, realFetch) {
+        const channel = stream.ChannelName, want = stream.Urls[lane.url];
+        if (!lane.coldStart || !BackupAsOwnViewer || stream.ViewerAdFree || stream.IsMidroll ||
+            !stream.OpeningArchiveAllowed || !/^[a-z0-9_]{1,25}$/.test(channel) ||
+            videoCodecFamily(want?.Codecs) !== 'avc' || !stream.ResolutionList.length ||
+            !/^https:\/\/[\w.-]+\.ttvnw\.net\//.test(lane.url)) return;
+        const generation = lane.generation;
+        const d = lane.archive ??= {generation, queue:[], until:stream.AdBreakStartedAt + 65000, retries:0};
+        const current = () => !stream.Retired && !stream.OpeningVideoSent && stream.IsShowingAd &&
+            StreamInfos[channel] === stream && StreamInfosByUrl[lane.url] === stream &&
+            lane.archive === d && generation === d.generation && generation === lane.generation &&
+            lane.breakActive && lane.top === null && lane.servedTo === null && lane.rawServedTo === null &&
+            Date.now() < d.until && tableWantsBackup(lane, Date.now()) && !tableOpeningObsolete(stream, lane);
+        if (d.busy || d.failed || Date.now() < d.next || !current()) return;
+        // Look up the current broadcast once, in parallel with the mobile
+        // playlist. No archive playback request until mobile is in an ad or
+        // the search is slow. A change of quality reuses the same lookup.
+        if (!stream.OpeningArchiveInfo) {
+            const query = 'query { user(login:"' + channel +
+                '") { stream { id createdAt archiveVideo { id broadcastType broadcast { id } } } } }';
+            stream.OpeningArchiveInfo = gqlRequest({query}, true, channel).then(response => response.json()).catch(() => null);
+        }
+        if (!lane.mobileAd && !lane.roundFoundNothing && !d.timer && Date.now() - stream.AdBreakStartedAt < 500) {
+            d.timer = setTimeout(() => { if (current()) prepareOpeningArchive(stream, lane, realFetch); }, 500);
+            return;
+        }
+        d.busy = true;
+        clearTimeout(d.timer);
+        const load = async () => {
+            if (!d.variant) {
+                const info = await stream.OpeningArchiveInfo;
+                if (!current()) return;
+                const live = info?.data?.user?.stream, vod = live?.archiveVideo;
+                if (!live?.id || vod?.broadcast?.id !== live.id || vod.broadcastType !== 'ARCHIVE' ||
+                    !/^\d+$/.test(vod.id) || !Number.isFinite(Date.parse(live.createdAt))) throw Error('archive');
+                d.start = Date.parse(live.createdAt);
+                const token = await (await gqlRequest({operationName:'PlaybackAccessToken',
+                    variables:{isLive:false, isVod:true, vodID:vod.id, login:'', playerType:'site', platform:'web'},
+                    extensions:{persistedQuery:{version:1, sha256Hash:'ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9'}}
+                }, true, channel)).json();
+                if (!current()) return;
+                const t = token?.data?.videoPlaybackAccessToken;
+                if (!t?.value || !t.signature || JSON.parse(t.value).authorization?.forbidden) throw Error('access');
+                const master = new URL('https://usher.ttvnw.net/vod/' + vod.id + '.m3u8');
+                master.search = new URLSearchParams({allow_source:'true', fast_bread:'true', platform:'web', sig:t.signature, token:t.value});
+                const response = await fetchPlaylistWithin(realFetch, master.href, 2500);
+                if (!current()) return;
+                const variant = response.status === 200 && tablePickVariant(response.body, want, 0);
+                if (!variant || !/^https:\/\/[\w.-]+\.(?:cloudfront\.net|ttvnw\.net)\/[^?#\\]+\.m3u8$/.test(variant.url)) throw Error('format');
+                d.variant = variant;
+            }
+            const result = await fetchPlaylistWithin(realFetch, d.variant.url, 2000);
+            if (!current()) return;
+            const now = Date.now();
+            const list = result.status === 200 && archiveTail(result.body, d.start, now);
+            if (!list || (d.queue.length && d.map !== list.map)) throw Error('segments');
+            d.map = list.map;
+            d.target = list.target;
+            for (const p of d.queue.length ? list.tail : list.tail.slice(-1)) {
+                const previous = d.queue.at(-1);
+                if (previous && p.id <= previous.id) continue;
+                if (previous && p.id !== previous.id + 1) throw Error('gap');
+                d.queue.push(p);
+            }
+            d.expiry = now + 25000 - list.age;
+            const delay = Math.max(1400, Math.min(8500, 10300 - list.age));
+            d.next = now + delay;
+            d.timer = setTimeout(() => { if (current()) prepareOpeningArchive(stream, lane, realFetch); }, delay);
+            if (lane.roundFoundNothing || lane.mobileAd) lane.finishOpening?.();
+        };
+        load().catch(error => {
+            if (!current()) return;
+            // A CDN can still be serving an old snapshot on the first read.
+            // Retry the same public list only, never a denied permission.
+            if (d.variant && error?.message !== 'gap' && d.retries++ < 2) {
+                d.next = Date.now() + 1200;
+                d.timer = setTimeout(() => { if (current()) prepareOpeningArchive(stream, lane, realFetch); }, 1200);
+                return;
+            }
+            d.failed = true;
+            vaftLog('[AD DEBUG] Recent public archive unavailable, live search continues');
+        }).finally(() => { d.busy = false; });
+    }
+    function openingArchiveWindow(stream, lane, now) {
+        const d = lane.archive;
+        if (!d?.queue.length || d.generation !== lane.generation || stream.Retired || stream.OpeningVideoSent ||
+            (!lane.roundFoundNothing && !lane.mobileAd) ||
+            now >= d.expiry || now >= d.until || tableOpeningObsolete(stream, lane)) return null;
+        d.base ??= lane.lastMs ?? lane.mainMs ?? 0;
+        const tail = d.queue.slice(-3), first = d.base + d.queue.length - tail.length;
+        const head = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-TARGETDURATION:' + d.target, '#EXT-X-MEDIA-SEQUENCE:' + first];
+        if (lane.discSeq > 0) head.push('#EXT-X-DISCONTINUITY-SEQUENCE:' + lane.discSeq);
+        if (d.map) head.push('#EXT-X-MAP:URI="' + new URL(d.map, d.variant.url).href + '"');
+        for (const p of tail) head.push('#EXTINF:' + p.seconds + ',live', new URL(p.file, d.variant.url).href);
+        lane.archiveLast = first + tail.length - 1;
+        if (!stream.ArchiveServed) {
+            stream.ArchiveServed = true;
+            vaftLog('Différé temporaire sur ' + stream.ChannelName + ' en ' + d.variant.resolution + ', recherche du direct en cours', 'info');
+            postMessage({key:'OpeningVideoReady', channel:stream.ChannelName, started:stream.AdBreakStartedAt, selected:now, delayed:true});
+        }
+        return head.join('\n') + '\n';
     }
     function tableWaitingPlaylist(lane) {
         return ['#EXTM3U', '#EXT-X-VERSION:' + (lane.version || 3), '#EXT-X-TARGETDURATION:' + (lane.targetDuration || 2),
@@ -2702,6 +2904,8 @@
             lane.backupDelivered = false;
             lane.backupTried.clear();
             lane.backupRounds = 0;
+            lane.archive = lane.archiveLast = null;
+            lane.mobileAd = false;
             lane.openingReads = null;
             lane.qualityTurn = 0;
             lane.roundFoundNothing = false;
@@ -2756,8 +2960,9 @@
         // exhaustion, or cancellation. An ad-only response is not a successful opening.
         const cold = () => inBreak && !streamInfo.IsMidroll && (lane.coldStart || lane.openingAds) && lane.top === null &&
             lane.servedTo === null && lane.rawServedTo === null && !lane.lastText;
+        if (cold()) prepareOpeningArchive(streamInfo, lane, realFetch);
         if (lane.coldStart && lane.top !== null) lane.finishOpening?.();
-        if (inBreak && lane.backupPolling && (!lane.backupDelivered || cold())) {
+        if (inBreak && lane.backupPolling && (!lane.backupDelivered || cold()) && lane.archiveLast == null) {
             const generation = lane.generation;
             if (!lane.openingWait) {
                 lane.openingWait = new Promise(resolve => {
@@ -2790,8 +2995,9 @@
             const waitForCodec = (parsed.hasAdSegment || inBreak) && tableMoveToAvc(streamInfo, lane, 'an ad with nothing to replace it');
             if (cold() || (waitForCodec && !lane.lastText)) {
                 // At a cold start no safe previous window exists. Keep polling, without ad URLs or ad init data.
-                text = tableWaitingPlaylist(lane);
-                if (inBreak && !waitForCodec) tableLogBlank(streamInfo);
+                const archive = cold() && openingArchiveWindow(streamInfo, lane, t);
+                text = archive || tableWaitingPlaylist(lane);
+                if (!archive && inBreak && !waitForCodec) tableLogBlank(streamInfo);
             } else if ((parsed.hasAdSegment || inBreak) && !waitForCodec) {
                 const raw = tableStripped(lane, textStr, parsed);
                 if (raw !== null) text = raw;
@@ -2807,7 +3013,12 @@
         if (lane.coldStart && !streamInfo.OpeningVideoSent && !streamInfo.IsMidroll &&
             (out.used.main > 0 || out.used.backup > 0) && !out.used.blank) {
             streamInfo.OpeningVideoSent = true;
-            postMessage({key:'OpeningVideoReady', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt, selected:t});
+            if (streamInfo.ArchiveServed) {
+                vaftLog('Retour au direct sur ' + streamInfo.ChannelName + ' · flux disponible', 'ok');
+                postMessage({key:'ArchiveReturn', channel:streamInfo.ChannelName});
+            } else {
+                postMessage({key:'OpeningVideoReady', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt, selected:t});
+            }
         }
         if (out.used.newBackup > 0) {
             streamInfo.TableBackupNumbers = (streamInfo.TableBackupNumbers || 0) + out.used.newBackup;
@@ -2976,7 +3187,7 @@
     // MATTEO12SA 38.5.0: ownViewer (BackupAsOwnViewer, see getAccessToken): only the Client-ID, the client version and a
     // device ID of the backup's own, never the page's login (Authorization), integrity token or session. The page's
     // request carries no cookie either (another origin, default credentials).
-    function gqlRequest(body, ownViewer) {
+    function gqlRequest(body, ownViewer, openingChannel) {
         if (!GQLDeviceID) {
             GQLDeviceID = '';
             const dcharacters = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -3001,23 +3212,19 @@
             ...(ClientVersion && {'Client-Version': ClientVersion}),
             ...(ClientSession && {'Client-Session-Id': ClientSession})
         };
+        return workerRequest({url:'https://gql.twitch.tv/gql', openingChannel,
+            options:{method:'POST', body:JSON.stringify(body), headers, ...(openingChannel && {credentials:'omit',redirect:'error'})}});
+    }
+    function workerRequest(fetchRequest, ms = 15000) {
         return new Promise((resolve, reject) => {
             const requestId = Math.random().toString(36).substring(2, 15);
-            const fetchRequest = {
-                id: requestId,
-                url: 'https://gql.twitch.tv/gql',
-                options: {
-                    method: 'POST',
-                    body: JSON.stringify(body),
-                    headers
-                }
-            };
+            fetchRequest.id = requestId;
             const timeoutId = setTimeout(() => {
                 if (pendingFetchRequests.has(requestId)) {
                     pendingFetchRequests.delete(requestId);
                     reject(new Error('FetchRequest timed out'));
                 }
-            }, 15000);
+            }, ms);
             pendingFetchRequests.set(requestId, {
                 resolve,
                 reject,
@@ -3189,6 +3396,7 @@
                     const slow = first.at - start >= 3000;
                     vaftLog((slow ? 'Démarrage lent · ' : '') + 'Vidéo en mouvement sur ' + data.channel + ' en ' + first.height + 'p, ' +
                         (first.at - start) + ' ms ' + origin + ' (flux trouvé à ' + (data.selected - start) + ' ms)' +
+                        (data.delayed ? ' · léger différé' : '') +
                         (slow ? ' · du flux à l’image ' + (first.at - data.selected) + ' ms' : ''), slow ? 'warn' : 'ok');
                     return;
                 }
@@ -3197,12 +3405,52 @@
         };
         id = video.requestVideoFrameCallback(frame);
     }
+    // At the transition the old time range can still hold up to a full
+    // archive segment. Wait for a growing buffer before touching the playhead.
+    function followArchiveReturn(worker, channel) {
+        const owner = getPlayerAndState()?.player;
+        if (owner?.core?.worker !== worker || location.pathname.toLowerCase() !== '/' + channel) return;
+        const video = owner.getHTMLVideoElement?.();
+        const click = playerBufferState.openingClick, start = Date.now();
+        if (!video?.isConnected || video.paused || video.ended) return;
+        const end = () => video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
+        const previous = end();
+        const check = () => {
+            if (location.pathname.toLowerCase() !== '/' + channel || click !== playerBufferState.openingClick ||
+                getPlayerAndState()?.player !== owner || owner.core?.worker !== worker ||
+                owner.getHTMLVideoElement?.() !== video || !video.isConnected || video.ended || video.paused ||
+                isPageHidden() || playerBufferState.userPausedByInput || playerBufferState.lastUserInputAt > start) return;
+            const edge = end();
+            // Ad and archive timestamps can leave a hole right as the old
+            // buffer runs out. Waiting for readyState 3 then waits forever.
+            if (!video.seeking && video.readyState < 3 && edge > previous + 0.5 && jumpPastHole(owner, true)) return;
+            if (!video.seeking && video.readyState >= 3 && edge > previous + 0.5) {
+                const keep = owner.isLiveLowLatency?.() === false ? 3.6 : 1.5;
+                if (edge - video.currentTime > 7 && video.buffered.start(video.buffered.length - 1) <= edge - keep) {
+                    try { video.currentTime = edge - keep; } catch {}
+                    return;
+                }
+                if (video.currentTime > previous + 0.3) return;
+            }
+            if (Date.now() - start < 6000) setTimeout(check, 250);
+        };
+        setTimeout(check, 250);
+    }
     function trackUserInput() {
         document.addEventListener('click', e => {
             if (!e.isTrusted || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
             const link = e.target?.closest?.('a[href]');
             if (link?.origin === location.origin && /^\/\w{1,25}$/.test(link.pathname) && (!link.target || link.target === '_self')) {
                 playerBufferState.openingClick = {path:link.pathname.toLowerCase(), at:Date.now()};
+                // Start the public master on the actual click. No speculative
+                // playback, no requests on hover, no video until a break.
+                const click = playerBufferState.openingClick;
+                if (typeof GM_xmlhttpRequest === 'function' && BackupAsOwnViewer &&
+                    BackupPlayerTypes[0] === 'mobile_feed' && WarmBackupTypes?.includes('mobile_feed') &&
+                    link.closest?.('[data-a-target="side-nav-bar"],[data-a-target="side-nav-card"],[data-a-target="preview-card-image-link"],[data-test-selector="search-result-live-channel"]')) {
+                    click.master = managerMobile(click, {mobile:click.path.slice(1)}, true);
+                    setTimeout(() => { delete click.master; managedSessions.delete(click); }, 8000);
+                }
                 watchOpeningDelay();
             }
         }, true);
@@ -4519,7 +4767,74 @@
             else worker.postMessage({ key, value });
         }
     }
+    // As in scamorza 2.3.3, the public mobile session can travel through
+    // the userscript manager. Keep privileges here. A worker cannot specify
+    // a request body, headers, an arbitrary endpoint or a different channel.
+    const managedSessions = new WeakMap();
+    async function managerMobile(worker, {id, mobile, variant, ms}, prepare = false) {
+        const unavailable = {id, status:503, body:''};
+        const current = () => typeof GM_xmlhttpRequest === 'function' && !_isNested &&
+            /^https:\/\/(?:www\.)?twitch\.tv$/.test(location.origin) &&
+            (prepare ? playerBufferState.openingClick === worker && worker.path === '/' + mobile :
+                location.pathname.toLowerCase() === '/' + mobile);
+        if (typeof mobile !== 'string' || !/^[a-z0-9_]{1,25}$/.test(mobile) || !current()) return unavailable;
+        const request = (url, body, timeout) => new Promise((resolve, reject) => {
+            GM_xmlhttpRequest({
+                url, method:body ? 'POST' : 'GET', anonymous:true, redirect:'error', timeout,
+                headers:body ? {'Client-ID':'kimne78kx3ncx6brgo4mv6wki5h1ko','User-Agent':'node'} : {'User-Agent':'node'},
+                data:body, responseType:'text',
+                onload:r => r.status === 200 && current() ? resolve(r.responseText) : reject(),
+                ontimeout:reject, onerror:reject, onabort:reject
+            });
+        });
+        try {
+            if (variant !== undefined) {
+                const session = managedSessions.get(worker);
+                if (session?.channel !== mobile || !session.urls.has(variant)) return unavailable;
+                const body = await request(variant, undefined, Math.min(4000, Math.max(100, Number(ms) || 1000)));
+                if (managedSessions.get(worker) !== session) return unavailable;
+                if (!session.read) {
+                    session.read = true;
+                    vaftLog('Secours mobile via GM_xmlhttpRequest sur ' + mobile, 'info');
+                }
+                return {id,status:200,body};
+            }
+            const click = playerBufferState.openingClick;
+            if (!prepare && click?.path === '/' + mobile && click.master) {
+                const cached = await click.master;
+                const session = managedSessions.get(click);
+                if (!current() || playerBufferState.openingClick !== click) return unavailable;
+                delete click.master;
+                managedSessions.delete(click);
+                if (session && cached.status === 200) {
+                    managedSessions.set(worker, session);
+                    return {id,status:200,body:cached.body};
+                }
+            }
+            const op = {operationName:'PlaybackAccessToken',
+                variables:{isLive:true,login:mobile,isVod:false,vodID:'',playerType:'mobile_feed',platform:'android'},
+                extensions:{persistedQuery:{version:1,sha256Hash:'ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9'}}};
+            const answer = await request('https://gql.twitch.tv/gql',JSON.stringify(op),prepare ? 1600 : 850);
+            const token = JSON.parse(answer)?.data?.streamPlaybackAccessToken;
+            if (!token?.value || !token.signature || JSON.parse(token.value).authorization?.forbidden) return unavailable;
+            const url = new URL('https://usher.ttvnw.net/api/channel/hls/' + mobile + '.m3u8');
+            url.search = new URLSearchParams({allow_source:'true',fast_bread:'true',platform:'android',sig:token.signature,token:token.value});
+            const body = await request(url.href,undefined,prepare ? 900 : 500);
+            const urls = new Set();
+            for (const line of body.split(/\r?\n/)) {
+                if (!line.startsWith('https://')) continue;
+                const media = new URL(line);
+                if (media.hostname.endsWith('.ttvnw.net') && !media.port && !media.username && !media.password &&
+                    media.pathname.endsWith('.m3u8')) urls.add(line.trim());
+            }
+            if (!urls.size) return unavailable;
+            managedSessions.set(worker,{channel:mobile,urls});
+            return {id,status:200,body};
+        } catch { return unavailable; }
+    }
     async function handleWorkerFetchRequest(fetchRequest) {
+        if (fetchRequest.openingChannel && (_isNested || !/^https:\/\/(?:www\.)?twitch\.tv$/.test(location.origin) ||
+            location.pathname.toLowerCase() !== '/' + fetchRequest.openingChannel)) return {id:fetchRequest.id, status:403, body:''};
         // 5s AbortController timeout. The worker uses this path for GQL requests
         // (access tokens). Without a timeout, a hung GQL endpoint
         // would block the worker's backup-search loop indefinitely (until browser's
@@ -4787,6 +5102,7 @@
             WarmBackupTypes = WarmBackupTypes.filter(type => type !== 'mobile_feed');
             vaftLog('[AD DEBUG] mobile_feed backup disabled via localStorage');
         }
+        if (localStorage.getItem('matteo12sa_archiveStart') === 'false') OpeningArchive = false;
         if (localStorage.getItem('matteo12sa_backupAsOwnViewer') === 'false') {
             BackupAsOwnViewer = false;
             vaftLog('[AD DEBUG] BackupAsOwnViewer disabled via localStorage — backup tokens carry the page identity and its playback session, as in 38.4.0');
@@ -4838,12 +5154,13 @@
         }
         postTwitchWorkerMessage('SimulateAds', depth);
     };
-})();
+})(typeof unsafeWindow === 'undefined' ? window : unsafeWindow);
 
 // VOD pre-roll: isolated VAST handling for pre-roll and mid-roll of archives and highlights, on VOD pages and channel-page replays; shared guard with the validated companion.
 (() => {
     'use strict';
 
+    const window = typeof unsafeWindow === 'undefined' ? globalThis.window : unsafeWindow;
     // Keep the scope of the validated companion's @match rules.
     if (window.location.origin !== 'https://www.twitch.tv' && window.location.origin !== 'https://twitch.tv') return;
 
@@ -4921,6 +5238,7 @@
 (() => {
     'use strict';
 
+    const window = typeof unsafeWindow === 'undefined' ? globalThis.window : unsafeWindow;
     // Same scope as the VOD module: Twitch's own pages, top frame only.
     if (window.location.origin !== 'https://www.twitch.tv' && window.location.origin !== 'https://twitch.tv') return;
     try { if (window.top !== window.self) return; } catch { return; }
@@ -5151,6 +5469,7 @@
 (() => {
     'use strict';
 
+    const window = typeof unsafeWindow === 'undefined' ? globalThis.window : unsafeWindow;
     // Same scope as the other modules: Twitch's own pages, top frame only. Read only: nothing is hidden or reloaded.
     if (window.location.origin !== 'https://www.twitch.tv' && window.location.origin !== 'https://twitch.tv') return;
     try { if (window.top !== window.self) return; } catch { return; }

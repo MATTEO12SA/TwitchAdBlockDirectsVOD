@@ -10,7 +10,7 @@ test('release metadata keeps the existing installation and main update URLs', ()
     const metadata = name => source.match(new RegExp('^// @' + name + '\\s+(.+)$', 'm'))?.[1].trim();
     assert.equal(metadata('name'), 'TwitchAD VAFT MATTEO12SA');
     assert.equal(metadata('namespace'), 'https://github.com/MATTEO12SA/twitch-vaft-violentmonkey');
-    assert.equal(metadata('version'), '40.0.10');
+    assert.equal(metadata('version'), '40.0.11');
     // The version printed in the console must follow the published one.
     assert.equal(source.match(/const MATTEO12SA_VERSION = '([^']+)';/)?.[1], metadata('version'));
     // 38.0.9: the same version, for the missed-ad alarm, comes from the engine.
@@ -28,7 +28,9 @@ test('release metadata keeps the existing installation and main update URLs', ()
     assert.doesNotMatch(source, /Permission is hereby granted/);
     assert.equal(metadata('run-at'), 'document-start');
     assert.equal(metadata('inject-into'), 'page');
-    assert.equal(metadata('grant'), 'none');
+    const all = key => [...source.matchAll(new RegExp('^// @' + key + '\\s+(\\S+)', 'gm'))].map(m => m[1]);
+    assert.deepEqual(all('grant'), ['GM_xmlhttpRequest', 'unsafeWindow']);
+    assert.deepEqual(all('connect'), ['gql.twitch.tv', 'ttvnw.net']);
     assert.doesNotMatch(source, /^\/\/ @require\s/m);
     new vm.Script(source);
 });

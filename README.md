@@ -2,9 +2,9 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.10** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.11 en test** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
-Les liens d’installation ci-dessous donnent la version stable publiée sur `main`.
+Les liens d’installation ci-dessous donnent la version stable publiée sur `main`. La version de cette branche est en cours de validation.
 
 **[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](#nouveautés) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
@@ -28,9 +28,10 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Démarrage du direct.** Si le flux mobile commence en pub, le script le vérifie à nouveau pendant la recherche des autres sources. Le lecteur peut démarrer dès que ce flux propose le direct.
-- **Qualité.** Le direct peut commencer en 360p si c’est la première qualité disponible. Le script cherche ensuite à remonter en HD sans modifier ton réglage dans Twitch.
-- **Console.** Si un démarrage tarde, le filtre `TAB40` permet de voir où ça bloque et quand la vidéo commence à bouger.
+- **Dès le clic.** Sur les liens de direct reconnus, le script prépare le flux mobile pendant que Twitch ouvre le lecteur. Il peut démarrer en 360p si cette qualité arrive la première, puis chercher la HD.
+- **Si la pub bloque le démarrage.** Le lecteur peut afficher la même émission en léger différé et revenir automatiquement au direct. Ce retour peut sauter quelques secondes de l’émission.
+
+Violentmonkey peut demander de nouvelles autorisations. Le script utilise `unsafeWindow` pour accéder au lecteur et `GM_xmlhttpRequest` pour demander le flux mobile à `gql.twitch.tv` et `ttvnw.net`, sans les cookies du compte. Le diagnostic reste local. Tape `TAB40` dans le filtre de la console pour le voir.
 
 [Voir l’historique complet des versions](.github/CHANGELOG.md)
 
@@ -42,7 +43,7 @@ Le script essaie aussi d’empêcher les pubs qui réduisent la vidéo dans un c
 
 ## Limites
 
-- Si toutes les sources, y compris le 360p, diffusent une pub, le démarrage ou la reprise dépend du retour des premières images du direct.
+- Le différé nécessite un enregistrement public récent de la diffusion en cours, dans un format compatible. Sans cette vidéo ni source de direct disponible, le lecteur peut encore attendre la fin d’une pub. Le différé sert uniquement au démarrage.
 - En HEVC ou AV1, souvent en 1440p, le lecteur peut devoir passer en AVC pendant la pub et revenir à son format à la fin. Chaque passage peut interrompre brièvement la lecture. Sans format compatible, le lecteur doit attendre.
 - Twitch peut changer son lecteur ou ses formats de pub. Les chaînes en 1440p, les longues sessions et une vraie pub au milieu d’une rediffusion restent à confirmer sur Twitch pour cette version.
 
@@ -58,6 +59,7 @@ Sur twitch.tv, ouvre la console (**F12**, onglet **Console**), saisis la command
 | Ce que tu veux | Ligne à coller |
 |---|---|
 | Désactiver la recherche d’un meilleur secours pendant le 360p | `localStorage.setItem('matteo12sa_fullQualityFirst', 'false')` |
+| Attendre le direct au lieu d’utiliser le différé | `localStorage.setItem('matteo12sa_archiveStart', 'false')` |
 | Demander un rechargement en fin de pub | `localStorage.setItem('matteo12sa_nativeAdEnd', 'false')` |
 | Laisser Twitch baisser la qualité d'un onglet caché | `localStorage.setItem('matteo12sa_backgroundQuality', 'false')` |
 | Laisser passer la pub qui rétrécit le stream | `localStorage.setItem('matteo12sa_blockShrinkAds', 'false')` |
@@ -76,7 +78,10 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.10 chargé` | Le script est actif. |
+| `Twitch Ad Block 40.0.11 chargé` | La version de test est active. |
+| `Secours mobile via GM_xmlhttpRequest` | Violentmonkey a reçu la liste vidéo mobile. Celle-ci peut encore contenir une pub. |
+| `Différé temporaire` | Le lecteur a reçu une vidéo récente de la même émission. |
+| `Retour au direct … flux disponible` | Le direct est disponible. La lecture peut mettre un instant à le rejoindre. |
 | `Démarrage lent … recherche des secours en cours` | Après trois secondes, la recherche d’un flux du direct continue. |
 | `Démarrage lent … aucun secours utilisable au premier essai` | La première recherche a échoué. Si le script a observé une pub sur le flux mobile, il l’indique. |
 | `Démarrage lent … flux trouvé … mouvement non confirmé` | Le lecteur a reçu une liste de vidéos. Le script précise si des données manquent, si les images se figent ou si le navigateur signale une erreur. |

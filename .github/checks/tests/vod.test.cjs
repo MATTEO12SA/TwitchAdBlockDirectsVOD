@@ -20,7 +20,8 @@ function realm(href = 'https://www.twitch.tv/videos/123456789', framed = false) 
 }
 
 test('VOD module differs from the tested add-on only by its documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
-    const guard = "    // Keep the scope of the validated companion's @match rules.\n" +
+    const guard = "    const window = typeof unsafeWindow === 'undefined' ? globalThis.window : unsafeWindow;\n" +
+        "    // Keep the scope of the validated companion's @match rules.\n" +
         "    if (window.location.origin !== 'https://www.twitch.tv' && window.location.origin !== 'https://twitch.tv') return;\n\n";
     assert.ok(vodSource.includes(guard));
     // Each pair is [add-on text, module text]; every one must apply exactly once.

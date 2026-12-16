@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 40.0.11 — en test le 16 décembre 2026
+
+Le script prépare le flux mobile au clic sur un lien de direct reconnu. Comme dans [scamorza 2.3.3](https://github.com/scamorza/TwitchAdBlock/blob/dcf835a914d86bea4fc7683676dfdcc21edbde54/vaft.user.js), le gestionnaire de scripts peut demander les listes vidéo mobiles sans les cookies du compte. Cette fonction utilise `GM_xmlhttpRequest`, `unsafeWindow` et les autorisations de connexion à `gql.twitch.tv` et `ttvnw.net`. Le téléchargement habituel reste disponible si la requête échoue.
+
+Si une pub empêche toute première image, le lecteur peut démarrer sur la fin d’un enregistrement public de l’émission en cours. Le script vérifie l’identité de la diffusion et la fraîcheur de la vidéo. Il continue à chercher le direct. Quand le direct revient, le passage peut sauter quelques secondes. Cela concerne les démarrages en AVC et dépend des vidéos que Twitch rend disponibles.
+
+Pour désactiver le différé, utilise `localStorage.setItem('matteo12sa_archiveStart', 'false')` puis recharge la page. Pour le réactiver, utilise `localStorage.removeItem('matteo12sa_archiveStart')` puis recharge la page.
+
 ## 40.0.10 — 16 décembre 2026
 
 Quand le premier flux mobile est en pub, le script peut le vérifier à nouveau une seconde après le début de la recherche, pendant que les autres sources répondent. Si la vidéo n’a toujours pas démarré, il profite aussi des premiers intervalles entre deux recherches pour vérifier ce flux sans décaler les autres. Il réutilise la même session. Dès qu’une autre source est retenue ou que tu changes de chaîne, une ancienne réponse mobile ne peut plus prendre sa place.
