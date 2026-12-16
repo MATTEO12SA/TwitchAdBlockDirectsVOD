@@ -2,9 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.14 en test** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
-
-Les liens d’installation ci-dessous donnent la version stable publiée sur `main`. La version de cette branche est en cours de validation.
+**Version 40.0.14** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 **[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](#nouveautés) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 

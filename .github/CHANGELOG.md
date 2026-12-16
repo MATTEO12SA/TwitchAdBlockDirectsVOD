@@ -1,6 +1,8 @@
 # Journal des versions
 
-## 40.0.14 — en test le 16 décembre 2026
+## 40.0.14 — 16 décembre 2026
+
+Cette version réunit les améliorations testées dans les versions 40.0.11 à 40.0.13 ci-dessous. Lors de la mise à jour depuis la 40.0.10, Violentmonkey peut demander une confirmation pour les nouvelles autorisations du flux mobile.
 
 Quand le lecteur n’a encore aucune image et que le direct tarde, une vidéo récente de la même émission peut démarrer sans attendre la fin de toutes les recherches. Le direct reste prioritaire s’il est disponible. Les différentes qualités partagent la recherche de la rediffusion. Le secours mobile dispose du temps nécessaire pour terminer les deux requêtes préparées au clic pendant que les autres sources avancent. En cas de démarrage lent, le diagnostic TAB40 peut préciser ce qui empêche le différé.
 
