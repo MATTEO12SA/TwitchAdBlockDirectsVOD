@@ -221,10 +221,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      matching small renditions, and recover a silent opening on live proof.
 //  41. 40.0.8: race the page's 360p and then autoplay against the regular
 //      opening search, recheck HD and keep the waiting overlay out of view.
+//  42. 40.0.9: bound cold probes, reconsider the page 360p, try mobile
+//      site sessions on a pre-roll and accept aligned HD before slower peers.
+//      Start an empty player on real video without a prefix of blank segments.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'b3e5ac1b06a6b56644e057bb9bf26cc64ef79ba172dbdc71be600ccf3c5b9672');
+        'b0045d6b316be9ba66446076fb6ce81316a09087d8cc760936e844536e37216e');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

@@ -577,6 +577,118 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
+        await t.test('clocked pre-roll: parallel reads do not move the ad, and the first live segment follows its hint', async () => {
+            const fake = await open({ matteo12sa_warmBackups: 'false' });
+            try {
+                const advance = fake.twitch.startPreRoll({ pageMs: 20000, backupMs: 22000 });
+                const first = await fake.poll();
+                assert.equal(first.key, 'fixture-playlist');
+                assert.doesNotMatch(first.text, /\/ad-|\/live-/);
+                const { served } = fake.twitch.state;
+                const low = Object.keys(served).find(u => u.includes('/main-360p30.'));
+                const mobile = Object.keys(served).find(u => u.includes('/backup-mobile_feed-'));
+                assert.ok(low && mobile, 'the worker checked the page 360p and mobile session');
+                // Read the local server directly to check the input separately from the worker's output.
+                const read = () => fake.page.evaluate(urls => Promise.all(urls.map(async u => (await fetch(u)).text())),
+                    [first.url, low, mobile, first.url]);
+                const initial = await read();
+                const marker = body => body.split('\n').find(line => line.includes('CLASS="twitch-stitched-ad"'));
+                assert.match(marker(initial[0]), /DURATION=20\.000,.*ROLL-TYPE="PREROLL"/);
+                assert.match(marker(initial[2]), /DURATION=22\.000,/);
+                for (const body of initial) {
+                    assert.equal(sequenceOf(body), sequenceOf(initial[0]));
+                    assert.equal(segments(body).length, 4);
+                    assert.equal(prefetches(body).length, 2);
+                    assert.ok([...segments(body), ...prefetches(body)].every(u => u.includes('/ad-')));
+                    assert.doesNotMatch(body, /TWITCH-LIVE-SEQUENCE/);
+                }
+                advance(1999);
+                assert.deepEqual(await read(), initial);
+                advance(8001);
+                const [page, small, backup] = await read();
+                assert.equal(sequenceOf(page), sequenceOf(initial[0]) + 5);
+                assert.equal(marker(page), marker(initial[0]));
+                assert.equal(marker(backup), marker(initial[2]));
+                assert.deepEqual(prefetches(page), prefetches(small));
+                const [lastAd, firstLive] = prefetches(page);
+                assert.match(lastAd, /\/ad-/);
+                assert.match(firstLive, /\/live-/);
+                assert.ok(prefetches(backup).every(u => u.includes('/ad-')));
+                advance(4000);
+                const returning = await fake.poll();
+                assert.deepEqual(segments(returning.text), [firstLive]);
+                assert.doesNotMatch(returning.text, /\/ad-/);
+                assert.ok(segments((await read())[2]).every(u => u.includes('/ad-')));
+                advance(2000);
+                const next = await fake.poll();
+                assert.deepEqual(segments(next.text).slice(0, 2).map(numberOf), [numberOf(firstLive), numberOf(firstLive) + 1]);
+                assert.doesNotMatch(next.text, /\/ad-/);
+                assert.equal(segments((await read())[2]).at(-1), segments(next.text).at(-1));
+                assert.deepEqual(fake.pageErrors, []);
+            } finally { await fake.close(); }
+        });
+
+        await t.test('clocked pre-roll: recorded fMP4 opening without hints, then one live segment with its own map', async () => {
+            const fake = await open({ matteo12sa_warmBackups: 'false' });
+            try {
+                // Only the two opening snapshots were observed. The later return is a test case.
+                const advance = fake.twitch.startPreRoll({ pageMs: 30235, backupMs: 34000, fmp4: true });
+                const waiting = await fake.poll();
+                const { served } = fake.twitch.state;
+                const raw = served[waiting.url];
+                assert.equal(segments(raw).length, 4);
+                assert.equal(raw.match(/#EXTINF:2\.000,Amazon/g)?.length, 4);
+                assert.match(raw, /CLASS="twitch-stitched-ad".*DURATION=30\.235,.*ROLL-TYPE="PREROLL"/);
+                assert.match(raw, /#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI="[^"]+init-ad\.mp4"\n#EXT-X-PROGRAM-DATE-TIME/);
+                assert.doesNotMatch(raw, /TWITCH-LIVE-SEQUENCE|TWITCH-PREFETCH/);
+                assert.doesNotMatch(waiting.text, /#EXT-X-MAP|#EXTINF|TWITCH-PREFETCH/);
+                const repeated = await fake.page.evaluate(async u => (await fetch(u)).text(), waiting.url);
+                assert.equal(repeated, raw);
+                advance(2000);
+                const growing = await fake.page.evaluate(async u => (await fetch(u)).text(), waiting.url);
+                assert.equal(segments(growing).length, 5);
+                assert.deepEqual(segments(growing).slice(0, 4), segments(raw));
+                assert.doesNotMatch(growing, /TWITCH-LIVE-SEQUENCE|TWITCH-PREFETCH/);
+                advance(2000);
+                const six = await fake.page.evaluate(async u => (await fetch(u)).text(), waiting.url);
+                assert.equal(segments(six).length, 6);
+                assert.deepEqual(segments(six).slice(0, 5), segments(growing));
+                advance(20000);
+                const live = await fake.poll();
+                const window = segments(served[live.url]);
+                assert.ok(window.length === 4 && window.slice(0, 3).every(u => u.includes('/ad-')));
+                assert.match(window[3], /\/live-\d+\.mp4$/);
+                assert.deepEqual(segments(live.text), [window[3]]);
+                assert.doesNotMatch(live.text, /init-ad|\/ad-/);
+                assert.match(live.text, /#EXT-X-MAP:URI="[^"]+init-live\.mp4"/);
+                const [file] = await fake.download([window[3]]);
+                assert.equal(file.type, 'video/mp4');
+                assert.equal(file.size, 0, 'real fixture segment, not the replacement blank');
+                assert.deepEqual(fake.pageErrors, []);
+            } finally { await fake.close(); }
+        });
+
+        for (const platform of ['android', 'ios']) {
+            await t.test('clocked pre-roll: only site-' + platform + ' has playable video', async () => {
+                const fake = await open({ matteo12sa_warmBackups: 'false' });
+                try {
+                    const session = 'site-' + platform;
+                    fake.twitch.startPreRoll({ sessionMs: { [session]: 0 } });
+                    const first = await fake.poll();
+                    const { gql, gqlPlatforms, served } = fake.twitch.state;
+                    const sites = gqlPlatforms.filter((_, i) => gql[i] === 'site');
+                    assert.ok(sites.includes('web') && sites.includes(platform));
+                    const clean = Object.entries(served).filter(([, body]) => segments(body).some(u => u.includes('/live-')));
+                    assert.equal(clean.length, 1);
+                    assert.ok(clean[0][0].includes('/backup-' + session + '-'));
+                    assert.deepEqual(segments(first.text), segments(clean[0][1]));
+                    assert.doesNotMatch(first.text, /\/ad-/);
+                    assert.ok((await fake.messages()).some(m => m.activeBackupPlayerType === session));
+                    assert.deepEqual(fake.pageErrors, []);
+                } finally { await fake.close(); }
+            });
+        }
+
         await t.test('the page 360p rendition can start a pre-roll even if every separate session has an ad', async () => {
             const fake = await open({ matteo12sa_warmBackups: 'false' });
             try {

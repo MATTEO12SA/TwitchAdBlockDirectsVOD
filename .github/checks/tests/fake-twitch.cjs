@@ -159,7 +159,7 @@ function fakeTwitch() {
         dateRange('trigger-' + seq, 'twitch-trigger', date(seq), 'END-ON-NEXT=YES,X-TV-TWITCH-TRIGGER-URL="https://fixture.playlist.ttvnw.net/trigger/fixture"')];
     // A stitched ad's DATERANGE, where the ad starts (ryanbr's captures of 1-2 Dec 2026).
     const stitchedAd = (n, at, { seconds = 30, podLength = 1, position = 0, roll = 'MIDROLL' } = {}) => dateRange('stitched-ad-' + n, 'twitch-stitched-ad', at,
-        'DURATION=' + seconds + '.000,X-TV-TWITCH-AD-POD-LENGTH="' + podLength + '",X-TV-TWITCH-AD-POD-POSITION="' + position + '",' +
+        'DURATION=' + seconds.toFixed(3) + ',X-TV-TWITCH-AD-POD-LENGTH="' + podLength + '",X-TV-TWITCH-AD-POD-POSITION="' + position + '",' +
         'X-TV-TWITCH-AD-POD-FILLED-DURATION="' + seconds + '",X-TV-TWITCH-AD-ROLL-TYPE="' + roll + '",X-TV-TWITCH-AD-AD-SESSION-ID="fixture"');
     const media = ({ ads = false, held = false, behind = 0, skewMs = 0, adsFrom = 0, adsFirst = false, lookAhead = true } = {}) => {
         const count = 4;
@@ -269,6 +269,57 @@ function fakeTwitch() {
         }
         return lines.join('\n') + '\n';
     };
+    // Cold opening with a shared broadcast clock. The first page in the recorded
+    // pre-rolls had four ad segments. Durations are in ms, zero means already live.
+    // Neither concurrent reads nor the player's own retry timer advance this clock.
+    let opening;
+    function startPreRoll({ pageMs = 20000, backupMs = 22000, sessionMs = {}, fmp4 = false, lookAhead = !fmp4 } = {}) {
+        const start = state.seq;
+        let elapsed = 0;
+        opening = { start, backupMs, lengths: { page: pageMs, 'page-360': pageMs, ...sessionMs }, fmp4, lookAhead };
+        return ms => {
+            assert.ok(Number.isSafeInteger(ms) && ms >= 0);
+            elapsed += ms;
+            state.seq = start + Math.floor(elapsed / 2000);
+        };
+    }
+    const openingMedia = type => {
+        const { start, backupMs, lengths, fmp4, lookAhead } = opening;
+        const duration = lengths[type] ?? backupMs;
+        const end = start + Math.floor(duration / 2000);
+        // fMP4 pre-roll captures retain the opening ad as the next segment
+        // arrives. Advance the right edge, keeping all positions until live.
+        const last = state.seq + 3;
+        const first = fmp4 && last < end ? start : state.seq;
+        const lines = ['#EXTM3U', '#EXT-X-VERSION:' + (fmp4 ? 6 : 3), '#EXT-X-TARGETDURATION:6', '#EXT-X-MEDIA-SEQUENCE:' + first];
+        const head = playlistHead(first, streamSource(first, date(first), first < end ? 'Amazon|fixture' : 'live'));
+        if (first < end) {
+            // A fractional lead-in precedes the first full segment in this model.
+            const at = new Date(Date.parse(date(end)) - duration).toISOString();
+            head.splice(2, 0, stitchedAd(type + '-' + start, at, { seconds: duration / 1000, roll: 'PREROLL' }));
+        } else lines.push('#EXT-X-TWITCH-LIVE-SEQUENCE:' + first);
+        lines.push(...head);
+        const init = kind => '#EXT-X-MAP:URI="' + EDGE + 'init-' + kind + '.mp4"';
+        // Model the return as in heldMedia, including a change of source inside
+        // the two hints. A live hint is not yet a playable EXTINF segment.
+        for (let n = first; n <= last + (lookAhead ? 2 : 0); n++) {
+            // The observed fMP4 opening had additional ranges before segments 0 and 3.
+            // Their classes were not recorded. Only their positions and lengths are known.
+            if (fmp4 && n < end && (n === start || n === start + 3)) {
+                lines.push(dateRange('range-' + n, 'fixture-range', date(n), 'DURATION=2.000'));
+            }
+            if (fmp4 && n === first) lines.push('#EXT-X-DISCONTINUITY', init(n < end ? 'ad' : 'live'));
+            if (n === end && n > first) {
+                lines.push(streamSource(n, date(n), 'live'), '#EXT-X-DISCONTINUITY', '#EXT-X-TWITCH-LIVE-SEQUENCE:' + n);
+                if (fmp4) lines.push(init('live'));
+            }
+            const url = EDGE + (n < end ? 'ad-' : 'live-') + n + (fmp4 ? '.mp4' : '.ts');
+            if (n <= last) lines.push('#EXT-X-PROGRAM-DATE-TIME:' + date(n),
+                n < end ? '#EXTINF:2.000,Amazon|fixture' : '#EXTINF:2.000,live', url);
+            else lines.push('#EXT-X-TWITCH-PREFETCH:' + url);
+        }
+        return lines.join('\n') + '\n';
+    };
     // Media playlists the engine never registered (38.1.0): a stray live one and a VOD, both with an ad, and the
     // variants of a mini-player (picture-by-picture) master.
     const untrackedMedia = name => name === 'vod' ? media({ ads: true }) + '#EXT-X-ENDLIST\n' : media({ ads: true });
@@ -311,10 +362,11 @@ function fakeTwitch() {
                 await wait(60000);
             }
             if (!backup && state.nextMainBody !== null) { const body = state.nextMainBody; state.nextMainBody = null; return reply(body); }
-            if (!(state.heldBreak && backup)) state.seq += 1;
-            const backupType = backup ? url.pathname.match(/\/backup-([a-z_]+)-/)?.[1] : '';
+            if (!opening && !(state.heldBreak && backup)) state.seq += 1;
+            const backupType = backup ? url.pathname.match(/\/backup-([a-z_]+(?:-(?:android|ios))?)-/)?.[1] : '';
             const backupAds = state.backupAds && (!state.backupAdsTypes || state.backupAdsTypes.includes(backupType));
-            let body = state.heldBreak && (!backup || state.heldBreak.backups) ? heldMedia({ behind: backup ? state.backupBehind : 0, backup })
+            let body = opening ? openingMedia(backup ? backupType : url.pathname.includes('-360p30.') ? 'page-360' : 'page')
+                : state.heldBreak && (!backup || state.heldBreak.backups) ? heldMedia({ behind: backup ? state.backupBehind : 0, backup })
                 : backup ? media({ ads: backupAds, behind: state.backupBehind, skewMs: state.backupSkewMs })
                 : media({ ads: state.mainAds && !(state.cleanOpening360 && url.pathname.includes('-360p30.')), held: state.heldAds, adsFrom: state.mainAdsFrom, adsFirst: state.adsFirst, lookAhead: state.mainLookAhead });
             if (state.withoutLiveNumbers) body = body.replace(/^#EXT-X-TWITCH-LIVE-SEQUENCE:.*\n/gm, '');
@@ -341,13 +393,14 @@ function fakeTwitch() {
             if (failure === 'slow') await wait(7000);
             else if (failure === 204) return reply('', 'application/json', 204);
             else if (failure) return reply('{"error":"fixture"}', 'application/json', failure);
-            return reply(JSON.stringify({ data: { streamPlaybackAccessToken: { value: 'backup-' + playerType, signature: 'fixture' } } }), 'application/json');
+            const session = playerType === 'site' && (platform === 'android' || platform === 'ios') ? 'site-' + platform : playerType;
+            return reply(JSON.stringify({ data: { streamPlaybackAccessToken: { value: 'backup-' + session, signature: 'fixture' } } }), 'application/json');
         }
         if (url.href.startsWith(EDGE)) return reply('', url.pathname.endsWith('.mp4') ? 'video/mp4' : 'video/mp2t');
         state.unknown.push(url.origin + url.pathname);
         return reply('', 'text/plain', 404);
     }
-    return { state, handle };
+    return { state, handle, startPreRoll };
 }
 
 // The fake player worker, created from a blob URL as Twitch does, so the script's Worker hook rebuilds it with the
@@ -532,4 +585,4 @@ async function openFakeTwitch(browser, script, { storage = {}, before = [], page
     return fake;
 }
 
-module.exports = { CHANNEL, WEAVER, USHER, USHER_V1, USHER_VOD, VOD_WEAVER, vodMaster, vodMedia, fakeWorkerCode, openFakeTwitch, segments, prefetches, allLive, sequenceOf, servedBackupFor };
+module.exports = { CHANNEL, WEAVER, USHER, USHER_V1, USHER_VOD, VOD_WEAVER, vodMaster, vodMedia, fakeTwitch, fakeWorkerCode, openFakeTwitch, segments, prefetches, allLive, sequenceOf, servedBackupFor };

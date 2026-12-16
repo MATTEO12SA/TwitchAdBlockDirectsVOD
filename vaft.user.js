@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.8
+// @version      40.0.9
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.8';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.9';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -1595,12 +1595,17 @@
         // once the backup was let go (the bench on Twitch, 9 Dec 2026: 1.8 s of frozen picture), and a 360p backup polled every
         // second listed each new number first, so the player stayed in 360p 25 s after the ad.
         const cap = lane.mainEdge;
+        // 40.0.9: there is no previous picture to preserve at a cold pre-roll.
+        // Once the first real segment arrives, start on it. The preceding
+        // advertising positions would otherwise prepend seconds of blank video.
+        const firstPicture = lane.coldStart && lane.servedTo === null && lane.rawServedTo === null && !lane.lastText;
         const sourceOf = n => {
             const picked = lane.pick.get(n);
             if (picked) return picked;
             if (cap !== null && n > cap) return null;
             const row = rows.get(n);
             if (row) return row.main ? 'main' : 'backup';
+            if (firstPicture) return null;
             // MATTEO12SA 40.0.0: in a break, a number below the active backup's first one is one it cannot bring (its own
             // ad, or before its window): blank video then, as with no backup, rather than a wait of up to 4 s and a skip.
             const belowBackup = lane.breakActive && lane.backup && lane.backupFirst !== null && n < lane.backupFirst;
@@ -1855,8 +1860,18 @@
         try { return await request; }
         finally { if (opening.get(playerType) === request) opening.delete(playerType); }
     }
-    function tableBackupTypes() {
-        return PreferLowQualityBackup ? [...BackupPlayerTypes, 'autoplay'] : [...BackupPlayerTypes];
+    function tableBackupTypes(streamInfo, lane, includeLow = PreferLowQualityBackup) {
+        const types = [...BackupPlayerTypes];
+        // 40.0.9: independent site sessions can still have live video when
+        // mobile_feed, the web player and even the page's 360p are advertising.
+        // Only try them for a cold pre-roll, after the initial sessions.
+        const popout = types.indexOf('popout');
+        if (lane?.coldStart && lane.openingAds && !streamInfo.IsMidroll && streamInfo.ResolutionList.length &&
+            types[0] === 'mobile_feed' && popout > 0 && SimulatedAdsDepth === 0) {
+            types.splice(popout + 1, 0, 'site-android', 'site-ios');
+        }
+        if (includeLow) types.push('autoplay');
+        return types;
     }
     // Outside a break, every 30 s, the sessions of WarmBackupTypes are kept ready: token and master only. Their playlists
     // are never read before the break: Twitch puts a break in the sessions it is serving, and one never read is not one
@@ -1893,7 +1908,7 @@
             generation === lane.generation && tableWantsBackup(lane, Date.now());
         const want = streamInfo.Urls[lane.url];
         if (!want) return false;
-        const types = tableBackupTypes();
+        const types = tableBackupTypes(streamInfo, lane);
         // MATTEO12SA 40.0.0: a regular session may also offer only 360p. Try the other regular
         // sessions first. Keep the low variant available without fetching its media playlist yet.
         const preferHigher = FullQualityFirst && Number(want.Resolution?.split('x')[1]) > 360;
@@ -1917,35 +1932,60 @@
         };
         // 40.0.6: two slots on a cold pre-roll only. When a probe finds an ad
         // its slot can try the next HD source even if the other one is stuck.
-        // Leave different renditions and date alignment to the normal path.
-        if (lane.openingAds && lane.servedTo === null && lane.top === null && !lane.backupRounds &&
+        // Retry the page rendition and the parallel search while the player
+        // is still empty. Reuse sessions and return to normal polling after that.
+        const retry = lane.coldStart && lane.roundFoundNothing && lane.backupRounds <= 5 && streamInfo.ResolutionList.length;
+        if (lane.openingAds && lane.servedTo === null && lane.top === null && (!lane.backupRounds || retry) &&
             !lane.backupTried.size && !streamInfo.IsMidroll && SimulatedAdsDepth === 0 &&
             types[0] === 'mobile_feed' && types[1] === 'site' && Number(want.Resolution?.split('x')[1]) > 0 &&
             (!streamInfo.BackupEncodingsM3U8Cache[types[0]] || (lane.coldStart && streamInfo.ResolutionList.length)) && active()) {
             const reads = lane.openingReads = new Map();
             const replay = Symbol('check through the regular table');
-            let finished = false, stopSearch = false, cursor = 0, timer;
+            const regularCount = types.length - (PreferLowQualityBackup ? 1 : 0);
+            let finished = false, cursor = 0, pending = 0;
+            const deadlines = new Set();
+            const within = async (promise, ms, fallback) => {
+                let timer, expire;
+                const deadline = new Promise(resolve => {
+                    expire = () => resolve(fallback);
+                    timer = setTimeout(expire, ms);
+                });
+                deadlines.add(expire);
+                try { return await (promise ? Promise.race([promise, deadline]) : deadline); }
+                finally { clearTimeout(timer); deadlines.delete(expire); }
+            };
+            // A slow token/master may still populate the shared cache later.
+            // Let the slot try another type without starting a second request.
+            const open = async playerType => {
+                let master;
+                try { master = await within(openBackupSession(streamInfo, playerType, realFetch), 1500, null); }
+                catch { master = null; }
+                if (!master && !finished && active()) lane.backupTried.add(playerType);
+                return master;
+            };
+            const aligned = parsed => {
+                if (!parsed.sessionNumbers) return true;
+                const check = tableLane({}, lane.url);
+                check.openingAds = lane.openingAds;
+                return tableAlignByDate(check, parsed) && !!parsed.lastLive;
+            };
             const probe = async index => {
                 const playerType = types[index];
+                pending++;
                 try {
                     const age = Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0);
                     let master = streamInfo.BackupEncodingsM3U8Cache[playerType];
                     const kept = !!master && age < WarmBackupMaxAgeMs;
-                    if (!kept) {
-                        // A rejected opening counts once this round, just like a missing master.
-                        try { master = await openBackupSession(streamInfo, playerType, realFetch); }
-                        catch { master = null; }
-                    }
-                    if (finished || !active()) return null;
-                    if (!master) { lane.backupTried.add(playerType); return null; }
+                    if (!kept) master = await open(playerType);
+                    if (finished || !active() || !master) return null;
                     const variant = tablePickVariant(master, want);
                     if (!variant) return null;
-                    if (variant.resolution !== want.Resolution) {
-                        // Keep an exact rendition already pending in the initial
-                        // pair ahead of a size change. Never wait for a third one.
-                        if (cursor > 2) return replay;
-                        stopSearch = true;
-                        return null;
+                    if (preferHigher && Number(variant.resolution.split('x')[1]) <= 360) return null;
+                    if (variant.resolution !== want.Resolution && cursor === 2 && pending > 1) {
+                        // Briefly favour an exact rendition already in flight.
+                        // A playable 720p must not sit behind a stalled 1080p.
+                        await within(null, 120);
+                        if (finished || !active() || streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
                     }
                     (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
                     const read = fetchPlaylistWithin(realFetch, variant.url, 4000).catch(() => ({status:0}));
@@ -1955,12 +1995,14 @@
                         streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
                     const parsed = tableParse(response.body);
                     if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive) return null;
-                    if (parsed.sessionNumbers || tableBackupHasAd(parsed)) return replay;
+                    if (!aligned(parsed)) return null;
+                    if (tableBackupHasAd(parsed)) return replay;
                     return { playerType, variant, index, kept, age };
                 } catch { return null; }
+                finally { pending--; }
             };
             const search = async () => {
-                while (!finished && !stopSearch && active() && cursor < BackupPlayerTypes.length) {
+                while (!finished && active() && cursor < regularCount) {
                     const match = await probe(cursor++);
                     // A mixed playlist can already contain playable video. Replay
                     // it through the table instead of skipping ahead past it.
@@ -1971,9 +2013,7 @@
             const firstUsable = (a, b) => Promise.race([a.then(r => r || b), b.then(r => r || a)]);
             const regular = async () => {
                 const primary = search();
-                const slow = new Promise(resolve => { timer = setTimeout(() => resolve(false), 300); });
-                const match = await Promise.race([primary, slow]);
-                clearTimeout(timer);
+                const match = await within(primary, 300, false);
                 if (match !== false || finished || !active()) return match || null;
                 return firstUsable(primary, search());
             };
@@ -1990,49 +2030,52 @@
                     v.Resolution?.endsWith('x360') && height > 360 && streamInfo.Urls[v.Url] === v);
                 const page = small.find(v => videoCodecFamily(v.Codecs) === family) ||
                     (canUseAvc && small.find(v => videoCodecFamily(v.Codecs) === 'avc'));
-                for (const playerType of ['page-360', 'autoplay']) {
+                const readLow = async playerType => {
                     if (finished || !active() || tableOpeningObsolete(streamInfo, lane)) return null;
                     try {
                         let variant, master;
                         if (playerType === 'page-360') {
-                            if (!page || !page.Url.startsWith('https://')) continue;
+                            if (!page || !page.Url.startsWith('https://')) return null;
                             variant = {url:page.Url, resolution:page.Resolution};
                         } else {
                             master = streamInfo.BackupEncodingsM3U8Cache[playerType];
                             if (!master || Date.now() - streamInfo.BackupSessionStartedAt[playerType] >= WarmBackupMaxAgeMs)
-                                master = await openBackupSession(streamInfo, playerType, realFetch);
+                                master = await open(playerType);
                             if (finished || !active() || !master) return null;
                             variant = tablePickVariant(master, want);
                             if (!variant && canUseAvc) variant = tablePickVariant(master, {...want, Codecs:'avc1'});
                             if (!variant || Number(variant.resolution.split('x')[1]) > Math.min(height,360)) return null;
                             (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
                         }
-                        const read = fetchPlaylistWithin(realFetch, variant.url, 1500);
+                        const read = fetchPlaylistWithin(realFetch, variant.url, 1500).catch(() => ({status:0}));
+                        if (master) reads.set(playerType, {master, url:variant.url, read});
                         const response = await read;
                         if (finished || !active() || tableOpeningObsolete(streamInfo, lane)) return null;
                         if (master && streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
-                        if (response.status !== 200) continue;
+                        if (response.status !== 200) return null;
                         const parsed = tableParse(response.body);
-                        if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive || tableBackupHasAd(parsed)) {
-                            if (master && parsed.ok && tableBackupHasAd(parsed)) reads.set(playerType, {master, url:variant.url, read});
-                            continue;
-                        }
-                        if (parsed.sessionNumbers) {
-                            const check = tableLane({}, lane.url);
-                            check.openingAds = lane.openingAds;
-                            if (!tableAlignByDate(check, parsed) || !parsed.lastLive) continue;
-                        }
+                        if (!parsed.ok || parsed.ended || parsed.unnumberedLive || !parsed.lastLive ||
+                            tableBackupHasAd(parsed) || !aligned(parsed)) return null;
                         const switchAvc = master ? !tablePickVariant(master, want) : videoCodecFamily(page.Codecs) !== family;
                         return {playerType, variant, index:types.indexOf(playerType), fastRead:read, switchAvc};
-                    } catch { /* the regular search continues independently */ }
-                }
-                return null;
+                    } catch { return null; }
+                };
+                const smallRead = readLow('page-360');
+                const match = await within(smallRead, 200, null);
+                if (match || finished || !active()) return match;
+                return firstUsable(smallRead, readLow('autoplay'));
             };
             const normal = regular();
-            const winner = PreferLowQualityBackup && lane.coldStart && streamInfo.ResolutionList.length ?
+            let winner = PreferLowQualityBackup && lane.coldStart && streamInfo.ResolutionList.length ?
                 await firstUsable(normal, quick()) : await normal;
+            // An AVC switch means a player reload. Prefer a native stream
+            // already about to arrive, without waiting on a slow source.
+            if (winner?.switchAvc) {
+                const native = await within(normal, 150, null);
+                if (native && native !== replay) winner = native;
+            }
             finished = true;
-            clearTimeout(timer);
+            for (const expire of deadlines) expire();
             if (!active() || tableOpeningObsolete(streamInfo, lane)) return false;
             if (winner && winner !== replay) {
                 if (winner.switchAvc) {
@@ -2121,7 +2164,7 @@
         const current = () => !streamInfo.Retired && lane.generation === generation &&
             lane.breakActive && lane.top === null && lane.servedTo === null && !streamInfo.IsUsingModifiedM3U8 &&
             tableWantsBackup(lane, Date.now()) && !tableOpeningObsolete(streamInfo, lane);
-        const types = tableBackupTypes();
+        const types = tableBackupTypes(streamInfo, lane);
         const avc = { ...want, Codecs: 'avc1' };
         let next = 0, found = false;
         const search = async () => {
@@ -2191,7 +2234,8 @@
             // 39.2.3: rotate only playable upgrades. On a priority turn stop at the first one.
             const turn = lane.qualityTurn || 0;
             const candidates = [];
-            for (const playerType of BackupPlayerTypes) {
+            const types = tableBackupTypes(streamInfo, lane, false);
+            for (const playerType of types) {
                 const master = streamInfo.BackupEncodingsM3U8Cache[playerType];
                 if (!master || (!low.fastOpening && !streamInfo.BackupSessionAdSince[playerType]) ||
                     !(now - streamInfo.BackupSessionStartedAt[playerType] < WarmBackupMaxAgeMs)) continue;
@@ -2222,7 +2266,7 @@
             }
             // Keep all previously listed numbers and hints. New ones carry the new source tag.
             tableAbsorb(lane, parsed, 'backup', 'backup ' + playerType + ' ' + choice.url);
-            lane.backup = { playerType, url: choice.url, resolution: choice.resolution, index: BackupPlayerTypes.indexOf(playerType),
+            lane.backup = { playerType, url: choice.url, resolution: choice.resolution, index: types.indexOf(playerType),
                 lastLive: parsed.lastLive.n, advancedAt: Date.now() };
             lane.backupFirst = parsed.firstLive.n;
             lane.backupTried.delete(low.playerType);
@@ -2249,6 +2293,7 @@
         const current = () => generation === lane.generation && !streamInfo.Retired && tableWantsBackup(lane, Date.now());
         lane.backupPolling = true;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+        let roundStarted = Date.now();
         try {
             while (current()) {
                 if (!lane.backup) {
@@ -2266,6 +2311,7 @@
                         vaftLog('[AD DEBUG] Idle quality stopped polling backups');
                         break;
                     }
+                    if (!lane.backupTried.size) roundStarted = nowIdle;
                     if (await tableOpenBackup(streamInfo, lane, realFetch, generation)) continue;
                     if (!current() || !lane.breakActive || tableOpeningObsolete(streamInfo, lane)) break;
                     const coldCodec = lane.coldStart && lane.servedTo === null;
@@ -2278,7 +2324,7 @@
                     // MATTEO12SA 40.0.0: every backup carries an ad only if one was seen with an ad. With no backup at all
                     // (tokens refused, no session), a reload of a player stuck loading may still help, as with 38.5.0. Either
                     // way the round found nothing: blank video may fill the break at once (roundFoundNothing).
-                    const adSeen = tableBackupTypes().some(type => !!streamInfo.BackupSessionAdSince[type]);
+                    const adSeen = tableBackupTypes(streamInfo, lane).some(type => !!streamInfo.BackupSessionAdSince[type]);
                     streamInfo.AllBackupsAdLaden = adSeen;
                     lane.roundFoundNothing = true;
                     // tableMoveToAvc also returns true to forbid blanks on an enhanced-only player.
@@ -2293,9 +2339,11 @@
                     const now = Date.now();
                     // A viewer with no first picture has no buffer to cover a late retry.
                     // Bound the extra probes to the first few rounds on a cold opening.
+                    // Count time spent searching in the opening interval. A slow
+                    // round still leaves at least one second between attempts.
                     let next = lane.top === null && lane.servedTo === null && !streamInfo.IsMidroll &&
-                        lane.backupRounds <= 5 && lane.openingAds ? 2000 : 4000;
-                    for (const playerType of tableBackupTypes()) {
+                        lane.backupRounds <= 5 && lane.openingAds ? 2000 - (now - roundStarted) : 4000;
+                    for (const playerType of tableBackupTypes(streamInfo, lane)) {
                         const since = streamInfo.BackupSessionAdSince[playerType];
                         // 40.0.4: reopening just before a backup's own ad ends
                         // can start another preroll. Its date only extends the
@@ -2636,6 +2684,7 @@
         // exhaustion, or cancellation. An ad-only response is not a successful opening.
         const cold = () => inBreak && !streamInfo.IsMidroll && (lane.coldStart || lane.openingAds) && lane.top === null &&
             lane.servedTo === null && lane.rawServedTo === null && !lane.lastText;
+        if (lane.coldStart && lane.top !== null) lane.finishOpening?.();
         if (inBreak && lane.backupPolling && (!lane.backupDelivered || cold())) {
             const generation = lane.generation;
             if (!lane.openingWait) {
@@ -2793,6 +2842,7 @@
     }
     // Request a playback access token from Twitch GQL using the given player type
     function getAccessToken(channelName, playerType) {
+        const mobileSite = playerType === 'site-android' || playerType === 'site-ios';
         const body = {
             operationName: 'PlaybackAccessToken',
             variables: {
@@ -2800,9 +2850,9 @@
                 login: channelName,
                 isVod: false,
                 vodID: "",
-                playerType: playerType,
+                playerType: mobileSite ? 'site' : playerType,
                 // MATTEO12SA 38.5.0: mobile_feed belongs to the Android app, and is asked for as it.
-                platform: playerType == 'autoplay' || playerType == 'mobile_feed' ? 'android' : 'web'
+                platform: mobileSite ? playerType.slice(5) : playerType == 'autoplay' || playerType == 'mobile_feed' ? 'android' : 'web'
             },
             extensions: {
                 persistedQuery: {

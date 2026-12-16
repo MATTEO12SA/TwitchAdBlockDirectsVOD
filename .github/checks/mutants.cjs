@@ -99,7 +99,7 @@ const MUTANTS = [
     ['refus-sans-repli', 'un jeton refusé au spectateur à part n\'est pas redemandé avec l\'identité de la page', [['            return gqlRequest(body, false);\n        });', '            return new Response(text, { status: response.status || 500 });\n        });']]],
     ['refus-jeton-interdit-accepte', 'un jeton qui ne peut pas regarder (direct pour abonnés) est gardé', [['if (spat && !forbidden) {', 'if (spat) {']]],
     ['refus-tous-types', 'un refus pour un type fait passer tous les types à l\'identité de la page', [['            AnonymousRefusedAt[playerType] = Date.now();', "            for (const type of [...BackupPlayerTypes, 'autoplay']) AnonymousRefusedAt[type] = Date.now();"]]],
-    ['mobile-feed-en-web', 'mobile_feed est demandé comme le site web, pas comme l\'application Android', [["platform: playerType == 'autoplay' || playerType == 'mobile_feed' ? 'android' : 'web'", "platform: playerType == 'autoplay' ? 'android' : 'web'"]]],
+    ['mobile-feed-en-web', 'mobile_feed est demandé comme le site web, pas comme l\'application Android', [["playerType == 'autoplay' || playerType == 'mobile_feed' ? 'android' : 'web'", "playerType == 'autoplay' ? 'android' : 'web'"]]],
     ['mobile-feed-retire', 'mobile_feed n\'est plus un flux de secours de la pub', [["            'mobile_feed',//Source, Android app\n", '']]],
     ['interrupteur-mobile-feed-perdu', 'la liste des flux de secours de la page n\'arrive pas au Worker (interrupteur sans effet)', [['                    BackupPlayerTypes = ${JSON.stringify(BackupPlayerTypes)};', '']]],
     ['interrupteur-anonyme-perdu', 'l\'interrupteur du spectateur à part n\'arrive pas au Worker', [['                    BackupAsOwnViewer = ${BackupAsOwnViewer};', '']]],
@@ -108,7 +108,7 @@ const MUTANTS = [
     ["secours-garde-apres-pause", "la fin de la pub garde les flux de secours qu'elle a lus", [["        for (const playerType of streamInfo.TableSpent || []) streamInfo.BackupEncodingsM3U8Cache[playerType] = null;\n", ""]]],
     ['secours-chaud-jamais-rouvert', 'un flux ouvert d\'avance n\'est jamais rouvert (8 min)', [['if (streamInfo.BackupEncodingsM3U8Cache[playerType] && age < WarmBackupMaxAgeMs) continue;', 'if (streamInfo.BackupEncodingsM3U8Cache[playerType]) continue;']]],
     ['secours-chaud-turbo', 'les flux sont ouverts d\'avance même quand Twitch dit que ce spectateur n\'a pas de pub', [['streamInfo.ViewerAdFree = tokenInfo.hide_ads === true || tokenInfo.show_ads === false;', 'streamInfo.ViewerAdFree = false;']]],
-    ["360p-devant", "le 360p passe devant les flux en qualité source", [["return PreferLowQualityBackup ? [...BackupPlayerTypes, 'autoplay'] : [...BackupPlayerTypes];", "return PreferLowQualityBackup ? ['autoplay', ...BackupPlayerTypes] : [...BackupPlayerTypes];"]]],
+    ["360p-devant", "le 360p passe devant les flux en qualité source", [["if (includeLow) types.push('autoplay');", "if (includeLow) types.unshift('autoplay');"]]],
     // 39.0.0, the live-number table (live-table.cjs tried first).
     ['table-sans-rythme', 'la table donne au lecteur des numéros que la page n\'a pas encore listés (le flux de secours mène le rythme)', [['const cap = lane.mainEdge;', 'const cap = null;']], ['tests/live-table.cjs']],
     ['table-sans-coupure', 'pas de coupure (EXT-X-DISCONTINUITY) entre les segments de deux flux', [['if (cut || (newMap && lastMap !== undefined)', 'if ((newMap && lastMap !== undefined)']], ['tests/live-table.cjs']],
@@ -137,11 +137,11 @@ const MUTANTS = [
     ['secours-expire', 'un secours proche du retour est renouvelé trop tôt', [['>= BackupSessionMaxAdAgeMs && !nearReturn', '>= BackupSessionMaxAdAgeMs']]],
     ['preroll-attente', 'un secours lent bloque les autres au démarrage', [['return firstUsable(primary, search());', 'return primary;']]],
     ['preroll-vide', 'le lecteur reçoit des adresses de pub pendant une ouverture sans image', [['if (cold() || (waitForCodec && !lane.lastText))', 'if (waitForCodec && !lane.lastText)']]],
-    ['preroll-troisieme', 'le deuxième secours en pub empêche de vérifier le troisième', [['cursor < BackupPlayerTypes.length', 'cursor < 2']], ['tests/stability.test.cjs']],
+    ['preroll-troisieme', 'le deuxième secours en pub empêche de vérifier le troisième', [['cursor < regularCount', 'cursor < 2']], ['tests/stability.test.cjs']],
     ['preroll-remontee', 'le premier contrôle HD tarde après un démarrage en basse qualité', [['backup.openedLow && !streamInfo.EarlyQualityChecked ? 2000 : 0', '0']], ['tests/stability.test.cjs']],
     ['preroll-rotation', 'la vérification anticipée décale le retour HD du site', [['if (!early) lane.qualityTurn = turn + 1;', 'lane.qualityTurn = turn + 1;']], ['tests/stability.test.cjs']],
     ['preroll-rejet', 'une erreur réseau pendant l’ouverture fait réessayer la même session', [['catch { master = null; }', 'catch { return null; }']], ['tests/stability.test.cjs']],
-    ['preroll-dates', 'la vidéo déjà datée attend une troisième réponse lente', [['if (parsed.sessionNumbers || tableBackupHasAd(parsed)) return replay;', 'if (parsed.sessionNumbers || tableBackupHasAd(parsed)) return null;']], ['tests/stability.test.cjs']],
+    ['preroll-dates', 'la vidéo déjà datée attend une troisième réponse lente', [['if (!aligned(parsed)) return null;', 'if (parsed.sessionNumbers || !aligned(parsed)) return null;']], ['tests/stability.test.cjs']],
     ['preroll-perime', 'un secours relit une publicité déjà terminée', [['lane.openingReads = null;\n                delete streamInfo.BackupSessionAdSince', 'delete streamInfo.BackupSessionAdSince']], ['tests/stability.test.cjs']],
     ['preroll-avc-vide', 'le lecteur change de décodeur sans vidéo au départ', [['if (lane.coldStart && lane.servedTo === null && !liveAvc) return true;', '']], ['tests/stability.test.cjs']],
     ['preroll-avc-mixte', 'une session proposant deux codecs ne livre jamais son AVC', [['if (!streamInfo.BackupSessionAdSince[type] && tablePickVariant(master, want))', 'if (tablePickVariant(master, want))']], ['tests/stability.test.cjs']],
@@ -149,8 +149,14 @@ const MUTANTS = [
     ['preroll-avc-fin', 'un secours AVC est renouvelé juste avant le retour du direct', [['if (Number.isFinite(parsed.adEndsAt)) (lane.backupAdEndsAt', 'if (false) (lane.backupAdEndsAt']], ['tests/stability.test.cjs']],
     ['preroll-silence', 'le lecteur sans première image ne vérifie plus le retour du direct', [['(!state.hasHadData && !watch.opening)', '!state.hasHadData']], ['tests/stability.test.cjs']],
     ['preroll-petit', 'un démarrage en basse qualité attend une source lente', [["types[1] === 'site' && Number(want.Resolution?.split('x')[1]) > 0", "types[1] === 'site' && Number(want.Resolution?.split('x')[1]) > 360"]], ['tests/stability.test.cjs']],
-    ['depart-page', 'la qualité 360p de la chaîne est ignorée', [["if (!page || !page.Url.startsWith('https://')) continue;", 'continue;']], ['tests/stability.test.cjs']],
-    ['depart-auto', 'le secours autoplay attend la fin de la recherche HD', [["for (const playerType of ['page-360', 'autoplay'])", "for (const playerType of ['page-360'])"]], ['tests/stability.test.cjs']],
+    ['depart-page', 'la qualité 360p de la chaîne est ignorée', [["if (!page || !page.Url.startsWith('https://')) return null;", 'return null;']], ['tests/stability.test.cjs']],
+    ['depart-auto', 'le secours autoplay attend la fin de la recherche HD', [["return firstUsable(smallRead, readLow('autoplay'));", "return smallRead;"]], ['tests/stability.test.cjs']],
+    ['depart-profil', 'les deux profils mobiles demandent le lecteur web', [['mobileSite ? playerType.slice(5)', "mobileSite ? 'web'"]], ['tests/stability.test.cjs']],
+    ['depart-relire', 'la chaîne en 360p ne revient jamais après une première pub', [['(!lane.backupRounds || retry)', '!lane.backupRounds']], ['tests/stability.test.cjs']],
+    ['depart-page-lente', 'la page en 360p retarde le secours indépendant', [['within(smallRead, 200, null)', 'within(smallRead, 2000, null)']], ['tests/stability.test.cjs']],
+    ['depart-blanc', 'des segments vides précèdent la première image du direct', [['if (firstPicture) return null;', '']], ['tests/stability.test.cjs']],
+    ['depart-maitre', 'deux sessions lentes empêchent toute ouverture supplémentaire', [['playerType, realFetch), 1500, null)', 'playerType, realFetch), 12000, null)']], ['tests/stability.test.cjs']],
+    ['depart-720', 'le 720p déjà disponible attend des sessions lentes', [['if (variant.resolution !== want.Resolution && cursor === 2 && pending > 1)', 'if (variant.resolution !== want.Resolution)']], ['tests/stability.test.cjs']],
     ['depart-option', 'la préférence de désactivation du 360p est ignorée', [['PreferLowQualityBackup && lane.coldStart && streamInfo.ResolutionList.length', 'lane.coldStart && streamInfo.ResolutionList.length']], ['tests/stability.test.cjs']],
     ['depart-hd', 'un secours HD encore jamais lu est ignoré après un départ en 360p', [['(!low.fastOpening && !streamInfo.BackupSessionAdSince[playerType])', '!streamInfo.BackupSessionAdSince[playerType]']], ['tests/stability.test.cjs']],
     ['depart-bandeau', 'le bandeau recouvre le lecteur au démarrage', [['playerBufferState.isLive && !data.waitingForLive', 'playerBufferState.isLive']], ['tests/stability.test.cjs']],
@@ -242,7 +248,8 @@ const groups = {
         'secours-abandonne', 'secours-expire', 'preroll-attente', 'preroll-vide', 'preroll-troisieme', 'preroll-remontee',
         'preroll-rotation', 'preroll-rejet', 'preroll-dates', 'preroll-perime',
         'preroll-avc-vide', 'preroll-avc-mixte', 'preroll-avc-tardif', 'preroll-avc-fin', 'preroll-silence', 'preroll-petit',
-        'depart-page', 'depart-auto', 'depart-option', 'depart-hd', 'depart-bandeau'],
+        'depart-page', 'depart-auto', 'depart-option', 'depart-hd', 'depart-bandeau',
+        'depart-profil', 'depart-relire', 'depart-page-lente', 'depart-blanc', 'depart-maitre', 'depart-720'],
     engine: ['vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
@@ -272,7 +279,7 @@ function runFile(testFile, script) {
     if (run.error || run.signal || !(passed + failed > 0) || failed !== names.length ||
         run.status !== (failed ? 1 : 0) || /failureType: '(?:testTimeoutFailure|cancelledByParent|testAborted)'/.test(output) ||
         /^(?:# )?Error: .*asynchronous activity|^# (?:Warning|Error): .*after the test/m.test(output)) {
-        throw Error(testFile + ' interrompu ou bilan incomplet ' + (run.error?.message || run.signal || run.status));
+        throw Error(path.basename(script) + ' — ' + testFile + ' interrompu ou bilan incomplet ' + (run.error?.message || run.signal || run.status));
     }
     return names;
 }
@@ -290,11 +297,11 @@ try {
         if (failed.length) throw Error('Échec sur le script intact dans ' + testFile + ' — ' + failed.join(', '));
         checked.add(testFile);
     }
-    if (!only.length || allFiles) for (const testFile of files) checkIntact(testFile);
     // Check that every transform still targets the current script. Parsing each variant in memory
     // also catches stale browser-only mutations on the short run without starting a browser.
     const { Script } = require('node:vm');
     const chosen = new Set(selected.map(([id]) => id));
+    const ready = [];
     for (const [id, what, pairs, first = []] of quick ? MUTANTS : selected) {
         let mutated = original;
         for (const [from, to, occurrence] of pairs) {
@@ -308,6 +315,11 @@ try {
         if (!chosen.has(id)) continue;
         const file = path.join(dir, id + '.user.js');
         fs.writeFileSync(file, mutated);
+        ready.push({ id, what, first, file });
+    }
+    // Fail on a stale target before spending minutes on any test process.
+    if (!only.length || allFiles) for (const testFile of files) checkIntact(testFile);
+    for (const { id, what, first, file } of ready) {
         const order = quick ? [target.get(id)] : [...new Set([target.get(id), ...first, ...files])].filter(f => files.includes(f));
         const killers = [];
         for (const testFile of order) {

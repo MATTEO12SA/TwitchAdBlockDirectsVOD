@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 40.0.9 — 16 décembre 2026
+
+Quand toutes les sources diffusaient une pub à l’ouverture, le lecteur pouvait recevoir plusieurs segments vides avant la première image du direct. Le script les écarte désormais au démarrage. Si Twitch ne fournit encore aucune image du direct, il faut toujours attendre qu’une source la propose.
+
+Le script essaie deux profils mobiles supplémentaires si les premiers secours tardent ou diffusent une pub. Il vérifie à nouveau le 360p de la chaîne pendant les premiers essais. Un flux 720p compatible peut démarrer pendant qu’une autre demande reste en attente. La désactivation du secours mobile reste prise en compte.
+
+Les tests reproduisent une ouverture avec quatre segments publicitaires, puis cinq et six. Les lectures simultanées des différentes qualités utilisent une horloge commune. Le contrôle vérifie que le premier segment du direct arrive avec les bonnes données de décodage et sans vidéo vide devant lui.
+
 ## 40.0.8 — 16 décembre 2026
 
 Quand une pub précède la première image, le script vérifie la version 360p de la chaîne en parallèle du secours mobile. Si ce 360p manque ou diffuse lui aussi une pub, il peut essayer le 360p du lecteur automatique avant la fin des recherches HD. Si une source basse qualité démarre la vidéo, le script vérifie ensuite si la HD est disponible. La qualité choisie dans Twitch reste inchangée.

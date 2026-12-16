@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.8** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.9** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 Les liens d’installation ci-dessous donnent la version stable publiée sur `main`.
 
@@ -28,8 +28,8 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Pub à l’ouverture.** Le script cherche le 360p en parallèle de la HD. Si le 360p donne le direct en premier, la vidéo peut démarrer dans cette qualité puis remonter en HD.
-- **Qualité au démarrage.** En mode Auto, le script indique le débit au lecteur avant le chargement du direct pour limiter les départs en 360p. Il respecte tes choix manuels.
+- **Démarrage du direct.** Si une pub bloque la chaîne, le script essaie deux sources mobiles supplémentaires. Quand le direct revient, il évite de placer des secondes de vidéo vide avant la première image.
+- **Qualité.** Le direct peut commencer en 360p si c’est la première qualité disponible. Le script cherche ensuite à remonter en HD sans modifier ton réglage dans Twitch.
 - **Rediffusions.** Le script retire aussi les segments de pub qu’il reconnaît dans la vidéo, sans recharger le lecteur.
 
 [Voir l’historique complet des versions](.github/CHANGELOG.md)
@@ -74,7 +74,7 @@ Sur Twitch, appuie sur **F12** et ouvre **Console**. Les lignes du script commen
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.8 chargé` | Le script est actif. |
+| `Twitch Ad Block 40.0.9 chargé` | Le script est actif. |
 | `Aucun flux de secours sans pub pour l'instant…` | Tous les secours essayés sont indisponibles ou en pub. L’image peut attendre le retour du direct. |
 | `Pub détectée sur … (mid-roll)` | Twitch envoie une pub. |
 | `Pub bloquée, flux de secours : mobile_feed` | La pub est remplacée par un flux sans pub. |

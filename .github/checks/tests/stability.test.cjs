@@ -1107,16 +1107,162 @@ function fastOpening() {
         info.BackupSessionStartedAt[type]=scope.Date.now();
         return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant(type==='autoplay'?'640x360':'1920x1080',60,type);
     };
-    const poll=async () => {
-        const timer=[...timers].find(([,delay])=>delay===1000)?.[0];
-        assert.ok(timer);
+    const poll=async (ms=1000) => {
+        const timer=[...timers].find(([,delay])=>delay===ms)?.[0];
+        assert.ok(timer,'expected timer '+ms+' ms, found '+[...timers.values()]);
         timers.delete(timer);
-        scope.advance(1000);
+        scope.advance(ms);
         timer();
         await new Promise(setImmediate);
     };
-    return {...ctx,small,ad,opens,reads,poll};
+    return {...ctx,small,ad,opens,reads,poll,timers};
 }
+
+test('pre-roll: independent mobile site sessions are reserved for a real cold start', async () => {
+    const {scope,stream,lane,ad}=fastOpening();
+    lane.coldStart=true;
+    lane.openingAds=scope.tableParse(ad);
+    const types=()=>Array.from(scope.tableBackupTypes(stream,lane));
+    const profiles=['site-android','site-ios'];
+    assert.deepEqual(types().slice(0,5),['mobile_feed','site','popout',...profiles]);
+    scope.BackupAsOwnViewer=false;
+    const calls=[];
+    scope.gqlRequest=async ({variables:v})=>calls.push([v.playerType,v.platform]);
+    for (const type of ['site',...profiles,'autoplay']) await scope.getAccessToken('fixture',type);
+    assert.deepEqual(calls,[['site','web'],['site','android'],['site','ios'],['autoplay','android']]);
+    for(const [object,key,value] of [[lane,'coldStart',false],[lane,'openingAds',null],[stream,'IsMidroll',true],
+        [scope,'SimulatedAdsDepth',1],[scope,'BackupPlayerTypes',['site','popout']]]) {
+        const old=object[key];
+        object[key]=value;
+        assert.ok(!types().some(t=>profiles.includes(t)),key);
+        object[key]=old;
+    }
+});
+
+for (const available of ['site-android','site-ios'])
+test('pre-roll: '+available+' can start HD when page 360p, autoplay and regular sessions have ads', async () => {
+    const {scope,lane,ad,small,reads,opens}=fastOpening();
+    const output=await scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        return new Response(url===available?playlist(100):ad);
+    });
+    assert.ok(reads.includes(small) && reads.includes('autoplay'));
+    assert.equal(new Set(reads).size,reads.length);
+    assert.equal(new Set(opens).size,opens.length);
+    assert.equal(lane.backup?.playerType,available);
+    assert.match(output,/102\.ts/);
+    assert.doesNotMatch(output,/ad\.ts/);
+    assert.ok(!scope.messages.some(m=>m.key==='ReloadPlayer'));
+});
+
+test('pre-roll: a late 360p from the page gets a second chance with no duplicate session or ad read', async () => {
+    const {scope,lane,ad,small,reads,opens,poll}=fastOpening();
+    let clean=false;
+    const fetch=async url=>{
+        reads.push(url);
+        return new Response(clean && url===small ? playlist(100) : ad);
+    };
+    const waiting=await scope.processPlaylist(media,ad,fetch);
+    assert.doesNotMatch(waiting,/ad\.ts|102\.ts/);
+    assert.equal(lane.backupRounds,1);
+    assert.equal(reads.filter(r=>r==='autoplay').length,1);
+    clean=true;
+    for(let i=0;i<4;i++)await poll(500);
+    assert.equal(lane.backup?.playerType,'page-360');
+    assert.equal(reads.filter(r=>r===small).length,2);
+    assert.equal(new Set(opens).size,opens.length);
+    assert.match(await scope.processPlaylist(media,ad,fetch),/102\.ts/);
+});
+
+test('pre-roll: a slow page 360p cannot hold up autoplay when HD is unavailable', async () => {
+    const {scope,lane,small,ad,reads,poll}=fastOpening();
+    let finish;
+    const pending=scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if(url===small)return new Promise(r=>{finish=r;});
+        return new Response(url==='autoplay'?playlist(100):ad);
+    });
+    await new Promise(setImmediate);
+    assert.ok(!reads.includes('autoplay'));
+    await poll(200);
+    assert.equal(lane.backup?.playerType,'autoplay');
+    assert.match(await pending,/102\.ts/);
+    finish(new Response(playlist(200)));
+    await new Promise(setImmediate);
+    assert.equal(lane.top,102);
+    assert.equal(reads.filter(r=>r==='autoplay').length,1);
+});
+
+test('pre-roll: do not wait on a stalled autoplay session for a compatible 720p', async () => {
+    const {scope,stream,lane,small,ad,timers}=fastOpening();
+    const open=scope.openBackupSession;
+    scope.openBackupSession=async (info,type)=>{
+        if(type==='autoplay')return new Promise(()=>{});
+        const master=await open(info,type);
+        return info.BackupEncodingsM3U8Cache[type]=master.replace('1920x1080','1280x720');
+    };
+    const pending=scope.processPlaylist(media,ad,async url=>new Response(url===small?ad:playlist(100)));
+    await new Promise(setImmediate);
+    assert.equal(lane.backup?.resolution,'1280x720');
+    assert.match(await pending,/102\.ts/);
+    assert.equal(stream.ActiveBackupPlayerType,'mobile_feed');
+    assert.ok(![...timers.values()].some(t=>[200,300,1500].includes(t)));
+});
+
+test('pre-roll: an aligned dated second answer wins while the first is stalled', async () => {
+    const {scope,lane,poll}=fastOpening();
+    scope.PreferLowQualityBackup=false;
+    const ad=sessionList(100,20,4).replaceAll(',live\n',',Amazon|fixture\n').replaceAll('/live-','/ad-')+adTag;
+    let finish;
+    const pending=scope.processPlaylist(media,ad,async url=>url==='mobile_feed'?
+        new Promise(r=>{finish=r;}):new Response(sessionList(800,20,4)));
+    await new Promise(setImmediate);
+    await poll(300);
+    assert.equal(lane.backup?.playerType,'site');
+    assert.match(await pending,/live-23\.ts/);
+    finish(new Response(ad));
+    await new Promise(setImmediate);
+    assert.equal(lane.backup.playerType,'site');
+});
+
+test('pre-roll: timed-out masters release both slots and cannot claim a later first picture', async () => {
+    const {scope,ad,lane,poll,opens,small}=fastOpening();
+    scope.PreferLowQualityBackup=false;
+    const open=scope.openBackupSession;
+    let finish;
+    scope.openBackupSession=async (info,type)=>{
+        if(type==='mobile_feed')await new Promise(r=>{finish=r;});
+        if(type==='site')return new Promise(()=>{});
+        return open(info,type);
+    };
+    const pending=scope.processPlaylist(media,ad,async url=>new Response(url===small?ad:playlist(100)));
+    await new Promise(setImmediate);
+    await poll(300);
+    await poll(1500);
+    assert.equal(lane.backup?.playerType,'popout');
+    assert.match(await pending,/102\.ts/);
+    finish();
+    await new Promise(setImmediate);
+    assert.equal(lane.backup.playerType,'popout');
+    assert.deepEqual(opens,['popout','mobile_feed']);
+});
+
+test('pre-roll: first returning segment after an entirely ad-only window has no blank prefix', async () => {
+    const {scope,lane}=fastOpening();
+    const ads=sessionList(100,20,4).replaceAll(',live\n',',Amazon|fixture\n').replaceAll('/live-','/ad-')+adTag;
+    const fetch=async ()=>new Response(ads);
+    await scope.processPlaylist(media,ads,fetch);
+    assert.equal(lane.servedTo,null);
+    const mixed=ads.replace(adTag,'')+'#EXT-X-DISCONTINUITY\n#EXT-X-TWITCH-LIVE-SEQUENCE:24\n'+
+        sessionList(104,24,1).split('\n').slice(2).join('\n')+adTag;
+    let first;
+    scope.processPlaylist(media,mixed,fetch).then(text=>{first=text;});
+    await new Promise(setImmediate);
+    assert.ok(first,'the first live segment must be served without waiting for a timer');
+    assert.match(first,/live-24\.ts/);
+    assert.doesNotMatch(first,/ad-/);
+    assert.equal(lane.servedFrom,lane.servedTo);
+});
 
 for (const low of ['page-360','autoplay'])
 test('pre-roll: '+low+' starts before slow HD and upgrades without reloading or a second opening read', async () => {
@@ -1411,6 +1557,26 @@ test('pre-roll: the first mobile master offering only 720p does not displace a p
     assert.equal(stream.ActiveBackupPlayerType,'site');
 });
 
+test('pre-roll: discard stale opening ads even when the regular table selects a low fallback', async () => {
+    const {scope,lane,ad,reads}=fastOpening();
+    scope.PreferLowQualityBackup=false;
+    const open=scope.openBackupSession;
+    scope.openBackupSession=async (info,type)=>{
+        const master=await open(info,type);
+        return info.BackupEncodingsM3U8Cache[type]=type==='mobile_feed'?master.replace('1920x1080','640x360'):master;
+    };
+    let output;
+    scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        return new Response(url==='mobile_feed'?playlist(100):ad);
+    }).then(text=>{output=text;});
+    await new Promise(setImmediate);
+    assert.match(output,/102\.ts/);
+    assert.equal(lane.backup?.playerType,'mobile_feed');
+    assert.equal(lane.openingReads,null);
+    assert.equal(reads.filter(r=>r==='site').length,1);
+});
+
 test('pre-roll: a later failure rechecks the other sessions instead of replaying their opening ads', async () => {
     const {scope,stream,lane}=engine();
     const timers=new Map(),reads=[];
@@ -1441,6 +1607,8 @@ test('pre-roll: a later failure rechecks the other sessions instead of replaying
     assert.deepEqual(reads,['site','popout','mobile_web','embed']);
     scope.advance(40);
     mobile();
+    await new Promise(setImmediate);
+    assert.equal(lane.backup?.playerType,'mobile_feed','720p should start before a slow timer');
     assert.match(await pending,/102\.ts/);
     playing=true;
     await runTimer(1000,5000);
