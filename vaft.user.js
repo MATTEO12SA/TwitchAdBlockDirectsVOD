@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.16
+// @version      40.0.17
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.16';
+    const MATTEO12SA_VERSION = '40.0.17';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -1958,9 +1958,17 @@
     // MATTEO12SA 40.0.16: overlap a slow first playlist with ONE mobile playlist.
     // No segments or session creation here. A clean page never waits for this.
     function prepareFirstMobile(stream, url, primary, done) {
-        const timer = setTimeout(() => {
-            const master = stream.BackupEncodingsM3U8Cache.mobile_feed;
-            if (!master || !stream.MayShowAds || stream.ViewerAdFree || stream.Retired || stream.IsShowingAd ||
+        let pending = true;
+        const timer = setTimeout(async () => {
+            let master = stream.BackupEncodingsM3U8Cache.mobile_feed;
+            if (!master) {
+                // The warm-up may still be in flight at 120 ms. Only follow that request.
+                const opening = stream.BackupOpening.get('mobile_feed');
+                if (!opening) return;
+                try { master = await opening; } catch { return; }
+            }
+            if (!pending || !master || stream.BackupEncodingsM3U8Cache.mobile_feed !== master ||
+                !stream.MayShowAds || stream.ViewerAdFree || stream.Retired || stream.IsShowingAd ||
                 stream.firstMediaAt || stream.TableActive || SimulatedAdsDepth || StreamInfosByUrl[url] !== stream) return;
             const want = stream.Urls[url];
             const variant = want && tablePickVariant(master, want);
@@ -1978,7 +1986,7 @@
                     return {status:503, body:''};
                 });
         }, 120);
-        const stop = () => clearTimeout(timer);
+        const stop = () => { pending = false; clearTimeout(timer); };
         primary.then(stop, stop);
         done.then(() => {
             const probe = stream.FirstMobile;

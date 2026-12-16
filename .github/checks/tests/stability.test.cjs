@@ -1198,6 +1198,72 @@ test('first mobile list: overlap a slow eligible opening and use exactly one mat
     }
 });
 
+// A real pre-roll in Edge: the mobile master arrived 127 ms after the
+// primary request, which took 588 ms. Its mobile media list took 505 ms.
+function lateMobileMaster() {
+    const ctx=opening15(),{stream,list}=ctx;
+    delete stream.BackupEncodingsM3U8Cache.mobile_feed;
+    let finish,fail;
+    const opening=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
+    opening.catch(()=>{}); // The caller of openBackupSession also observes failures.
+    stream.BackupOpening.set('mobile_feed',opening);
+    const ready=(current=list)=>{
+        stream.BackupEncodingsM3U8Cache.mobile_feed=current;
+        finish(list);
+    };
+    return {...ctx,ready,fail};
+}
+
+test('first mobile list: catch the master at 127 ms and reuse its one pending request at 588 ms',async()=>{
+    const {start,scope,ready,poll,deliver,ad,answer,calls,url,stream,lane}=lateMobileMaster();
+    let text;
+    start().then(t=>{text=t;});
+    await poll(120);
+    assert.deepEqual(calls,[]);
+    scope.advance(7);
+    ready();
+    await new Promise(setImmediate);
+    assert.deepEqual(calls,[url]);
+    scope.advance(461);
+    deliver(ad);
+    await new Promise(setImmediate);
+    assert.equal(text,undefined);
+    scope.advance(44);
+    answer(playlist(100));
+    await new Promise(setImmediate);
+    assert.match(text,/102\.ts/);
+    assert.doesNotMatch(text,/ad\.ts|Amazon/);
+    assert.equal(lane.backup.playerType,'mobile_feed');
+    assert.deepEqual(calls,[url]);
+    assert.ok(!stream.FirstMobile);
+});
+
+test('first mobile list: stop at a native response and recheck late, replaced or rejected sessions',async()=>{
+    for (const mode of ['clear','headers','retired','switched','replaced','failed','ad-free','unmanaged']) {
+        const {start,scope,stream,poll,deliver,ready,fail,calls,url,list}=lateMobileMaster();
+        const native=start();
+        await poll(120);
+        if(mode==='clear') {
+            deliver(playlist(99));
+            assert.equal(await native,playlist(99));
+        }
+        if(mode==='headers') {
+            scope.processPlaylist=async()=>new Promise(()=>{});
+            deliver(playlist(99));
+            await new Promise(setImmediate);
+        }
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='switched')delete scope.StreamInfosByUrl[media];
+        if(mode==='ad-free')stream.ViewerAdFree=true;
+        if(mode==='unmanaged')scope.ManagedMedia.delete(url);
+        if(mode==='failed')fail(Error('session failed'));
+        else ready(mode==='replaced'?list+'#EXT-X-VERSION:4\n':list);
+        await new Promise(setImmediate);
+        assert.deepEqual(calls,[],mode);
+        assert.ok(!stream.FirstMobile,mode);
+    }
+});
+
 test('first mobile list: a prepared commercial never wins over the page live edge',async()=>{
     const {start,ad,poll,deliver,answer,calls,url,scope}=opening15();
     let text;

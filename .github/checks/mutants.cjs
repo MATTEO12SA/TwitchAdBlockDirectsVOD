@@ -17,6 +17,9 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['clic-qualites-tardives', 'les qualités mobiles qui arrivent après 120 ms sont oubliées', [['master = await opening;', 'return;']], ['tests/stability.test.cjs']],
+    ['clic-reponse-native', 'une requête anticipée démarre après la réponse de Twitch', [['!pending || !master ||', '!master ||']], ['tests/stability.test.cjs']],
+    ['clic-ancienne-session', 'une ancienne liste de qualités sert à anticiper le secours', [['stream.BackupEncodingsM3U8Cache.mobile_feed !== master ||', '']], ['tests/stability.test.cjs']],
     ['clic-lecture-tardive', 'la première liste mobile est toujours redemandée', [['reuse ? probe.pending : fetchPlaylistWithin(realFetch, url, ms)', 'fetchPlaylistWithin(realFetch, url, ms)']], ['tests/stability.test.cjs']],
     ['clic-liste-perimee', 'la première liste est réutilisée trop tard', [['now - probe.at < 800', 'true']], ['tests/stability.test.cjs']],
     ['clic-session-utilisee', 'le secours déjà consulté reste prêt pour la prochaine coupure', [['stream.BackupEncodingsM3U8Cache.mobile_feed = null;', '']], ['tests/stability.test.cjs']],
@@ -278,7 +281,8 @@ const nodeOnly = args.includes('--node-only');
 const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
-    stability: ['clic-lecture-tardive', 'clic-liste-perimee', 'clic-session-utilisee', 'clic-sans-pub', 'clic-rappels', 'clic-sans-images',
+    stability: ['clic-qualites-tardives', 'clic-reponse-native', 'clic-ancienne-session',
+        'clic-lecture-tardive', 'clic-liste-perimee', 'clic-session-utilisee', 'clic-sans-pub', 'clic-rappels', 'clic-sans-images',
         'ouverture-pub-seule', 'ouverture-attente-double', 'titre-perime', 'table-fin-prematuree', 'table-sans-saut', 'table-purge-incomplete', 'secours-fige-garde', 'secours-en-double', 'priorite-fps', 'type-de-jeton-libre', 'gql-toute-origine',
         'secours-jeton-tardif', 'secours-sans-avc', 'secours-marqueur-seul', 'qualite-sans-delai', 'qualite-trop-loin',
         'qualite-reponse-tardive', 'journal-inutile', 'alarme-cache', 'cue-ignore', 'qualite-plafond', 'liste-recopiee',

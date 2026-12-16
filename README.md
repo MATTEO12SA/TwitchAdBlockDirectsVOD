@@ -4,7 +4,7 @@ Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherc
 
 **Version publiée 40.0.14** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
-En test, le lecteur peut prendre le premier morceau du direct après une pub et préparer le secours mobile plus tôt quand Twitch tarde à répondre. Le lien d’installation ci-dessous donne la version publiée.
+En test, le lecteur peut utiliser le premier morceau du direct après une pub et préparer le secours mobile pendant que Twitch répond, même si les qualités arrivent un peu tard. Le lien d’installation ci-dessous donne la version publiée.
 
 **[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](#nouveautés) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
