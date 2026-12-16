@@ -188,7 +188,7 @@ function fakeTwitch() {
             const at = date(state.seq + k);
             const enters = stitched(k) && !(k > 0 && stitched(k - 1)), leaves = k > 0 && stitched(k - 1) && !stitched(k);
             if (enters) {
-                lines.push(stitchedAd(state.seq + k, at, { roll: adsFirst ? 'PREROLL' : 'MIDROLL' }), streamSource(state.seq + k, at, 'Amazon|fixture'));
+                lines.push(stitchedAd(state.seq + k, at, { roll: adsFirst || state.openingAd ? 'PREROLL' : 'MIDROLL' }), streamSource(state.seq + k, at, 'Amazon|fixture'));
             }
             if (leaves) lines.push(streamSource(state.seq + k, at, 'live'));
             if (stitched(k)) {

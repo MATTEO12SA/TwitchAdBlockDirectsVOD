@@ -556,6 +556,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         await t.test('an opening ad (the first playlist is all ads): the backup is waited for, the player never gets an ad', async () => {
             const fake = await open();
             try {
+                fake.twitch.state.openingAd = true;
                 fake.twitch.state.mainAds = true;
                 const r = await run(fake, { steps: 8, at: { 5: s => { s.mainAds = false; } } });
                 assertClean(r);
@@ -564,13 +565,15 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
-        await t.test('an opening ad with every backup carrying it: blank video, never an ad, then the live stream', async () => {
+        await t.test('an opening ad with every backup carrying it: no ad address, then the live stream', async () => {
             const fake = await open();
             try {
+                fake.twitch.state.openingAd = true;
                 fake.twitch.state.mainAds = true;
                 fake.twitch.state.backupAds = true;
                 const r = await run(fake, { steps: 14, at: { 8: s => { s.mainAds = false; } } });
                 assertClean(r);
+                assert.ok(r.rows.slice(0,8).every(row => row.text.startsWith('#EXTM3U') && !row.text.includes('/ad-') && !row.downloaded.length), r.detail);
                 assert.ok(r.rows.slice(9).some(row => row.downloaded.some(d => d.url.includes('/live-') && d.type === 'video/mp2t')), 'live video after the ad\n' + r.detail);
                 assert.deepEqual(fake.pageErrors, []);
             } finally { await fake.close(); }

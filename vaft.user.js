@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.4
+// @version      40.0.5
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -57,7 +57,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.4';// MATTEO12SA: shown in the console; a test keeps it equal to @version
+    const MATTEO12SA_VERSION = '40.0.5';// MATTEO12SA: shown in the console; a test keeps it equal to @version
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -1889,12 +1889,69 @@
         let fallback = null;
         const use = ({ playerType, variant, index, kept, age }) => {
             lane.backup = { playerType, url: variant.url, resolution: variant.resolution, index, lastLive: null, advancedAt: Date.now() };
+            const ready = lane.openingReads?.get(playerType);
+            if (ready && ready.url === variant.url && ready.master === streamInfo.BackupEncodingsM3U8Cache[playerType]) {
+                lane.backup.firstRead = ready.read;
+                lane.openingReads.delete(playerType);
+            }
             lane.backupFirst = null;
             lane.backupTried.add(playerType);
             (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
             vaftLog('[AD DEBUG] Live table: backup ' + playerType + ' at ' + variant.resolution + (kept ? ' (session kept ready, ' + Math.round(age / 1000) + ' s old)' : ' (session opened now)'));
             return true;
         };
+        // MATTEO12SA 40.0.5: on an ad-only first window there is nothing to
+        // play while the first session opens. Give it a head start, then let
+        // the next full-quality session supply the same rendition. Never race
+        // a low rendition, or run this on a normal start or in mid-stream.
+        if (lane.openingAds && lane.servedTo === null && lane.top === null && !lane.backupRounds &&
+            !lane.backupTried.size && !streamInfo.IsMidroll && SimulatedAdsDepth === 0 &&
+            types[0] === 'mobile_feed' && types[1] === 'site' && Number(want.Resolution?.split('x')[1]) > 360 &&
+            !streamInfo.BackupEncodingsM3U8Cache[types[0]] && active()) {
+            const reads = lane.openingReads = new Map();
+            let finished = false, timer;
+            const probe = async index => {
+                const playerType = types[index];
+                try {
+                    const age = Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0);
+                    let master = streamInfo.BackupEncodingsM3U8Cache[playerType];
+                    const kept = !!master && age < WarmBackupMaxAgeMs;
+                    if (!kept) master = await openBackupSession(streamInfo, playerType, realFetch);
+                    if (finished || !active()) return null;
+                    if (!master) { lane.backupTried.add(playerType); return null; }
+                    const variant = tablePickVariant(master, want);
+                    if (!variant || variant.resolution !== want.Resolution) return null;
+                    (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
+                    const read = fetchPlaylistWithin(realFetch, variant.url, 4000).catch(() => ({status:0}));
+                    reads.set(playerType, { master, url:variant.url, read });
+                    const response = await read;
+                    if (finished || !active() || response.status !== 200 ||
+                        streamInfo.BackupEncodingsM3U8Cache[playerType] !== master) return null;
+                    const parsed = tableParse(response.body);
+                    if (!parsed.ok || !parsed.lastLive || parsed.ended || parsed.unnumberedLive ||
+                        parsed.sessionNumbers || tableBackupHasAd(parsed)) return null;
+                    return { playerType, variant, index, kept, age };
+                } catch { return null; }
+            };
+            const primary = probe(0);
+            const slow = new Promise(resolve => { timer = setTimeout(() => resolve(false), 300); });
+            let winner = await Promise.race([primary, slow]);
+            clearTimeout(timer);
+            if (winner === false && active()) {
+                const secondary = probe(1);
+                // A failed probe never beats a source still being checked.
+                winner = await Promise.race([primary.then(r => r || secondary), secondary.then(r => r || primary)]);
+            }
+            finished = true;
+            if (!active()) return false;
+            if (winner) {
+                const selected = use(winner);
+                lane.openingReads = null;
+                return selected;
+            }
+            // Both ads, an unnumbered playlist or a different resolution:
+            // replay these responses once through the full validation below.
+        }
         for (let index = 0; index < types.length; index++) {
             const playerType = types[index];
             if (!active()) return false;
@@ -2063,7 +2120,10 @@
                     // The sessions are kept, so that their own ad can end: the table takes their numbers then. One that has
                     // carried an ad for 60 s is replaced (KeepBackupSessions, 38.1.0): a new session opens with an ad of its own.
                     const now = Date.now();
-                    let next = 4000;
+                    // A viewer with no first picture has no buffer to cover a late retry.
+                    // Bound the extra probes to the first few rounds on a cold opening.
+                    let next = lane.top === null && lane.servedTo === null && !streamInfo.IsMidroll &&
+                        lane.backupRounds <= 5 && lane.openingAds ? 2000 : 4000;
                     for (const playerType of tableBackupTypes()) {
                         const since = streamInfo.BackupSessionAdSince[playerType];
                         // 40.0.4: reopening just before a backup's own ad ends
@@ -2094,7 +2154,8 @@
                 const backup = lane.backup;
                 let parsed = null, transient = false;
                 try {
-                    const response = await fetchPlaylistWithin(realFetch, backup.url, 4000);
+                    const response = backup.firstRead ? await backup.firstRead : await fetchPlaylistWithin(realFetch, backup.url, 4000);
+                    backup.firstRead = null;
                     if (response.status === 200) parsed = tableParse(response.body);
                     // MATTEO12SA 39.7.0: no answer in time or a server error: maybe a passing fault, not a dead session.
                     else transient = response.timedOut === true || response.status === 0 || response.status === 429 || response.status >= 500;
@@ -2345,6 +2406,7 @@
             lane.backupDelivered = false;
             lane.backupTried.clear();
             lane.backupRounds = 0;
+            lane.openingReads = null;
             lane.qualityTurn = 0;
             lane.roundFoundNothing = false;
             lane.backupAdEndsAt?.clear();
@@ -2393,7 +2455,9 @@
         if (tableWantsBackup(lane, now)) tablePollBackup(streamInfo, lane, realFetch);
         // MATTEO12SA: one deadline shared by overlapping requests. Wake immediately on usable video,
         // exhaustion, or cancellation. An ad-only response is not a successful opening.
-        if (inBreak && lane.backupPolling && !lane.backupDelivered) {
+        const cold = () => inBreak && !streamInfo.IsMidroll && lane.openingAds && lane.top === null &&
+            lane.servedTo === null && lane.rawServedTo === null && !lane.lastText;
+        if (inBreak && lane.backupPolling && (!lane.backupDelivered || cold())) {
             const generation = lane.generation;
             if (!lane.openingWait) {
                 lane.openingWait = new Promise(resolve => {
@@ -2404,7 +2468,9 @@
                         lane.backupDelivered = true;
                         resolve();
                     };
-                    const timer = setTimeout(finish, lane.top === null ? 3000 : 1500);
+                    // IVS immediately asks again after an empty opening. Share a short
+                    // wait on subsequent polls and release it as soon as video arrives.
+                    const timer = setTimeout(finish, lane.backupDelivered ? 1000 : lane.top === null ? 3000 : 1500);
                     lane.finishOpening = finish;
                 });
             }
@@ -2422,15 +2488,16 @@
         if (!out) {
             let text = lane.lastText || textStr;
             const waitForCodec = (parsed.hasAdSegment || inBreak) && tableMoveToAvc(streamInfo, lane, 'an ad with nothing to replace it');
-            if (waitForCodec && !lane.lastText) {
+            if (cold() || (waitForCodec && !lane.lastText)) {
                 // At a cold start no safe previous window exists. Keep polling, without ad URLs or ad init data.
                 text = tableWaitingPlaylist(lane);
+                if (inBreak && !waitForCodec) tableLogBlank(streamInfo);
             } else if ((parsed.hasAdSegment || inBreak) && !waitForCodec) {
                 const raw = tableStripped(lane, textStr, parsed);
                 if (raw !== null) text = raw;
                 if (inBreak) tableLogBlank(streamInfo);
             }
-            postMessage({ key: 'UpdateAdBlockBanner', liveTable: true, isMidroll: streamInfo.IsMidroll, hasAds: streamInfo.IsShowingAd, isStrippingAdSegments: inBreak, activeBackupPlayerType: null, allBackupsAdLaden: !!streamInfo.AllBackupsAdLaden });
+            postMessage({ key: 'UpdateAdBlockBanner', liveTable: true, isMidroll: streamInfo.IsMidroll, hasAds: streamInfo.IsShowingAd, isStrippingAdSegments: inBreak, waitingForLive: !!cold(), activeBackupPlayerType: null, allBackupsAdLaden: !!streamInfo.AllBackupsAdLaden });
             return text;
         }
         if (!lane.breakActive && lane.tailGap && lane.servedTo >= lane.mainEdge) {
@@ -3442,7 +3509,7 @@
             }
             if (adBlockDiv != null) {
                 isActivelyStrippingAds = data.isStrippingAdSegments;
-                adBlockDiv.P.textContent = 'Pub bloquée';// MATTEO12SA: French notice; upstream shows 'Blocking ads' with the break type, stripping state and backup player type
+                adBlockDiv.P.textContent = data.waitingForLive ? 'En attente du direct sans pub…' : 'Pub bloquée';
                 adBlockDiv.style.display = data.hasAds && playerBufferState.isLive ? 'block' : 'none';
             }
             if (data.hasAds) {

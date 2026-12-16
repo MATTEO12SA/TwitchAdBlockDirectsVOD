@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.4** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.5** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 Les liens d’installation ci-dessous donnent la version stable publiée sur `main`.
 
@@ -28,8 +28,8 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
+- **Pub à l’ouverture.** Si un premier flux tarde à répondre, le script cherche le direct sur un deuxième flux de même résolution. Si tous diffusent une pub, « En attente du direct sans pub… » indique que la recherche continue.
 - **Qualité au démarrage.** En mode Auto, le script indique le débit au lecteur avant le chargement du direct pour limiter les départs en 360p. Il respecte tes choix manuels.
-- **Reprise pendant une longue pub.** Quand la pub d’un flux de secours touche à sa fin, le script peut le garder quelques secondes de plus. Tu peux ainsi retrouver le direct avant la fin de la coupure principale.
 - **Rediffusions.** Le script retire aussi les segments de pub qu’il reconnaît dans la vidéo, sans recharger le lecteur.
 
 [Voir l’historique complet des versions](.github/CHANGELOG.md)
@@ -74,7 +74,7 @@ Sur Twitch, appuie sur **F12** et ouvre **Console**. Les lignes du script commen
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.4 chargé` | Le script est actif. |
+| `Twitch Ad Block 40.0.5 chargé` | Le script est actif. |
 | `Aucun flux de secours sans pub pour l'instant…` | Tous les secours essayés sont indisponibles ou en pub. L’image peut attendre le retour du direct. |
 | `Pub détectée sur … (mid-roll)` | Twitch envoie une pub. |
 | `Pub bloquée, flux de secours : mobile_feed` | La pub est remplacée par un flux sans pub. |

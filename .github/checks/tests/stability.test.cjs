@@ -926,6 +926,85 @@ test('opening ad waits for playable video, then releases without a polling tick'
     await pending;
 });
 
+test('pre-roll: a slow mobile playlist cannot block a compatible site picture or replace it later', async () => {
+    const {scope,stream,lane}=engine();
+    const timers=new Map(), reads=[], opens=[];
+    scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
+    scope.clearTimeout=fn=>timers.delete(fn);
+    scope.openBackupSession=async (info,type)=>{
+        opens.push(type);
+        info.BackupSessionStartedAt[type]=scope.Date.now();
+        return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant('1920x1080',60,type);
+    };
+    let late;
+    const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+    const pending=scope.processPlaylist(media,ad,async url=>{
+        reads.push(url);
+        if (url==='mobile_feed') return new Promise(r=>{late=r;});
+        return new Response(playlist(100).replaceAll('invalid/','invalid/site-'));
+    });
+    await new Promise(setImmediate);
+    assert.deepEqual(reads,['mobile_feed']);
+    const second=[...timers].find(([,ms])=>ms===300)?.[0];
+    assert.ok(second);
+    timers.delete(second);
+    scope.advance(300);
+    second();
+    await new Promise(setImmediate);
+    assert.equal(lane.backup?.playerType,'site');
+    assert.match(await pending,/site-102\.ts/);
+    late(new Response(playlist(190)));
+    await new Promise(setImmediate);
+    assert.deepEqual(reads,['mobile_feed','site']);
+    assert.deepEqual(opens,reads);
+    assert.equal(lane.backup.playerType,'site');
+    assert.equal(lane.top,102);
+    assert.equal(stream.TableBackupNumbers,3);
+    assert.deepEqual([...timers.values()],[1000]);
+});
+
+test('pre-roll: never accept a second source carrying an ad or lower the requested quality in a race', async () => {
+    for (const mode of ['ad','low','retired','fast']) {
+        const {scope,stream,lane}=engine();
+        const reads=[],opens=[],timers=new Map();
+        scope.setTimeout=(fn,ms)=>{timers.set(fn,ms);return fn;};
+        scope.clearTimeout=fn=>timers.delete(fn);
+        scope.openBackupSession=async (info,type)=>{
+            opens.push(type);
+            info.BackupSessionStartedAt[type]=scope.Date.now();
+            const res=type==='site' && mode==='low'?'640x360':'1920x1080';
+            return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant(res,60,type);
+        };
+        let release, result;
+        const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag+commercial;
+        const pending=scope.processPlaylist(media,ad,async url=>{
+            reads.push(url);
+            if (url==='site') return new Response(ad);
+            if (mode==='fast') return new Response(playlist(100));
+            return new Promise(r=>{release=r;});
+        }).then(x=>{result=x;});
+        await new Promise(setImmediate);
+        if (mode!=='fast') {
+            const second=[...timers].find(([,ms])=>ms===300)?.[0];
+            assert.ok(second);
+            if (mode==='retired') scope.retireStream(stream);
+            timers.delete(second);
+            second();
+            await new Promise(setImmediate);
+            if (mode!=='retired') assert.equal(result,undefined);
+            release(new Response(playlist(100)));
+            await new Promise(setImmediate);
+        }
+        await pending;
+        assert.deepEqual(opens,['retired','fast'].includes(mode)?['mobile_feed']:['mobile_feed','site']);
+        assert.deepEqual(reads,mode==='ad'?['mobile_feed','site']:['mobile_feed']);
+        assert.doesNotMatch(result,/ad\.ts/);
+        if(mode==='retired') assert.equal(lane.top,null);
+        else assert.match(result,/102\.ts/);
+        assert.ok(![...timers.values()].includes(300));
+    }
+});
+
 for (const mode of ['timeout', 'retire', 'end']) {
     test('overlapping cold polls have one deadline and no orphan timer on ' + mode, async () => {
         const { scope, lane, stream } = engine();
@@ -942,14 +1021,20 @@ for (const mode of ['timeout', 'retire', 'end']) {
         if (mode === 'timeout') { scope.advance(2500); deadline(); }
         if (mode === 'retire') scope.retireStream(stream);
         if (mode === 'end') await scope.processPlaylist(media, playlist(8), scope.fetch);
-        await Promise.all([first, second]);
+        const windows = await Promise.all([first, second]);
         assert.equal(timers.size, 0);
         const sent = scope.messages.length;
         deadline();
         assert.equal(scope.messages.length, sent);
         if (mode === 'timeout') {
-            await cold();
-            assert.equal(timers.size, 0, 'later polls do not restart the deadline');
+            for (const window of windows) assert.doesNotMatch(window,/ad\.ts|#EXTINF/);
+            const polls = [cold(),cold()];
+            assert.deepEqual([...timers.values()],[1000], 'do not let an empty window spin or restart the long deadline');
+            const tick = [...timers.keys()][0];
+            tick();
+            for (const text of await Promise.all(polls)) assert.doesNotMatch(text,/ad\.ts|#EXTINF/);
+            assert.equal(timers.size, 0);
+            assert.equal(lane.rawServedTo,null);
         } else {
             assert.equal(scope.messages.filter(m => m.hasAds).length, 0);
         }

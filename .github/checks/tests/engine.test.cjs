@@ -212,10 +212,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  37. 40.0.4: set the initial Auto bitrate before the matching worker's
 //      load even if the React timer is late. Stop redundant backup rounds
 //      for idle qualities. Briefly retain a backup near its own ad end.
+//  38. 40.0.5: on a pre-roll with no picture, race a second matching
+//      rendition if necessary, reuse the reads, and bound polls while
+//      waiting for live video without handing ad addresses to the player.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '2e9a74c7b399ce8c87999992e54a907d27cb21bb1a6deb06ace20b430c3aa493');
+        '7bcd41ac2b88434c2ef91e454288345063c2a81f069dab287fc9b646667032e0');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

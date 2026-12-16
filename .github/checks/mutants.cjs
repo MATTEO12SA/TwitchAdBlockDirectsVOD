@@ -58,7 +58,7 @@ const MUTANTS = [
     ['image-figee-onglet-cache', 'l\'image figée est « réparée » aussi dans un onglet caché', [['const wedgeTabHidden = isPageHidden() && !document.pictureInPictureElement;', 'const wedgeTabHidden = false;']]],
     ['donnees-jamais-vues', 'le lecteur bloqué n\'est plus secouru (hasHadData jamais vrai)', [['                        playerBufferState.hasHadData = true;', '                        playerBufferState.hasHadData = false;']]],
     ['derive-sur-vod', 'la correction de retard s\'applique aussi aux VOD', [['if (stillCurrent() && playerVideo && !playerVideo.paused && !isKnownNotLive && playerVideo.buffered.length > 0', 'if (stillCurrent() && playerVideo && playerVideo.buffered.length > 0']]],
-    ['bandeau-vide', 'le bandeau « Pub bloquée » n\'a plus de texte', [['adBlockDiv.P.textContent = \'Pub bloquée\';', 'adBlockDiv.P.textContent = \'\';']]],
+    ['bandeau-vide', 'le bandeau « Pub bloquée » n\'a plus de texte', [["adBlockDiv.P.textContent = data.waitingForLive ? 'En attente du direct sans pub…' : 'Pub bloquée';", "adBlockDiv.P.textContent = '';"]]],
     // 38.2.0, phase 2: one per behaviour, each anchored on the line that brings it.
     ['secours-sans-delai', 'une requête de secours qui ne répond pas bloque le lecteur (plus de délai de 8 s)', [['const timer = setTimeout(() => controller.abort(), ms);', 'const timer = 0;']]],
     ['controle-sans-reponse-redemarre', 'une playlist gardée qui ne répond pas en 8 s fait oublier le stream, même en pleine pub', [['if (keptMasterCheck && keptMasterCheck.status !== 200 && !keptMasterCheck.timedOut) {', 'if (keptMasterCheck && keptMasterCheck.status !== 200) {']]],
@@ -135,6 +135,8 @@ const MUTANTS = [
     ['demarrage-tardif', 'le chargement précède la demande de débit en Auto', [['primeLiveQuality(0, this);', 'void 0;']], ['tests/page-player-recovery.cjs']],
     ['secours-abandonne', 'une qualité abandonnée continue de chercher des secours', [['nowIdle - lane.mainSeenAt >= 4000', 'false']]],
     ['secours-expire', 'un secours proche du retour est renouvelé trop tôt', [['>= BackupSessionMaxAdAgeMs && !nearReturn', '>= BackupSessionMaxAdAgeMs']]],
+    ['preroll-attente', 'un secours lent bloque les autres au démarrage', [['if (winner === false && active()) {', 'if (winner === false && active()) { winner = await primary; } if (false) {']]],
+    ['preroll-vide', 'le lecteur reçoit des adresses de pub pendant une ouverture sans image', [['if (cold() || (waitForCodec && !lane.lastText))', 'if (waitForCodec && !lane.lastText)']]],
     // 39.1.1: stale work and ad state on the backup itself.
     ['secours-jeton-tardif', 'un jeton arrivé après la coupure lance encore une demande de qualités', [['if (!current()) return null;// session discarded before master', '']], ['tests/stability.test.cjs']],
     ['secours-sans-avc', 'la recherche se termine même sans passage en AVC possible', [['if (lane.codecMissing > 0 && streamInfo.ModifiedM3U8 &&', 'if (lane.codecMissing > 0 &&']], ['tests/stability.test.cjs']],
@@ -220,7 +222,7 @@ const groups = {
         'annonce-apres-nouvelle-pub', 'annonce-sous-cue', 'annonce-apres-coupure', 'annonce-adresse-pub',
         'numero-interne-publie', 'ouverture-date-ignoree', 'fin-perimee', 'secours-relu-tard', 'retour-page-sans-numero',
         'retour-retarde', 'sonde-trop-tot', 'sonde-sans-limite', 'reprise-double', 'reprise-autre-lecteur',
-        'secours-abandonne', 'secours-expire'],
+        'secours-abandonne', 'secours-expire', 'preroll-attente', 'preroll-vide'],
     engine: ['vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],

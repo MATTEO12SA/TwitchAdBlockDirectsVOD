@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.5 — 16 décembre 2026
+
+Quand une pub précède la première image du direct, un premier secours lent pouvait retarder tous les autres. Après 300 ms d’attente, le script peut vérifier en parallèle un deuxième flux de même résolution et de codec compatible. L’ouverture ordinaire sans pub ne lance pas cette recherche.
+
+Si aucune source ne donne encore d’image, le lecteur reçoit une liste d’attente sans adresse de pub. Le script limite les demandes répétées et signale l’attente dans le lecteur. Il revérifie les secours plus tôt pendant les premiers essais. Si tous diffusent une pub jusqu’au bout, le démarrage doit encore attendre le retour du direct.
+
 ## 40.0.4 — 16 décembre 2026
 
 En mode Auto, le réglage de débit pouvait arriver après le début du chargement. Le script le vérifie désormais juste avant que le lecteur demande le direct. Les réglages manuels, les connexions lentes et l’économie de données gardent leurs protections.
