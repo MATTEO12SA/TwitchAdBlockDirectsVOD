@@ -4,7 +4,9 @@
 
 Sur un direct en HEVC ou AV1 qui démarre par une pub, le script vérifie plus tôt la vidéo mobile en AVC si le flux mobile ne propose pas le format du lecteur. Une réponse dans le format initial garde la priorité pendant la courte vérification de compatibilité.
 
-Quand les premiers secours sont en pub, le script peut aussi relire le 360p de la chaîne entre les recherches habituelles, au maximum six fois dans les six secondes après la fin de pub annoncée. Il faut une vidéo du direct vérifiée avant de changer de format. Si Twitch fournit encore uniquement de la publicité, le direct reste indisponible.
+Lors d’un changement de format, le lecteur peut reprendre immédiatement la liste HD déjà vérifiée pour la même qualité. Si Twitch commence en 360p, la recherche de la HD peut aussi démarrer pendant ce changement.
+
+Si le secours mobile HD est en pub, le script vérifie aussi son 360p quand il est proposé. La recherche de la HD continue. À la fin annoncée de la pub, il peut revérifier le 360p de la chaîne jusqu’à huit fois en six secondes. Il protège la première image du direct contre un changement de format tardif. Si Twitch fournit encore uniquement de la publicité, le direct reste indisponible.
 
 ## 40.0.20 — 17 décembre 2026
 

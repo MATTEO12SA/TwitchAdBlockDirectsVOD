@@ -260,10 +260,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Let a proven AVC rescue recover an empty opening marked Ended before its first frame.
 //  54. 40.0.21: check mobile AVC during an enhanced-only opening, prefer imminent native video,
 //      stop the old search after switching and check the page during the six seconds after its predicted ad end.
+//      Prepare mobile AVC for slow enhanced openings, check the mobile 360p after an HD ad and keep
+//      the first native segment playing if a request for another decoder arrives during its return.
+//      Pass one fresh HD result to the matching AVC lane or prepare it during an already required switch from 360p.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '31604652f7123880809152bad7df3a30ccc811a1241d4aeb73120298b80f1245');
+        '0e4c0568036b7e7cc8dc02ceaeaf0db4482f4649e6ba989bad10476ccc4fa289');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

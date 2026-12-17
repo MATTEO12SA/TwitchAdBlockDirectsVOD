@@ -18,7 +18,9 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
     ['mobile-avc-tardif','le mobile compatible attend les autres sessions', [['!variant && index === 0 && mobileAvc', 'false && mobileAvc']], ['tests/stability.test.cjs']],
-    ['page-retour-tardif','le dernier retour du direct échappe à la recherche', [['page && lane.pageChecks < 6', 'page && lane.pageChecks < 4']], ['tests/stability.test.cjs']],
+    ['page-retour-tardif','le dernier retour du direct échappe à la recherche', [['page && lane.pageChecks < 8', 'page && lane.pageChecks < 6']], ['tests/stability.test.cjs']],
+    ['mobile-360-apres-pub','le 360p mobile reste oublié derrière une pub HD', [['low?.resolution.endsWith(\'x360\') && low.url !== variant.url', 'false']], ['tests/stability.test.cjs']],
+    ['retour-natif-interrompu','un retour natif est interrompu par une bascule tardive', [['Date.now() - lane.progressAt < 4000', 'false']], ['tests/stability.test.cjs']],
     ['page-retour-ancien','une réponse tardive remet une qualité abandonnée', [['|| lane.pageReturn !== page', '']], ['tests/stability.test.cjs']],
     ['secours-lecteur-termine','le secours ne réveille pas un lecteur terminé sans image', [['wasPaused && reloadKind === \'codec-avc\' && claimEndedOpening', 'false && claimEndedOpening']], ['tests/stability.test.cjs']],
     ['secours-ancien-worker','le secours tardif rejoint un autre lecteur', [['opening.worker !== player.core?.worker || click.liveSources', 'click.liveSources']], ['tests/stability.test.cjs']],
@@ -313,6 +315,7 @@ const groups = {
         'clic-reserve-rapide','clic-reserve-borne','clic-image-recente','retour-proche','horloge-fixe','horloge-coupure',
         'secours-lecteur-termine','secours-ancien-worker','secours-pause-manuelle',
         'mobile-avc-tardif','page-retour-tardif','page-retour-ancien',
+        'mobile-360-apres-pub','retour-natif-interrompu',
         'clic-pub-en-cache','clic-budget-mobile','clic-mobile-attribution',
         'clic-qualites-tardives', 'clic-reponse-native', 'clic-ancienne-session',
         'clic-lecture-tardive', 'clic-liste-perimee', 'clic-session-utilisee', 'clic-sans-pub', 'clic-rappels', 'clic-sans-images',
