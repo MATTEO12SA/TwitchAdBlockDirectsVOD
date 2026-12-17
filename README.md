@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.20** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.21** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 **[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](#nouveautés) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
@@ -26,8 +26,8 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Au clic**, le script vérifie plus souvent si la vidéo est prête. Si Twitch déclare le direct terminé avant la première image pendant une pub, il peut relancer le lecteur avec un flux de secours confirmé.
-- **Après une pub**, si la lecture est fluide à moins de trois secondes du direct, le script laisse la vidéo avancer sans faire de saut pour rattraper ce petit retard.
+- **Démarrage en haute qualité**. Si la chaîne utilise un format différent du secours mobile, le script vérifie plus tôt si ce secours peut afficher le direct.
+- **Quand toutes les sources sont en pub**, le script vérifie aussi le retour du direct en 360p entre deux recherches. Dès qu’une vidéo est disponible, il peut s’en servir temporairement.
 
 Violentmonkey peut demander de nouvelles autorisations. Le script utilise `unsafeWindow` pour accéder au lecteur et `GM_xmlhttpRequest` pour demander le flux mobile à `gql.twitch.tv` et `ttvnw.net`, sans les cookies du compte. Le diagnostic reste local. Tape `TAB40` dans le filtre de la console pour le voir.
 
@@ -79,7 +79,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.20 chargé` | La version 40.0.20 est active. |
+| `Twitch Ad Block 40.0.21 chargé` | La version 40.0.21 est active. |
 | `Secours mobile via GM_xmlhttpRequest` | Violentmonkey a reçu la liste vidéo mobile. Celle-ci peut encore contenir une pub. |
 | `Différé temporaire` | Le lecteur a reçu une vidéo récente de la même émission. |
 | `Retour au direct … flux disponible` | Le direct est disponible. La lecture peut mettre un instant à le rejoindre. |

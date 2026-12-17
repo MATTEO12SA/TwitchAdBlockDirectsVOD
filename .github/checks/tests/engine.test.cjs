@@ -258,10 +258,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Avoid small catch-up seeks near live. Use verified main durations for the HLS clock.
 //      Confirm a very recent frame before warning and describe the initial backup on a slow start.
 //      Let a proven AVC rescue recover an empty opening marked Ended before its first frame.
+//  54. 40.0.21: check mobile AVC during an enhanced-only opening, prefer imminent native video,
+//      stop the old search after switching and check the page during the six seconds after its predicted ad end.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '3ea31a5810300a086a54fa5ff2938cc265c0a86da01ac9fcfe6b8c2e640393ca');
+        '31604652f7123880809152bad7df3a30ccc811a1241d4aeb73120298b80f1245');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

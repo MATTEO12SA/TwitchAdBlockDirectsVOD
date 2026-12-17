@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.21 — 17 décembre 2026
+
+Sur un direct en HEVC ou AV1 qui démarre par une pub, le script vérifie plus tôt la vidéo mobile en AVC si le flux mobile ne propose pas le format du lecteur. Une réponse dans le format initial garde la priorité pendant la courte vérification de compatibilité.
+
+Quand les premiers secours sont en pub, le script peut aussi relire le 360p de la chaîne entre les recherches habituelles, au maximum six fois dans les six secondes après la fin de pub annoncée. Il faut une vidéo du direct vérifiée avant de changer de format. Si Twitch fournit encore uniquement de la publicité, le direct reste indisponible.
+
 ## 40.0.20 — 17 décembre 2026
 
 Quand le premier morceau est court, le script vérifie le remplissage du lecteur toutes les 100 ms, douze fois au maximum. Il laisse Twitch démarrer à tout moment. Un direct de secours confirmé conserve la priorité au clic.

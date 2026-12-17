@@ -1642,6 +1642,98 @@ test('a mobile-only 360p starts before an unresponsive site and warms the HD ses
     assert.equal(lane.backup.resolution,'1920x1080');
 });
 
+test('cold 1440p opening reads the existing mobile AVC now without waiting for a slow site session',async()=>{
+    for(const mode of ['ok','av1','ads','end','error','native','retired','replaced','late','archive','already-playing']){
+        const {scope,stream,lane,ad,reads,poll,timers}=fastOpening();
+        stream.Urls[media]={Codecs:mode==='av1'?'av01.0.08M.08':'hev1.1.6.L150.B0',Resolution:'2560x1440',FrameRate:60};
+        stream.ModifiedM3U8='avc-master';
+        stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('1920x1080',60,'mobile-hd')+variant('640x360',30,'mobile-low');
+        stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+        scope.openBackupSession=async(info,type)=>{
+            if(mode==='native'&&type==='site')return info.BackupEncodingsM3U8Cache.site=
+                '#EXTM3U\n'+variant('2560x1440',60,'native').replace('avc1.4d','hev1.1.6.L150.B0');
+            return new Promise(()=>{});
+        };
+        const fetch=async url=>{
+            reads.push(url);
+            if(url==='native')return new Response(playlist(100));
+            if(url!=='mobile-hd'||mode==='ads')return new Response(ad);
+            if(mode==='error')return new Response('',{status:503});
+            return new Response(playlist(100)+(mode==='end'?'#EXT-X-ENDLIST\n':''));
+        };
+        const result=scope.processPlaylist(media,ad,fetch);
+        await new Promise(setImmediate);
+        assert.equal(reads.filter(url=>url==='mobile-hd').length,1,mode);
+        assert.ok(!reads.includes('mobile-low'));
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='replaced')stream.BackupEncodingsM3U8Cache.mobile_feed='new';
+        if(mode==='late')lane.top=101;
+        if(mode==='archive')stream.ArchiveServed=true;
+        if(mode==='already-playing')stream.OpeningVideoSent=true;
+        if([...timers.values()].includes(150))await poll(150);
+        const switches=scope.messages.filter(m=>m.kind==='codec-avc');
+        assert.equal(switches.length,Number(mode==='ok'||mode==='av1'),mode);
+        if(switches.length){
+            assert.equal(switches[0].opening.channel,'test');
+            assert.ok(!scope.messages.some(m=>m.exhausted));
+            assert.equal(lane.rows.size,0);
+            assert.equal(lane.backupPolling,false);
+            assert.doesNotMatch(await result,/ad\.ts|102\.ts/);
+        }
+        if(mode==='native')assert.match(await result,/102\.ts/);
+        stream.Retired=true;
+    }
+});
+
+test('Gotaga: check the page between rounds near the end of the ad, never switch on the date alone',async()=>{
+    for(const mode of ['first','second','last','never','late','all-ads','ended','stale','worker','input','live','archive','failed','expired','another-session']){
+        const {scope,stream,lane,ad,small}=fastOpening();
+        const now=scope.Date.now(),q=new Map(),reads=[];
+        scope.setTimeout=(f,ms)=>{q.set(f,scope.Date.now()+ms);return f;};
+        scope.clearTimeout=f=>q.delete(f);
+        stream.Urls[media].Codecs='hev1.1.6.L150.B0';
+        stream.ModifiedM3U8='avc-master';
+        stream.IsShowingAd=lane.coldStart=lane.breakActive=true;
+        lane.mainSeenAt=now;lane.pageChecks=0;
+        lane.pageReturn={url:small,end:now-(mode==='expired'?6100:mode==='late'?4100:645),checked:now-186};
+        if(mode==='late'){
+            lane.backupRounds=6;
+            lane.pageChecks=4;
+        }
+        const slow=mode==='last'||mode==='never';
+        lane.backupWaitUntil=now+(slow?7000:2000);
+        scope.tableOpenBackup=async()=>{stream.Retired=true;return false;};
+        const fetch=async url=>{
+            assert.equal(url,small);
+            reads.push(scope.Date.now()-now);
+            if(mode==='worker')stream.Retired=true;
+            if(mode==='input')lane.generation++;
+            if(mode==='live')lane.top=12;
+            if(mode==='archive')stream.ArchiveServed=true;
+            if(mode==='another-session')stream.OpeningVideoSent=true;
+            if(mode==='failed')return new Response('',{status:503});
+            if(mode==='stale')lane.pageReturn=null;
+            if(mode==='all-ads'||(mode==='second'&&reads.length===1)||mode==='never'||(mode==='last'&&reads.length<6))return new Response(ad);
+            return new Response(playlist(100)+(mode==='ended'?'#EXT-X-ENDLIST\n':''));
+        };
+        const result=scope.tablePollBackup(stream,lane,fetch);
+        for(let i=0;i<32&&q.size;i++){
+            const [f,t]=[...q].sort((a,b)=>a[1]-b[1])[0];
+            q.delete(f);scope.advance(t-scope.Date.now());f();await new Promise(setImmediate);
+        }
+        await result;
+        assert.ok(reads.length<=(slow?6:2));
+        if(slow)assert.deepEqual(reads,[355,1255,2155,3055,3955,4855]);
+        if(mode==='late')assert.deepEqual(reads,[500]);
+        if(mode==='expired')assert.deepEqual(reads,[]);
+        if(mode==='first')assert.deepEqual(reads,[355]);
+        if(mode==='second'||mode==='all-ads')assert.deepEqual(reads,[355,1255]);
+        const switches=scope.messages.filter(m=>m.kind==='codec-avc');
+        assert.equal(switches.length,Number(['first','second','last','late'].includes(mode)),mode);
+        assert.equal(lane.rows.size,0);
+    }
+});
+
 test('pre-roll: independent mobile site sessions are reserved for a real cold start', async () => {
     const {scope,stream,lane,ad}=fastOpening();
     lane.coldStart=true;
