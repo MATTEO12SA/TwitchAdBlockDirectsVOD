@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.18
+// @version      40.0.19
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.18';
+    const MATTEO12SA_VERSION = '40.0.19';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -561,6 +561,7 @@
                             if (e.data.status === 'ended') playerBufferState.silentBreak = null;
                         }
                     } else if (e.data.key == 'MissedAdAlarm') {
+                        if (location.pathname.toLowerCase().replace(/\/$/, '') !== '/' + e.data.channel) return;
                         // MATTEO12SA: the worker's clue goes to the missed-ad alarm, which writes the whole report.
                         window.dispatchEvent(new CustomEvent('matteo12sa-missed-ad', { detail: String(e.data.clue) }));
                     } else if (e.data.key == 'PauseResumePlayer') {
@@ -1152,7 +1153,7 @@
         const clue = 'la playlist de ' + streamInfo.ChannelName + ' a des segments qui ne sont pas du direct, sans annonce de pub connue du script (titres : ' +
             [...titles].slice(0, 5).join(', ') + ' ; annonces inconnues : ' + ([...classes].join(', ') || 'aucune') + ')';
         vaftLog('[AD DEBUG] Missed-ad alarm: ' + clue);
-        postMessage({ key: 'MissedAdAlarm', clue });
+        postMessage({ key: 'MissedAdAlarm', clue, channel: streamInfo.ChannelName });
     }
     // MATTEO12SA: a live media playlist that no parsed master registered goes to the player unfiltered (the engine never
     // saw its stream, or lost it). When it carries a known ad marker, the worker asks the page for a player reload with a
@@ -1352,6 +1353,7 @@
     function sendPlaylistState(streamInfo) {
         postMessage({
             key: 'UpdateAdBlockBanner',
+            channel: streamInfo.ChannelName,
             isMidroll: streamInfo.IsMidroll,
             hasAds: streamInfo.IsShowingAd,
             isStrippingAdSegments: false,
@@ -3176,7 +3178,7 @@
                 if (raw !== null) text = raw;
                 if (inBreak) tableLogBlank(streamInfo);
             }
-            postMessage({ key: 'UpdateAdBlockBanner', liveTable: true, isMidroll: streamInfo.IsMidroll, hasAds: streamInfo.IsShowingAd, isStrippingAdSegments: inBreak, waitingForLive: !!cold(), activeBackupPlayerType: null, allBackupsAdLaden: !!streamInfo.AllBackupsAdLaden });
+            postMessage({ key: 'UpdateAdBlockBanner', channel: streamInfo.ChannelName, liveTable: true, isMidroll: streamInfo.IsMidroll, hasAds: streamInfo.IsShowingAd, isStrippingAdSegments: inBreak, waitingForLive: !!cold(), activeBackupPlayerType: null, allBackupsAdLaden: !!streamInfo.AllBackupsAdLaden });
             return text;
         }
         if (!lane.breakActive && lane.tailGap && lane.servedTo >= lane.mainEdge) {
@@ -3222,6 +3224,7 @@
         }
         postMessage({
             key: 'UpdateAdBlockBanner',
+            channel: streamInfo.ChannelName,
             isMidroll: streamInfo.IsMidroll,
             hasAds: streamInfo.IsShowingAd,
             liveTable: true,
@@ -3555,16 +3558,24 @@
             owner.core?.worker === worker && owner.getHTMLVideoElement?.() === video &&
             !video.ended && !video.dataset?.tasAdHidden &&
             playerBufferState.openingClick === click;
-        let id, first, previous, stopped = false;
-        const warning = setTimeout(() => {
-            if (current() && !(playerBufferState.userPausedByInput && playerBufferState.lastUserInputAt >= start)) {
+        let id, first, previous, warning, stopped = false;
+        const warn = (allowGrace) => {
+            if (!stopped && current() && !(playerBufferState.userPausedByInput && playerBufferState.lastUserInputAt >= start)) {
+                // Edge may present an entire second of frames between callbacks.
+                // Allow one more callback only while the media clock advances.
+                if (allowGrace && previous && !video.error && !video.paused && !video.seeking && video.readyState >= 3 &&
+                    Date.now() - previous.at <= 1250 && video.currentTime > previous.time + 0.05) {
+                    warning = setTimeout(() => warn(false), 1250);
+                    return;
+                }
                 const reason = video.error ? 'erreur vidéo ' + video.error.code : video.readyState < 2 ?
                     'données vidéo insuffisantes' : video.paused ? 'lecteur en pause' :
                     previous ? 'images irrégulières ou figées' : 'aucune image confirmée';
                 vaftLog('Démarrage lent sur ' + data.channel + ' · ' + (Date.now() - start) + ' ms ' + origin +
                     ' · flux trouvé à ' + (data.selected - start) + ' ms, mouvement non confirmé · ' + reason, 'warn');
             }
-        }, Math.max(2500, 3800 - (Date.now() - start)));
+        };
+        warning = setTimeout(() => warn(true), Math.max(2500, 3800 - (Date.now() - start)));
         const timeout = setTimeout(() => {
             stopped = true;
             video.cancelVideoFrameCallback?.(id);
@@ -3634,7 +3645,7 @@
     // Twitch's onVideoPlay pauses a direct video.play() and asks its core to
     // start again. Use its own synchronous monitor after canplay, so a queued
     // sink update cannot start playback after a pause or channel change.
-    function startReadyLive(video, click) {
+    function startReadyLive(video, click, recheck = false) {
         try {
             if (!click || click !== playerBufferState.openingClick || click.playAt || Date.now() - click.at > 7000 ||
                 location.pathname.toLowerCase() !== click.path || isPageHidden() ||
@@ -3643,7 +3654,9 @@
                 video.seeking || video.played?.length !== 0 || video.dataset?.tasAdHidden ||
                 !(video.readyState >= 3 && video.videoWidth > 0 && video.clientWidth >= 240)) return;
             const buffer = video.buffered;
-            if (!buffer?.length || buffer.start(0) > 0.25 || buffer.end(0) - buffer.start(0) < 0.1) return;
+            if (!buffer?.length || buffer.start(0) > 0.25) return;
+            const available = buffer.end(0) - buffer.start(0);
+            if (!(available >= 0.1)) return;
             const {player,state} = getPlayerAndState() || {};
             const core = player?.core, sink = core?.mediaSinkManager?.sink;
             const monitor = sink?.playbackMonitor;
@@ -3653,6 +3666,20 @@
                 ((playerBufferState.inAdBreak || click.liveSources) && !click.liveSources?.has(core.worker)) ||
                 sink?.video !== video || monitor?.video !== video || monitor.paused !== true || typeof monitor.play !== 'function' ||
                 document.querySelector('[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"]')) return;
+            // canplay can fire after just one short part. Leave Twitch free to
+            // start on its own. Only a verified live pre-roll bypasses this floor.
+            if (recheck) {
+                const pending = click.refill?.get(video);
+                if (!pending || pending.src !== video.currentSrc || pending.worker !== core.worker) return;
+            }
+            if (!click.liveSources && available < 0.9) {
+                if (!recheck && video.currentSrc && core.worker) {
+                    click.refill ??= new WeakMap();
+                    click.refill.set(video, {src:video.currentSrc, worker:core.worker});
+                }
+                return;
+            }
+            click.refill = null;
             click.playAt = Date.now();
             monitor.play()?.catch?.(() => {});
         } catch {}
@@ -3926,6 +3953,15 @@
                 checkUnhookedPlayerWorker(playerAndState.player, playerAndState.state.props?.content?.type === 'live');// MATTEO12SA
                 checkDeadPlayer(playerAndState.player, playerAndState.state.props?.content?.type === 'live');// MATTEO12SA
                 const video = playerAndState.player.getHTMLVideoElement?.();
+                // Reuse the regular player check. No extra timer or queued play.
+                const opening = playerBufferState.openingClick;
+                if (opening?.refill) {
+                    if (Date.now() - opening.at > 7000) opening.refill = null;
+                    else if (opening.refill.has(video)) {
+                        if (video.paused) startReadyLive(video, opening, true);
+                        else opening.refill = null;
+                    }
+                }
                 // MATTEO12SA 40.0.0: the player has had data, noted on every tick: the loading-circle check of a break needs
                 // it, and the table may start stripping a break only after a first round of backups, the player already
                 // stalled by then.
@@ -4409,6 +4445,7 @@
             if (adBlockDiv != null) {
                 isActivelyStrippingAds = data.isStrippingAdSegments;
                 const show = data.hasAds && playerBufferState.isLive && !data.waitingForLive;
+                if (adBlockDiv.dataset) adBlockDiv.dataset.tasChannel = data.channel || '';
                 adBlockDiv.P.textContent = show ? 'Pub bloquée' : '';
                 adBlockDiv.style.display = show ? 'block' : 'none';
             }
@@ -5721,10 +5758,32 @@
     // text test comes first, an address is parsed only for an ad server.
     const AdHosts = /^https:\/\/([^/]+\.)?(ads\.twitch\.tv|amazon-adsystem\.com|doubleclick\.net|imasdk\.googleapis\.com)\//;
     const recentAdRequests = [];
+    const watches = [findAdUi, findShrunkPicture].map(find => ({find, since:0, lastAt:-Infinity}));
+    const pageKey = () => location.pathname.toLowerCase().replace(/\/$/, '');
+    let activePath = pageKey(), visitStart = 0, lastBlockingAt = -Infinity, lastPlayer, lastVideo;
+    function checkVisit() {
+        const path = pageKey();
+        if (path === activePath) return;
+        activePath = path;
+        visitStart = window.performance?.now() ?? 0;
+        lastPlayer = lastVideo = null;
+        lastBlockingAt = -Infinity;
+        recentAdRequests.length = 0;
+        for (const w of watches) { w.since = 0; w.lastAt = -Infinity; }
+    }
+    // The History API may leave and revisit the same channel between two polls.
+    window.navigation?.addEventListener?.('currententrychange', checkVisit);
+    function blockingHere() {
+        const banner = document.querySelector('.tas-adblock-overlay');
+        const channel = banner?.dataset?.tasChannel;
+        return !!banner && banner.style.display !== 'none' && (!channel || activePath === '/' + channel);
+    }
     try {
         new PerformanceObserver((list) => {
             for (const entry of list.getEntries()) {
                 if (!AdHosts.test(entry.name) || entry.name.includes('BLOCKER_PROBE')) continue;// BLOCKER_PROBE: Twitch's own ad-blocker test, on every page
+                checkVisit();
+                if (entry.startTime < visitStart) continue;
                 let url;
                 try { url = new URL(entry.name); } catch { continue; }
                 const bp = url.searchParams.get('bp'), afmt = url.searchParams.get('afmt');
@@ -5764,9 +5823,9 @@
     }
 
     function report(clue) {
+        checkVisit();
         const path = location.pathname;
-        const banner = document.querySelector('.tas-adblock-overlay');
-        const blocking = !!banner && banner.style.display !== 'none';
+        const blocking = blockingHere();
         const videos = [...document.getElementsByTagName('video')].map((v) => {
             const src = v.currentSrc || v.getAttribute('src') || '';
             let where = 'sans source';
@@ -5794,13 +5853,17 @@
     // The same 15 s after such a break, while the player reloads and Twitch's label may linger. A clue must hold 2 s (a
     // resize or a layout change does not), then one alarm per appearance (lastAt >= since), and at most one a minute
     // for each clue.
-    const watches = [findAdUi, findShrunkPicture].map((find) => ({ find, since: 0, lastAt: -Infinity }));
-    let lastBlockingAt = -Infinity;
     setInterval(() => {
+        checkVisit();
         const now = Date.now();
         const player = document.querySelector('.video-player');
-        const banner = document.querySelector('.tas-adblock-overlay');
-        if (banner && banner.style.display !== 'none') lastBlockingAt = now;
+        const video = player?.querySelector('video:not([data-tas-ad-hidden])');
+        if (player !== lastPlayer || video !== lastVideo) {
+            lastPlayer = player;
+            lastVideo = video;
+            for (const w of watches) w.since = 0;
+        }
+        if (blockingHere()) lastBlockingAt = now;
         const afterBreak = now - lastBlockingAt < 15000;
         for (const watch of watches) {
             let clue = null;

@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.19 — 17 décembre 2026
+
+Sur un direct ordinaire, le script ne demande une lecture anticipée que si le lecteur dispose d’au moins 0,9 seconde de vidéo continue. Twitch peut toujours démarrer plus tôt. En cas de pub au clic, le script conserve son aide immédiate dès que le secours de la bonne chaîne est prêt.
+
+Le diagnostic TAB40 sépare les visites et écarte les demandes de pub qui ont commencé sur la page précédente. Si les images arrivent par groupes mais que la vidéo avance, il laisse au navigateur une chance de confirmer la lecture avant de signaler un gel.
+
 ## 40.0.18 — 16 décembre 2026
 
 Quand tu ouvres un direct, Twitch pouvait remettre la vidéo en pause juste après la demande de lecture du script. Le script s’adresse maintenant au lecteur Twitch dès que la vidéo est prête. Il tente cette aide une seule fois, si le lecteur veut déjà démarrer et que tu n’as pas touché à ses commandes.

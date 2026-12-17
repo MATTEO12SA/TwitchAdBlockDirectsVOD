@@ -251,10 +251,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      delayed native play. Require new, buffered video and a matching
 //      live selection during a pre-roll. Report the request and segment counts.
 //      Replace stale visits on a confirmed switch back to another live master.
+//  52. 40.0.19: reserve the thin-buffer start for a confirmed live pre-roll.
+//      Retry on the existing player tick only for the same source and worker.
+//      Allow one sparse frame callback and identify the channel for ad alerts.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'f32efec1d60a84499a79d08e117df818fc387884face1a18536c0c905ba9f352');
+        'a3517ae6561abb19d38a58ae5708455039692bd607a80c8ec1e44005a5f3adb4');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -749,6 +752,7 @@ test('missed-ad alarm: segments that are not live, with no known ad marker, are 
     report(unmarked, info);
     assert.equal(posted.length, 1);
     assert.equal(posted[0].key, 'MissedAdAlarm');
+    assert.equal(posted[0].channel, 'somechannel');
     // The clue: what is not live, and only the markers the script does not know (the new ones), not the usual ones.
     assert.equal(posted[0].clue, 'la playlist de somechannel a des segments qui ne sont pas du direct, sans annonce de pub connue du script (titres : Amazon|…, (sans titre) ; annonces inconnues : twitch-new-ad-kind, ad-timestamp)');
     assert.doesNotMatch(posted[0].clue, /123|abc/, 'the rest of a title (identifiers) is not sent');

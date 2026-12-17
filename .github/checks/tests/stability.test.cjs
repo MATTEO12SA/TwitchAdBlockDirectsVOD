@@ -114,12 +114,13 @@ test('silent-break recovery respects the current player, renews the wait on ads 
 
 test('pre-roll: no wait banner on a cold player, regular break notice still works', () => {
     const {scope}=engine();
-    const overlay={P:{},style:{}};
+    const overlay={P:{},style:{},dataset:{}};
     scope.getPlayerRootDiv=()=>({querySelector:()=>overlay});
     scope.hideTwitchAdOverlays=()=>{};
     scope.playerBufferState={isLive:true};
     for (const waitingForLive of [true,false,true]) {
-        scope.updateAdblockBanner({hasAds:true,isStrippingAdSegments:true,waitingForLive});
+        scope.updateAdblockBanner({hasAds:true,isStrippingAdSegments:true,waitingForLive,channel:'test'});
+        assert.equal(overlay.dataset.tasChannel,'test');
         assert.equal(overlay.style.display,waitingForLive?'none':'block');
         assert.equal(overlay.P.textContent,waitingForLive?'':'Pub bloquée');
         assert.equal(scope.isActivelyStrippingAds,true);
@@ -1868,6 +1869,55 @@ test('pre-roll: a late player can recover after a warning and report the first s
     assert.equal(timers.size,0);
 });
 
+test('pre-roll: sparse callbacks get one chance to confirm motion, a real stall still warns',()=>{
+    for(const mode of ['moving','stall','empty','static','replaced']){
+        const {scope}=engine();
+        const logs=[],timers=new Map(),worker={},start=scope.Date.now();
+        let frame;
+        const video={clientWidth:960,isConnected:true,readyState:4,currentTime:0,requestVideoFrameCallback:f=>{frame=f;return 3;}};
+        const player={core:{worker},getHTMLVideoElement:()=>video};
+        scope.getPlayerAndState=()=>({player});
+        scope.isPageHidden=()=>false;
+        scope.location.pathname='/test';
+        scope.performance={timeOrigin:start};
+        scope.setTimeout=(f,ms)=>{timers.set(f,ms);return f;};
+        scope.clearTimeout=f=>timers.delete(f);
+        scope.playerBufferState={openingClick:{path:'/test',at:start}};
+        scope.vaftLog=t=>logs.push(t);
+        const fire=ms=>{
+            const fn=[...timers.keys()].find(f=>timers.get(f)===ms);
+            assert.ok(fn,mode);
+            timers.delete(fn);
+            fn();
+        };
+        scope.advance(2019);
+        scope.observeOpeningVideo(worker,{channel:'test',started:start+1990,selected:start+1994});
+        frame(0,{height:1080,presentationTime:3052,mediaTime:0.117,presentedFrames:6});
+        frame(0,{height:1080,presentationTime:3585,mediaTime:0.650,presentedFrames:38});
+        scope.advance(2500);
+        video.currentTime=mode==='static'?0.650:1.55;
+        if(mode==='empty')video.readyState=2;
+        fire(2500);
+        if(mode==='empty'||mode==='static'){
+            assert.match(logs[0],/mouvement non confirmé/);
+            continue;
+        }
+        assert.deepEqual(logs,[]);
+        if(mode==='moving'){
+            frame(0,{height:1080,presentationTime:4634,mediaTime:1.700,presentedFrames:101});
+            assert.equal(timers.size,0);
+            assert.equal(logs.length,1);
+            assert.match(logs[0],/en mouvement.*3052 ms/);
+        }else{
+            if(mode==='replaced')player.core.worker={};
+            scope.advance(1250);
+            fire(1250);
+            assert.equal(logs.length,mode==='stall'?1:0);
+            assert.equal(timers.size,1);
+        }
+    }
+});
+
 test('pre-roll: the timing log requires motion of the current player after a matching click',()=>{
     for (const change of ['playing','still','pause','worker','route','hidden','no-click','replaced','old-click']) {
         const {scope}=engine();
@@ -2623,7 +2673,7 @@ function readyPlayer(change='same'){
     scope.playerBufferState={openingClick:click,lastUserInputAt:change==='input'?click.at+1:0,
         inAdBreak:change==='ad',userPausedByInput:change==='user'};
     const v={currentTime:change==='progress'?1:0,readyState:4,isConnected:true,clientWidth:960,
-        paused:true,videoWidth:1280,played:{length:0},buffered:{length:1,start:()=>0.034,end:()=>0.277},
+        paused:true,videoWidth:1280,currentSrc:'blob:opening',played:{length:0},buffered:{length:1,start:()=>0.034,end:()=>1.064},
         play:()=>plays.push('native')};
     const monitor={video:v,paused:true,play(){plays.push(this===monitor?'monitor':'unbound');}};
     const sink={video:v,playbackMonitor:monitor,play:()=>plays.push('queued')};
@@ -2672,6 +2722,7 @@ test('canplay asks the active Twitch monitor once at zero, never native play, wi
 test('a pre-roll must supply a real live selection for this click and this worker before canplay',()=>{
     for(const change of ['confirmed','early','pending','replaced','wrong','old','archive','input','another-click']){
         const {scope,plays,core,click,ready}=readyPlayer('ad');
+        core.mediaSinkManager.sink.video.buffered.end=()=>0.277;
         const data={channel:'test',started:click.at+510,selected:click.at+1459};
         if(change==='early'||change==='pending')scope.playerBufferState.inAdBreak=false;
         scope.watchOpeningDelay(core.worker,data);
@@ -2688,6 +2739,60 @@ test('a pre-roll must supply a real live selection for this click and this worke
         ready();
         ready();
         assert.deepEqual(plays,['confirmed','early'].includes(change)?['monitor']:[],change);
+    }
+});
+
+test('ordinary opening: a short first range is not enough, even with more data beyond a hole',()=>{
+    for (const ms of [164,200,246,273,501,667,899]){
+        const {ready,plays,v}=readyPlayer();
+        v.buffered={length:2,start:i=>i?1.5:0.034,end:i=>i?10:0.034+ms/1000};
+        ready();
+        assert.deepEqual(plays,[],String(ms));
+        v.buffered.end=()=>1.05;
+        ready();
+        ready();
+        assert.deepEqual(plays,['monitor']);
+    }
+});
+
+test('the regular player tick can help the original video once, and drops a pending start after native playback or timeout',()=>{
+    for (const mode of ['filled','native','expired']){
+        const {scope,plays,v,ready,click}=readyPlayer();
+        v.buffered.end=()=>0.28;
+        v.addEventListener=()=>{};
+        scope.checkUnhookedPlayerWorker=scope.checkDeadPlayer=scope.hideTwitchAdOverlays=()=>{};
+        scope.isActivelyStrippingAds=false;
+        scope.updateAdblockBanner=()=>{};
+        ready();
+        assert.ok(click.refill?.has(v));
+        scope.advance(mode==='expired'?7100:600);
+        v.buffered.end=()=>1.1;
+        if(mode==='native')v.paused=false;
+        scope.monitorPlayerBuffering();
+        assert.equal(click.refill,null);
+        v.paused=true;
+        scope.monitorPlayerBuffering();
+        assert.deepEqual(plays,mode==='filled'?['monitor']:[],mode);
+    }
+});
+
+test('a later buffer check never starts a different source, a retired worker or a user pause',()=>{
+    for(const mode of ['same','source','worker','input','pause','another-click','playing','timeout','low']){
+        const {scope,plays,v,core,click,ready}=readyPlayer();
+        v.buffered.end=()=>0.28;
+        ready();
+        assert.deepEqual(plays,[],mode);
+        scope.advance(mode==='timeout'?7100:600);
+        if(mode!=='low')v.buffered.end=()=>1.1;
+        if(mode==='source')v.currentSrc='blob:replacement';
+        if(mode==='worker')core.worker={};
+        if(mode==='input')scope.playerBufferState.lastUserInputAt=scope.Date.now();
+        if(mode==='pause')scope.playerBufferState.userPausedByInput=true;
+        if(mode==='another-click')scope.playerBufferState.openingClick={path:click.path,at:scope.Date.now()};
+        if(mode==='playing')v.paused=false;
+        scope.startReadyLive(v,scope.playerBufferState.openingClick,true);
+        scope.startReadyLive(v,scope.playerBufferState.openingClick,true);
+        assert.deepEqual(plays,mode==='same'?['monitor']:[],mode);
     }
 });
 

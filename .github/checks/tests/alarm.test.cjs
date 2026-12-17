@@ -16,7 +16,9 @@ function alarmRealm({ href = 'https://www.twitch.tv/fixture_channel', framed = f
     const intervals = [];
     const lines = [];
     const listeners = {};
-    const window = { location: new URL(href), addEventListener: (type, fn) => { listeners[type] = fn; } };
+    const window = { location: new URL(href), addEventListener: (type, fn) => { listeners[type] = fn; },
+        performance: { now: () => clock.now - 1000000 },
+        navigation: { addEventListener: (type, fn) => { listeners[type] = fn; } } };
     window.self = window;
     window.top = framed ? {} : window;
     if (version) window[Symbol.for('MATTEO12SA.vaft.version')] = version;
@@ -54,7 +56,9 @@ function alarmRealm({ href = 'https://www.twitch.tv/fixture_channel', framed = f
     });
     // The live engine's playlist clue, as the engine forwards it from its worker.
     const engineClue = clue => listeners['matteo12sa-missed-ad'] && listeners['matteo12sa-missed-ad']({ detail: clue });
-    return { window, page, lines, intervals, run, wait, requested, adLabel, makeVideo, clock, engineClue };
+    const go = path => { window.location.pathname = path; listeners.currententrychange?.(); };
+    const resource = (name, startTime) => observer({ getEntries: () => [{name,startTime}] });
+    return { window, page, lines, intervals, run, wait, requested, adLabel, makeVideo, clock, engineClue, go, resource };
 }
 
 test('missed-ad alarm: Twitch\'s ad label on screen for 2 s gives the alarm and the details, without personal data', () => {
@@ -185,4 +189,49 @@ test('missed-ad alarm: other origins, frames and a second copy install nothing m
     twice.run(alarmSource);
     twice.run(alarmSource);
     assert.equal(twice.intervals.length, 1);
+});
+
+test('missed-ad alarm: changes of channel and VOD drop old requests, late responses and the old banner', () => {
+    for (const path of ['/next','/videos/123']) {
+        const r = alarmRealm();
+        r.run(alarmSource);
+        r.requested('https://edge.ads.twitch.tv/old');
+        r.page.banner={style:{display:'block'},dataset:{tasChannel:'fixture_channel'}};
+        r.wait(3);
+        r.go(path);
+        r.resource('https://edge.ads.twitch.tv/late',2500);
+        r.resource('https://edge.ads.twitch.tv/current',3001);
+        r.page.adUi=[r.adLabel('Pub')];
+        r.wait(3);
+        assert.equal(r.lines.length,5);
+        assert.match(r.lines[2].text,/gérée par le script : non/);
+        assert.match(r.lines[4].text,/current$/);
+        assert.doesNotMatch(r.lines[4].text,/old|late/);
+    }
+});
+
+test('missed-ad alarm: a fast round trip starts a new visit even between two ticks', () => {
+    const r=alarmRealm();
+    r.run(alarmSource);
+    r.page.adUi=[r.adLabel('Pub')];
+    r.wait(3);
+    r.go('/FIXTURE_CHANNEL/');
+    r.wait(3);
+    assert.equal(r.lines.length,5);
+    r.go('/elsewhere');
+    r.go('/fixture_channel');
+    r.wait(3);
+    assert.equal(r.lines.length,10);
+});
+
+test('missed-ad alarm: partial observations from two different videos do not add up', () => {
+    const r=alarmRealm();
+    r.run(alarmSource);
+    r.page.adUi=[r.adLabel('Pub')];
+    r.wait(2);
+    r.page.videos=[r.makeVideo()];
+    r.wait(2);
+    assert.equal(r.lines.length,0);
+    r.wait(1);
+    assert.equal(r.lines.length,5);
 });

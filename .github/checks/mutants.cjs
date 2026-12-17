@@ -17,6 +17,12 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['clic-reserve-courte','le direct ordinaire joue avec un seul fragment', [['available < 0.9','available < 0.1']]],
+    ['clic-secours-retarde','le pré-roll attend même après sélection du secours', [['!click.liveSources && available','available']]],
+    ['clic-reprise-source','le contrôle différé vise un autre flux', [['pending.src !== video.currentSrc','false']]],
+    ['clic-alerte-images','la console signale un gel malgré une horloge en progression', [['allowGrace && previous','false && previous']]],
+    ['alarme-retard','une réponse de la chaîne précédente entre dans le diagnostic', [['entry.startTime < visitStart','false']]],
+    ['alarme-visite','un changement de chaîne hérite du délai de la précédente', [['w.since = 0; w.lastAt = -Infinity;','w.since = 0;']]],
     ['clic-retour', 'une ancienne pub redémarre le lecteur au retour sur la chaîne', [['lastLiveChannel && lastLiveChannel !== channelName', 'false']], ['tests/stability.test.cjs']],
     ['clic-meme-chaine', 'un rafraîchissement oublie la coupure de la chaîne active', [['lastLiveChannel !== channelName && streamInfo', 'true && streamInfo']], ['tests/stability.test.cjs']],
     ['clic-lecture-native', 'lecture directe aussitôt suspendue par Twitch', [['monitor.play()?.catch?.', 'video.play()?.catch?.']], ['tests/stability.test.cjs']],
@@ -58,7 +64,7 @@ const MUTANTS = [
     ['flux-non-suivi-en-boucle', 'les rechargements pour flux non suivi ne sont plus limités côté Worker', [['now - UntrackedAdReloadAskedAt < 30000) return false;', 'now - UntrackedAdReloadAskedAt < 0) return false;']]],
     ['incrustation-passe', 'la pub en incrustation (twitch-maf-ad) n\'est plus retirée', [['if (!RemoveClientAdSlotMarkers || !streamInfo || !textStr.includes(\'twitch-maf-ad\')) {', 'if (true) {']]],
     ['incrustation-prise-pour-coupure', 'le marqueur de pub en incrustation déclenche une coupure de pub', [['scope.AdSignifiers = [\'stitched-ad\', \'EXT-X-CUE-OUT\', \'twitch-stitched\'];', 'scope.AdSignifiers = [\'stitched-ad\', \'EXT-X-CUE-OUT\', \'twitch-stitched\', \'twitch-maf-ad\'];']]],
-    ['indice-alarme-muet','le moteur ne signale plus les segments de pub inconnus', [['        postMessage({ key: \'MissedAdAlarm\', clue });', '        void clue;']]],
+    ['indice-alarme-muet','le moteur ne signale plus les segments de pub inconnus', [['        postMessage({ key: \'MissedAdAlarm\', clue, channel: streamInfo.ChannelName });', '        void clue;']]],
     ['flux-en-pause-oublie', 'un direct en pause est oublié au bout de 30 min (ses pubs passent à la reprise)', [['((now - streamInfo.LastSeenAt) > StreamInfoMaxAgeMs && anotherStreamActive)', '((now - streamInfo.LastSeenAt) > StreamInfoMaxAgeMs)']]],
     ['erreur-pendante', 'une erreur de traitement laisse la demande de playlist sans réponse', [['read().then(processAfter).catch(reject);', 'read().then(r => { processAfter(r).catch(() => {}); }).catch(reject);', 1]]],
     ['type-de-jeton-libre', 'le jeton du lecteur n\'est plus demandé en type popout', [['if (ForceAccessTokenPlayerType && op.variables.playerType !== ForceAccessTokenPlayerType)', 'if (false)']]],
@@ -291,6 +297,7 @@ const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
     stability: ['clic-retour','clic-meme-chaine','clic-lecture-native','clic-ancien-lecteur','clic-preroll-source','clic-double-lecture',
+        'clic-reserve-courte','clic-secours-retarde','clic-reprise-source','clic-alerte-images',
         'clic-pub-en-cache','clic-budget-mobile','clic-mobile-attribution',
         'clic-qualites-tardives', 'clic-reponse-native', 'clic-ancienne-session',
         'clic-lecture-tardive', 'clic-liste-perimee', 'clic-session-utilisee', 'clic-sans-pub', 'clic-rappels', 'clic-sans-images',
@@ -318,7 +325,7 @@ const groups = {
     engine: ['vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero','vod-titre'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large','vod-contexte'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
-    alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette']
+    alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette','alarme-retard','alarme-visite']
 };
 const target = new Map(Object.entries(groups).flatMap(([name, ids]) => ids.map(id => [id, 'tests/' + name + '.test.cjs'])));
 const ids = new Set(MUTANTS.map(([id]) => id));
