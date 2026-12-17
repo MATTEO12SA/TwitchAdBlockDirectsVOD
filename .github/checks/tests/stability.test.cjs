@@ -35,6 +35,48 @@ function engine() {
     return { scope, stream, lane: scope.tableLane(stream, media) };
 }
 
+test('the first live number and Twitch elapsed time agree even with variable segment lengths', async () => {
+    const {scope,stream}=engine();
+    stream.TableActive=true;
+    const lengths=[5100,3234,5000,4800,5030,3100,5000,4140,2000];
+    const elapsed=n=>lengths.slice(0,n).reduce((a,b)=>a+b,100000);
+    for (const [first,size] of [[0,6],[0,7],[1,7],[4,5]]){
+        const parts=lengths.slice(first,first+size).map((ms,i)=>{
+            const n=first+i;
+            return '#EXT-X-PROGRAM-DATE-TIME:'+new Date(1700000000000+elapsed(n)).toISOString()+
+                '\n#EXTINF:'+ms/1000+',live\nhttps://fixture.invalid/'+(100+n)+'.ts\n';
+        });
+        const input='#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:'+(100+first)+
+            '\n#EXT-X-TWITCH-LIVE-SEQUENCE:'+(100+first)+'\n#EXT-X-TWITCH-ELAPSED-SECS:'+elapsed(first)/1000+
+            '\n#EXT-X-TWITCH-TOTAL-SECS:'+elapsed(first+size)/1000+'\n'+parts.join('');
+        const out=scope.tableParse(await scope.processPlaylist(media,input,scope.fetch));
+        const n=out.firstLive.n-100;
+        assert.equal(Math.round(out.elapsed*1000),elapsed(n));
+        assert.equal(out.firstLive.url,'https://fixture.invalid/'+(100+n)+'.ts');
+        scope.advance(1100);
+    }
+});
+
+test('the stream clock never borrows durations from a splice, a backup or an uncertain date',()=>{
+    const {scope}=engine();
+    for (const mode of ['live','missing','date','cut','init','source','backup','ad','session','archive','far']){
+        const lane={cuts:new Set(),rows:new Map(),breakActive:mode==='ad',sessionNumbers:mode==='session'};
+        if(mode==='archive')lane.archiveCut=1;
+        for(let i=0;i<3;i++)lane.rows.set(i,{main:{dur:4,live:true,pdt:i*4000,tag:'a',map:'a'}});
+        if(mode==='missing')lane.rows.delete(1);
+        if(mode==='date')lane.rows.get(1).main.pdt+=4000;
+        if(mode==='cut')lane.cuts.add(2);
+        if(mode==='init')lane.rows.get(1).main.map='b';
+        if(mode==='source')lane.rows.get(1).main.tag='b';
+        const source=n=>mode==='backup'&&n===1?'backup':'main';
+        const end=mode==='far'?61:2;
+        for (const [firstN,lo] of [[0,end],[end,0]]) {
+            const actual=scope.tableElapsed({elapsed:100,firstN},lo,lane,source);
+            assert.equal(actual,100+(lo-firstN)*(mode==='live'?4:2),mode);
+        }
+    }
+});
+
 test('silent-break checks require two live segments, keep the table intact and ignore late answers', async () => {
     const { scope, stream, lane } = engine();
     stream.IsShowingAd = true;
@@ -1684,6 +1726,8 @@ test('pre-roll: mobile comes back during the first search, with no second token 
     assert.equal(messages[0].selected-messages[0].started,1000);
     assert.equal(messages[0].ads,(ad.match(/^#EXTINF:.*Amazon/gm)||[]).length);
     assert.equal(messages[0].native,0);
+    assert.equal(messages[0].codec,'avc');
+    assert.equal(messages[0].height,Number(lane.backup.resolution.split('x')[1]));
     assert.equal(messages[0].backup,(first.match(/^#EXTINF:/gm)||[]).length);
     finish(new Response(playlist(200)));
     await new Promise(setImmediate);
@@ -1867,6 +1911,48 @@ test('pre-roll: a late player can recover after a warning and report the first s
     for(let i=0;i<8;i++)frame(0,{height:720,presentationTime:5200+i*100,mediaTime:i*0.1});
     assert.match(logs[1][0],/Démarrage lent.*720p, 5200 ms.*4100 ms/);
     assert.equal(timers.size,0);
+});
+
+test('pre-roll: a brand new frame gets one short clock check, without extending the final deadline',()=>{
+    for(const mode of ['moving','static','error','pause','replaced','stalled']){
+        const {scope}=engine();
+        const logs=[],timers=new Map(),worker={},start=scope.Date.now();
+        let frame;
+        const video={clientWidth:960,isConnected:true,readyState:4,currentTime:1.02,requestVideoFrameCallback:f=>{frame=f;return 3;}};
+        const player={core:{worker},getHTMLVideoElement:()=>video};
+        scope.getPlayerAndState=()=>({player});
+        scope.isPageHidden=()=>false;
+        scope.location.pathname='/test';
+        scope.performance={timeOrigin:start};
+        scope.setTimeout=(f,ms)=>{timers.set(f,ms);return f;};
+        scope.clearTimeout=f=>timers.delete(f);
+        scope.playerBufferState={openingClick:{path:'/test',at:start}};
+        scope.vaftLog=t=>logs.push(t);
+        const tick=ms=>{
+            const f=[...timers.keys()].find(f=>timers.get(f)===ms);
+            assert.ok(f,mode+' '+ms);
+            timers.delete(f);scope.advance(ms);f();
+        };
+        scope.advance(1300);
+        scope.observeOpeningVideo(worker,{channel:'test',started:start+1100,selected:start+1300});
+        frame(0,{height:1080,presentationTime:3778,mediaTime:1,presentedFrames:61});
+        if(mode==='pause')video.paused=true;
+        if(mode==='error')video.error={code:3};
+        tick(2500);
+        if(mode==='pause'||mode==='error'){assert.match(logs[0],/mouvement non confirmé/);continue;}
+        assert.deepEqual(logs,[],mode);
+        if(mode!=='static')video.currentTime=1.14;
+        if(mode==='replaced')player.core.worker={};
+        tick(120);
+        if(mode==='static'){assert.match(logs[0],/mouvement non confirmé/);continue;}
+        assert.deepEqual(logs,[]);
+        if(mode==='replaced')continue;
+        if(mode==='stalled'){tick(1130);assert.match(logs[0],/mouvement non confirmé/);continue;}
+        frame(0,{height:1080,presentationTime:4778,mediaTime:2,presentedFrames:121});
+        assert.equal(timers.size,0);
+        assert.equal(logs.length,1);
+        assert.match(logs[0],/en mouvement.*3778 ms/);
+    }
 });
 
 test('pre-roll: sparse callbacks get one chance to confirm motion, a real stall still warns',()=>{
@@ -2653,6 +2739,100 @@ test('VOD keeps site playback through both Request and batched GraphQL operation
     }
 });
 
+test('a late AVC rescue is offered only for proven live video at an empty pre-roll',()=>{
+    for (const mode of ['live','empty','archive','served','midroll','ready']){
+        const {scope,stream,lane}=backupFixture('hev1.1.6.L150.B0');
+        stream.ModifiedM3U8='avc-master';
+        stream.AdBreakStartedAt=scope.Date.now();
+        stream.IsMidroll=mode==='midroll';
+        stream.ArchiveServed=mode==='archive';
+        stream.OpeningVideoSent=mode==='ready';
+        lane.coldStart=true;
+        if(mode==='served')lane.servedTo=100;
+        scope.tableMoveToAvc(stream,lane,'fixture',mode!=='empty');
+        const m=scope.messages.find(m=>m.kind==='codec-avc');
+        assert.equal(!!m,mode!=='empty');
+        assert.equal(!!m?.opening,mode==='live',mode);
+        if(m?.opening)assert.deepEqual({...m.opening},{channel:'test',started:stream.AdBreakStartedAt});
+    }
+});
+
+test('a late AVC rescue can recover an ended empty player on the same click exactly once',()=>{
+    for(const mode of ['same','paused','input','worker','old','expired','hidden','pip','moved','wrong','played',
+        'buffer','error','detached','ended-video','vod','started','unconfirmed','another-click','archive','midroll']){
+        const {scope,click,v,core}=readyPlayer();
+        const cue={channel:'test',started:click.at+1430,worker:core.worker};
+        const player=scope.getPlayerAndState().player;
+        player.getState=()=>mode==='paused'?'Paused':'Ended';
+        player.isPaused=()=>true;
+        Object.assign(v,{currentTime:0,readyState:0,ended:false});
+        v.buffered={length:0};
+        click.liveSources=new WeakSet();
+        scope.advance(mode==='expired'?71000:15718);
+        scope.playerBufferState.userPauseIntent=true;
+        if(mode==='input')scope.playerBufferState.lastUserInputAt=click.at+4000;
+        if(mode==='worker')cue.worker={};
+        if(mode==='old')cue.started=click.at-100;
+        if(mode==='hidden')scope.isPageHidden=()=>true;
+        if(mode==='pip')scope.document.pictureInPictureElement=v;
+        if(mode==='moved')v.currentTime=1;
+        if(mode==='wrong')cue.channel='other';
+        if(mode==='played')v.played.length=1;
+        if(mode==='buffer')v.buffered.length=1;
+        if(mode==='error')v.error={code:4};
+        if(mode==='detached')v.isConnected=false;
+        if(mode==='ended-video')v.ended=true;
+        if(mode==='started')v.readyState=3;
+        if(mode==='unconfirmed')delete click.liveSources;
+        if(mode==='another-click')scope.playerBufferState.openingClick={path:click.path,at:click.at+3000};
+        if(mode==='archive')scope.playerBufferState.userPausedByInput=true;
+        if(mode==='midroll')click.liveSources.add(core.worker);
+        assert.equal(scope.claimEndedOpening(player,mode==='vod'?'vod':'live',cue),mode==='same',mode);
+        assert.equal(scope.claimEndedOpening(player,'live',mode==='vod'?null:cue),false,mode);
+    }
+});
+
+test('Domingo: 15.7 s after the click the confirmed AVC signal reaches setSrc despite a premature Ended',()=>{
+    for (const mode of ['empty','pause','error','hidden','missing','other','post-ad','offline']){
+        const {scope,click,v,core}=readyPlayer();
+        const {player,state}=scope.getPlayerAndState();
+        const calls=[];
+        scope.skipRepairOffline=()=>mode==='offline';
+        scope.iosSoftReload=false;
+        scope.getPlayerAndState=()=>({player,state});
+        state.setSrc=opt=>calls.push([opt.isNewMediaPlayerInstance,opt.refreshAccessToken]);
+        player.isPaused=()=>true;
+        player.getState=()=>mode==='pause'?'Paused':'Ended';
+        player.play=()=>calls.push('play');
+        core.paused=true;
+        v.buffered={length:0};
+        v.readyState=0;
+        if(mode==='error')v.error={code:4};
+        scope.isPageHidden=()=>mode==='hidden';
+        scope.playerBufferState.userPauseIntent=true;
+        scope.advance(1430);
+        const cue={channel:'test',started:scope.Date.now()};
+        scope.watchOpeningDelay(core.worker,cue);
+        scope.advance(14288);
+        const opening=mode==='missing'?null:{...cue,worker:mode==='other'?{}:core.worker};
+        scope.doTwitchPlayerTask(mode==='post-ad'?'post-ad':'codec-avc',{opening});
+        assert.deepEqual(calls,mode==='empty'?[[false,false],'play']:[],mode);
+    }
+});
+
+test('a healthy return close to live avoids a seek, with catch-up retained at three seconds',()=>{
+    for(const [latency,ahead,expected] of [[1.75,1.63,10],[2.99,2.4,10],[3,1.3,10],[3,2.5,11.4],[9,6,14.9]]){
+        const {scope}=engine();
+        const video={currentTime:10,readyState:4,buffered:{length:1,start:()=>9,end:()=>10+ahead}};
+        const player={isPaused:()=>false,getHTMLVideoElement:()=>video,getLiveLatency:()=>latency};
+        scope.playerBufferState={};
+        scope.skipRepairOffline=()=>false;
+        scope.getPlayerAndState=()=>({player,state:{props:{content:{type:'live'}}}});
+        scope.doTwitchPlayerTask('post-ad');
+        assert.equal(video.currentTime,expected);
+    }
+});
+
 test('a live command completing after a navigation cannot play, seek or reload a VOD',()=>{
     const {scope}=engine();
     scope.skipRepairOffline=()=>false;
@@ -2752,6 +2932,43 @@ test('ordinary opening: a short first range is not enough, even with more data b
         ready();
         ready();
         assert.deepEqual(plays,['monitor']);
+    }
+});
+
+test('ordinary opening: check a growing first range early, with one bounded timer and no extra player search while thin',()=>{
+    for (const mode of ['filled','native','source','worker','input','repeat','empty','stale','late']){
+        const {scope,plays,v,ready,click,core}=readyPlayer();
+        let end=0.28, scans=0;
+        const timers=[], get=scope.getPlayerAndState;
+        scope.getPlayerAndState=()=>{scans++;return get();};
+        scope.setTimeout=(f,ms)=>{assert.equal(ms,100);timers.push(f);};
+        v.buffered.end=()=>end;
+        ready();
+        if(mode==='repeat')ready();
+        assert.equal(timers.length,1,mode);
+        const initial=scans;
+        const tick=()=>{scope.advance(100);timers.shift()();};
+        tick();
+        assert.equal(scans,initial);
+        assert.deepEqual(plays,[]);
+        if(mode==='empty'){
+            for(let i=1;i<12;i++)tick();
+            assert.equal(scans,initial);
+            assert.equal(timers.length,0);
+            assert.ok(click.refill.has(v));
+            continue;
+        }
+        end=1.1;
+        if(mode==='native')v.paused=false;
+        if(mode==='source')v.currentSrc='blob:replacement';
+        if(mode==='worker')core.worker={};
+        if(mode==='input')scope.playerBufferState.userPausedByInput=true;
+        if(mode==='stale')scope.playerBufferState.openingClick={path:click.path,at:scope.Date.now()};
+        if(mode==='late')scope.advance(7100);
+        tick();
+        scope.startReadyLive(v,click,true);
+        assert.equal(timers.length,0,mode);
+        assert.deepEqual(plays,['filled','repeat'].includes(mode)?['monitor']:[],mode);
     }
 });
 

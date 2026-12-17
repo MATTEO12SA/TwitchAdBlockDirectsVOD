@@ -17,6 +17,15 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['secours-lecteur-termine','le secours ne réveille pas un lecteur terminé sans image', [['wasPaused && reloadKind === \'codec-avc\' && claimEndedOpening', 'false && claimEndedOpening']], ['tests/stability.test.cjs']],
+    ['secours-ancien-worker','le secours tardif rejoint un autre lecteur', [['opening.worker !== player.core?.worker || click.liveSources', 'click.liveSources']], ['tests/stability.test.cjs']],
+    ['secours-pause-manuelle','une pause ordinaire est traitée comme une fin prématurée', [[" || player.getState?.() !== 'Ended') return false;", ") return false;"]], ['tests/stability.test.cjs']],
+    ['clic-reserve-rapide','le premier remplissage est ignoré', [['let left = 12;', 'return; let left = 12;']], ['tests/stability.test.cjs']],
+    ['clic-reserve-borne','les contrôles rapides continuent sans limite', [['--left > 0', 'true']], ['tests/stability.test.cjs']],
+    ['clic-image-recente','une image toute récente déclenche une fausse alerte', [['!sample && Date.now() - anchor.at < 120', 'false']], ['tests/stability.test.cjs']],
+    ['retour-proche','un petit saut interrompt le direct déjà proche', [['latencyKnown && latencySec >= 3', 'latencyKnown']], ['tests/stability.test.cjs']],
+    ['horloge-fixe','tous les segments sont supposés durer deux secondes', [['Math.sign(delta) * ms / 1000', 'delta * 2']], ['tests/stability.test.cjs']],
+    ['horloge-coupure','une coupure est incluse dans le calcul des durées', [['part.cut || lane.cuts.has(n) || part.tag', 'part.tag']], ['tests/stability.test.cjs']],
     ['clic-reserve-courte','le direct ordinaire joue avec un seul fragment', [['available < 0.9','available < 0.1']]],
     ['clic-secours-retarde','le pré-roll attend même après sélection du secours', [['!click.liveSources && available','available']]],
     ['clic-reprise-source','le contrôle différé vise un autre flux', [['pending.src !== video.currentSrc','false']]],
@@ -119,7 +128,7 @@ const MUTANTS = [
     ["saut-trou-sans-suite", "un lecteur encore figé après le saut du trou n'est plus rechargé", [["playerBufferState.inAdBreak) return;\n                doTwitchPlayerTask('post-ad', {afterHoleJump:true, keepPlace});\n", "playerBufferState.inAdBreak) return;\n"]]],
     ['saut-trou-en-boucle', 'le contrôle refait 3 s après le saut saute encore au lieu de recharger', [['if (reloadKind === \'post-ad\' && !afterHoleJump && jumpPastHole(player)) {', 'if (reloadKind === \'post-ad\' && jumpPastHole(player)) {']]],
     ['avance-apres-image-vide', 'après une pub à image vide, la page avance quand même dans la vidéo (le lecteur de Twitch repart du début de l\'après-pub, 9 s de retard)', [['if (reloadKind === \'post-ad\' && latencyKnown && keepPlace) {', 'if (false) {']]],
-    ["avance-message-perdu", "la page ne lit pas la consigne de ne pas avancer", [["doTwitchPlayerTask(e.data.kind, {afterHoleJump:movedInBreak, keepPlace:e.data.keepPlace === true});", "doTwitchPlayerTask(e.data.kind, {afterHoleJump:movedInBreak, keepPlace:false});"]]],
+    ["avance-message-perdu", "la page ne lit pas la consigne de ne pas avancer", [["keepPlace:e.data.keepPlace === true", "keepPlace:false"]]],
     ["qualite-annoncee-fausse", "la console annonce 360p quand le flux de secours donne une autre qualité", [["passage en ' + String(lane.backup.resolution).split('x')[1] + 'p'", "passage en 360p'"]]],
     // 38.5.0, "zero 360p" (zero-360p.cjs).
     ['secours-avec-identite', 'les jetons de secours sont demandés avec l\'identité de la page (comme la 38.4.0)', [['if (!BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0)', 'if (true || Date.now() - (AnonymousRefusedAt[playerType] || 0)']]],
@@ -188,7 +197,7 @@ const MUTANTS = [
     ['depart-720', 'le 720p déjà disponible attend des sessions lentes', [['if (!lowMobile && variant.resolution !== want.Resolution && cursor === 2 && pending > 1)', 'if (variant.resolution !== want.Resolution)']], ['tests/stability.test.cjs']],
     ['depart-mobile-bas', 'la première piste mobile lisible est écartée', [['const lowMobile = firstMobile &&', 'const lowMobile = false &&']]],
     ['depart-budget', 'la seconde lecture réseau reçoit encore le délai entier', [['ms = Math.min(ms, until - Date.now());', '']]],
-    ['depart-pause', 'une pause manuelle est ignorée au démarrage', [['playerBufferState.lastUserInputAt >= click.at || playerBufferState.userPausedByInput', 'false']]],
+    ['depart-pause', 'une pause manuelle est ignorée au démarrage', [['playerBufferState.lastUserInputAt >= click.at || playerBufferState.userPausedByInput', 'false', 1]]],
     ['vod-jeton-live', 'la demande de lecture VOD est modifiée comme un direct', [['if (op.variables.isVod === true || op.variables.isLive === false || op.variables.vodID) continue;', '']]],
     ['vod-ordre-live', 'un ordre du direct précédent déplace le lecteur VOD', [["if (content && content !== 'live' && reloadKind !== 'error-recovery') return;", '']]],
     ['vod-relire', 'aucune lecture de la suite après une fenêtre de pub', [['const start = nextVodWindow(raw);', 'const start = null;']]],
@@ -298,6 +307,8 @@ const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
     stability: ['clic-retour','clic-meme-chaine','clic-lecture-native','clic-ancien-lecteur','clic-preroll-source','clic-double-lecture',
         'clic-reserve-courte','clic-secours-retarde','clic-reprise-source','clic-alerte-images',
+        'clic-reserve-rapide','clic-reserve-borne','clic-image-recente','retour-proche','horloge-fixe','horloge-coupure',
+        'secours-lecteur-termine','secours-ancien-worker','secours-pause-manuelle',
         'clic-pub-en-cache','clic-budget-mobile','clic-mobile-attribution',
         'clic-qualites-tardives', 'clic-reponse-native', 'clic-ancienne-session',
         'clic-lecture-tardive', 'clic-liste-perimee', 'clic-session-utilisee', 'clic-sans-pub', 'clic-rappels', 'clic-sans-images',
@@ -338,8 +349,16 @@ const selected = MUTANTS.filter(([id]) => quick ? target.has(id) : !only.length 
 const files = quick ? [...new Set(target.values())] : nodeOnly ? NODE_FILES : [...NODE_FILES, ...BROWSER_FILES];
 const original = fs.readFileSync(process.env.VAFT_TEST_SCRIPT || scriptPath, 'utf8').replace(/\r\n/g, '\n');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vaft-mutants-'));
-function runFile(testFile, script) {
-    const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap', testFile], {
+function runFile(testFile, script, repeat) {
+    const args = ['--test', '--test-reporter=tap'];
+    // The first pass always runs the entire file. Reproduce the observed failures
+    // in a fresh process, without running unrelated stability tests a second time.
+    if (repeat && testFile === 'tests/stability.test.cjs' && repeat.length <= 20 &&
+        repeat.every(name => name.length < 300 && !name.includes('\\'))) {
+        const names = repeat.map(name => name.replace(/[.*+?^${}()[\]\\|]/g, '\\$&'));
+        args.push('--test-name-pattern=^(?:' + names.join('|') + ')$');
+    }
+    const run = spawnSync(process.execPath, [...args, testFile], {
         cwd: __dirname, encoding: 'utf8', timeout: NODE_FILES.includes(testFile) ? 60000 : 600000,
         env: { ...process.env, VAFT_TEST_SCRIPT: script, VAFT_TEST_MUTANT: '1' }
     });
@@ -398,7 +417,7 @@ try {
             checkIntact(testFile);
             const failed = runFile(testFile, file);
             if (!failed.length) continue;
-            const confirmed = quick ? runFile(testFile, file) : failed;
+            const confirmed = quick ? runFile(testFile, file, failed) : failed;
             const common = failed.filter(n => confirmed.includes(n));
             if (!common.length) throw Error(id + ' — échec non reproduit');
             killers.push(path.basename(testFile) + ' (' + common.slice(0, 3).join(' | ') + ')');

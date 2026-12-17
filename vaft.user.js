@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.19
+// @version      40.0.20
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.19';
+    const MATTEO12SA_VERSION = '40.0.20';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -401,7 +401,7 @@
                     planUntrackedAdReload, nextVodWindow, stripVodAds, untrackedPlaylist,
                     getMatchedAdSignifiers, videoCodecFamily, sendPlaylistState, tableParse, tableLane,
                     tablePrune, tableInBreak, tableAbsorb, tableReach, tableAbsorbBlanks,
-                    tableMainNumbers, tableAlignByDate, tableObserve, tableServe, tablePickVariant,
+                    tableMainNumbers, tableAlignByDate, tableObserve, tableElapsed, tableServe, tablePickVariant,
                     prepareFirstMobile, tableReadBackup, openBackupSession, tableBackupTypes, tableRaceOpening,
                     tableOpenBackup, tableMoveToAvc, tableOpeningObsolete, tableFindOpeningAvc,
                     tableWantsBackup, tableCheckQuality, tableBackupHasAd, tablePollBackup,
@@ -627,7 +627,8 @@
                                 }, wait);
                                 return;
                             }
-                            doTwitchPlayerTask(e.data.kind, {afterHoleJump:movedInBreak, keepPlace:e.data.keepPlace === true});
+                            const opening = e.data.opening && {...e.data.opening, worker:this};
+                            doTwitchPlayerTask(e.data.kind, {afterHoleJump:movedInBreak, keepPlace:e.data.keepPlace === true, opening});
                         }
                     }
                 });
@@ -1706,6 +1707,29 @@
         lane.lastMs = parsed.mediaSequence;
         tablePrune(lane, parsed.firstLive.n - 40);
     }
+    // Shift Twitch's elapsed time to the first number actually served. Use EXTINF only on a
+    // continuous stretch of the original stream. Else retain the previous two-second estimate.
+    function tableElapsed(head, lo, lane, sourceOf) {
+        const delta = lo - head.firstN;
+        if (!delta) return head.elapsed;
+        const estimate = head.elapsed + delta * 2;
+        if (lane.breakActive || lane.sessionNumbers || lane.archiveCut != null || !Number.isSafeInteger(head.firstN) ||
+            !Number.isSafeInteger(lo) || Math.abs(delta) > 60) return estimate;
+        let ms = 0, prev;
+        for (let n = Math.min(lo, head.firstN); n <= Math.max(lo, head.firstN); n++) {
+            const part = lane.rows.get(n)?.main;
+            if (!part?.live || sourceOf(n) !== 'main' || !Number.isFinite(part.dur) || part.dur <= 0 ||
+                !Number.isFinite(part.pdt)) return estimate;
+            if (prev) {
+                const step = Math.round(prev.dur * 1000);
+                if (part.cut || lane.cuts.has(n) || part.tag !== prev.tag || part.map !== prev.map ||
+                    Math.abs(part.pdt - prev.pdt - step) > 100) return estimate;
+                ms += step;
+            }
+            prev = part;
+        }
+        return head.elapsed + Math.sign(delta) * ms / 1000;
+    }
     // The playlist given to the player: at most 30 s of consecutive numbers, never starting below the last one given (a
     // number the player has passed is never listed again), numbered from the stream's offset (MEDIA-SEQUENCE = live
     // number + TableOffset: Twitch's own numbering before the first ad, so the player sees no change). A missing number
@@ -1915,7 +1939,7 @@
         if (!lane.sessionNumbers && Number.isSafeInteger(twitchLo) && twitchLo >= 0) header.push('#EXT-X-TWITCH-LIVE-SEQUENCE:' + twitchLo);
         const head = lane.mainHead;
         if (head) {
-            if (Number.isFinite(head.elapsed) && head.firstN !== null) header.push('#EXT-X-TWITCH-ELAPSED-SECS:' + Math.max(0, head.elapsed + (lo - head.firstN) * 2).toFixed(3));
+            if (Number.isFinite(head.elapsed) && head.firstN !== null) header.push('#EXT-X-TWITCH-ELAPSED-SECS:' + Math.max(0, tableElapsed(head, lo, lane, sourceOf)).toFixed(3));
             if (Number.isFinite(head.total)) header.push('#EXT-X-TWITCH-TOTAL-SECS:' + head.total.toFixed(3));
             header.push(...head.lines);
         }
@@ -2398,7 +2422,10 @@
             streamInfo.IsUsingModifiedM3U8 = true;
             streamInfo.LastPlayerReload = Date.now();
             vaftLog('[AD DEBUG] Live table: ' + why + ' for a ' + family + ' player — it is reloaded in AVC');
-            postMessage({ key: 'ReloadPlayer', kind: 'codec-avc' });
+            const opening = liveAvc && lane.coldStart && lane.servedTo === null && !streamInfo.IsMidroll &&
+                !streamInfo.ArchiveServed && !streamInfo.OpeningVideoSent ?
+                {channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt} : null;
+            postMessage({ key: 'ReloadPlayer', kind: 'codec-avc', opening });
         }
         return true;
     }
@@ -3194,6 +3221,7 @@
             } else {
                 const ads = parsed.items.filter(item => !item.hint && !item.live).length;
                 postMessage({key:'OpeningVideoReady', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt,
+                    codec:videoCodecFamily(streamInfo.Urls[lane.url]?.Codecs), height:Number(lane.backup?.resolution?.split('x')[1]) || 0,
                     selected:t, ads, native:parsed.segments - ads, backup:out.used.backup});
             }
         }
@@ -3559,14 +3587,22 @@
             !video.ended && !video.dataset?.tasAdHidden &&
             playerBufferState.openingClick === click;
         let id, first, previous, warning, stopped = false;
-        const warn = (allowGrace) => {
+        const warn = (allowGrace, sample = null) => {
             if (!stopped && current() && !(playerBufferState.userPausedByInput && playerBufferState.lastUserInputAt >= start)) {
                 // Edge may present an entire second of frames between callbacks.
                 // Allow one more callback only while the media clock advances.
+                const anchor = sample || previous;
                 if (allowGrace && previous && !video.error && !video.paused && !video.seeking && video.readyState >= 3 &&
-                    Date.now() - previous.at <= 1250 && video.currentTime > previous.time + 0.05) {
-                    warning = setTimeout(() => warn(false), 1250);
-                    return;
+                    Date.now() - anchor.at <= 1250) {
+                    if (video.currentTime > anchor.time + 0.05) {
+                        warning = setTimeout(() => warn(false), sample ? 1130 : 1250);
+                        return;
+                    }
+                    // A frame presented just before this alarm has not had time to advance.
+                    if (!sample && Date.now() - anchor.at < 120) {
+                        warning = setTimeout(() => warn(true, anchor), 120);
+                        return;
+                    }
                 }
                 const reason = video.error ? 'erreur vidéo ' + video.error.code : video.readyState < 2 ?
                     'données vidéo insuffisantes' : video.paused ? 'lecteur en pause' :
@@ -3603,6 +3639,7 @@
                         (timed && click.playAt ? ' · lecture demandée au lecteur à ' + (click.playAt - start) + ' ms' : '') +
                         (Number.isInteger(data.ads) ? ' · segments Twitch ' + data.ads + ' pub, ' + data.native +
                             ' direct · secours fourni ' + data.backup : '') +
+                        (slow && data.backup && data.height ? ' · secours initial ' + data.height + 'p ' + data.codec : '') +
                         (slow ? ' · du flux à l’image ' + (first.at - data.selected) + ' ms' : ''), slow ? 'warn' : 'ok');
                     return;
                 }
@@ -3657,6 +3694,8 @@
             if (!buffer?.length || buffer.start(0) > 0.25) return;
             const available = buffer.end(0) - buffer.start(0);
             if (!(available >= 0.1)) return;
+            const thin = !click.liveSources && available < 0.9;
+            if (thin && recheck) return true; // No player lookup until we can actually start.
             const {player,state} = getPlayerAndState() || {};
             const core = player?.core, sink = core?.mediaSinkManager?.sink;
             const monitor = sink?.playbackMonitor;
@@ -3672,11 +3711,20 @@
                 const pending = click.refill?.get(video);
                 if (!pending || pending.src !== video.currentSrc || pending.worker !== core.worker) return;
             }
-            if (!click.liveSources && available < 0.9) {
-                if (!recheck && video.currentSrc && core.worker) {
-                    click.refill ??= new WeakMap();
-                    click.refill.set(video, {src:video.currentSrc, worker:core.worker});
-                }
+            if (thin) {
+                if (!video.currentSrc || !core.worker) return;
+                click.refill ??= new WeakMap();
+                const old = click.refill.get(video);
+                if (old?.src === video.currentSrc && old.worker === core.worker) return;
+                const pending = {src:video.currentSrc, worker:core.worker};
+                click.refill.set(video, pending);
+                // One short burst between regular checks. Never wait here or take over native playback.
+                let left = 12;
+                const check = () => {
+                    if (click.refill?.get(video) !== pending || video.currentSrc !== pending.src) return;
+                    if (startReadyLive(video, click, true) && --left > 0) setTimeout(check, 100);
+                };
+                setTimeout(check, 100);
                 return;
             }
             click.refill = null;
@@ -4598,11 +4646,27 @@
         } catch {}
         return false;
     }
+    // Twitch can report Ended on an empty pre-roll before an AVC backup arrives.
+    // Only the matching live click may use that proof once. No user input or prior playback.
+    function claimEndedOpening(player, content, opening) {
+        const click = playerBufferState.openingClick;
+        if (!opening || !click?.liveSources || click.recoveredAvc || content !== 'live' ||
+            click.path !== '/' + opening.channel || location.pathname.toLowerCase() !== click.path ||
+            !(opening.started >= click.at && opening.started - click.at < 20000 && Date.now() - click.at < 65000) ||
+            !opening.worker || opening.worker !== player.core?.worker || click.liveSources.has(opening.worker) ||
+            playerBufferState.lastUserInputAt >= click.at || playerBufferState.userPausedByInput ||
+            isPageHidden() || document.pictureInPictureElement || player.getState?.() !== 'Ended') return false;
+        const v = player.getHTMLVideoElement?.();
+        if (!v?.isConnected || v.readyState !== 0 || !v.paused || v.currentTime !== 0 || v.ended || v.error ||
+            v.seeking || v.played?.length !== 0 || v.buffered?.length !== 0 || v.dataset?.tasAdHidden) return false;
+        click.recoveredAvc = true;
+        return true;
+    }
     // Pause/play or fully reload the Twitch player, preserving quality/volume settings
     // MATTEO12SA 38.4.0: afterHoleJump: the end-of-break check made again 3 s after a move past a hole, which moves no more.
     // keepPlace: the end of a break whose live playlist was released after blank video: no move ahead (see releaseReturn).
     // MATTEO12SA 39.7.0: noBlindReload: a playing player whose delay behind live cannot be read is left alone.
-    function doTwitchPlayerTask(reloadKind, {afterHoleJump, keepPlace, reason, noBlindReload} = {}) {
+    function doTwitchPlayerTask(reloadKind, {afterHoleJump, keepPlace, reason, noBlindReload, opening} = {}) {
         const isReload = reloadKind !== 'resume';
         if (isReload && skipRepairOffline()) return;// MATTEO12SA 38.2.0
         const playerAndState = getPlayerAndState();
@@ -4624,7 +4688,11 @@
         // Live repair (including seek-to-edge) must not act on the replacement.
         const content = playerState.props?.content?.type;
         if (content && content !== 'live' && reloadKind !== 'error-recovery') return;
-        const wasPaused = player.isPaused() || player.core?.paused;
+        let wasPaused = player.isPaused() || player.core?.paused;
+        if (wasPaused && reloadKind === 'codec-avc' && claimEndedOpening(player, content, opening)) {
+            wasPaused = false;
+            reason = 'secours AVC prêt, lecteur arrêté avant la première image';
+        }
         // MATTEO12SA: a player stopped by an error looks paused; 'error-recovery' exists to replace exactly that one.
         if (wasPaused && !(isReload && reloadKind === 'error-recovery')) {
             // User deliberately paused — respect their intent, don't auto-resume
@@ -4717,7 +4785,8 @@
                 // and 360p, for the delay it saves.
                 if (reloadKind === 'post-ad' && latencyKnown && keepPlace) {
                     vaftLog('[AD DEBUG] Not moving ahead: blank video this break, and a move would make Twitch\'s player start again from the first segment after the ad, further behind live');
-                } else if (reloadKind === 'post-ad' && latencyKnown) {
+                } else if (reloadKind === 'post-ad' && latencyKnown && latencySec >= 3) {
+                    // Already close to live, even a small seek can make Twitch stop and refill.
                     try {
                         const keep = player.isLiveLowLatency?.() === false ? 3.6 : 1.1;
                         for (let i = 0; i < video.buffered.length; i++) {

@@ -254,10 +254,14 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  52. 40.0.19: reserve the thin-buffer start for a confirmed live pre-roll.
 //      Retry on the existing player tick only for the same source and worker.
 //      Allow one sparse frame callback and identify the channel for ad alerts.
+//  53. 40.0.20: recheck the first thin video range for at most twelve short ticks.
+//      Avoid small catch-up seeks near live. Use verified main durations for the HLS clock.
+//      Confirm a very recent frame before warning and describe the initial backup on a slow start.
+//      Let a proven AVC rescue recover an empty opening marked Ended before its first frame.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'a3517ae6561abb19d38a58ae5708455039692bd607a80c8ec1e44005a5f3adb4');
+        '3ea31a5810300a086a54fa5ff2938cc265c0a86da01ac9fcfe6b8c2e640393ca');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

@@ -1,5 +1,15 @@
 # Journal des versions
 
+## 40.0.20 — 17 décembre 2026
+
+Quand le premier morceau est court, le script vérifie le remplissage du lecteur toutes les 100 ms, douze fois au maximum. Il laisse Twitch démarrer à tout moment. Un direct de secours confirmé conserve la priorité au clic.
+
+Au retour de la pub, un lecteur en marche à moins de trois secondes du direct garde sa position. Quand les morceaux du direct ont des durées variables, le script recalcule le temps de départ à partir des durées vérifiées sur une suite continue.
+
+Le diagnostic TAB40 vérifie si une image qui vient d’arriver se met à avancer avant de signaler un blocage. Sur un démarrage lent avec secours, il précise aussi la résolution et le format du premier secours connu.
+
+Si Twitch déclare la lecture terminée pendant une pub avant la première image, le script peut relancer une fois ce lecteur vide dès qu’un secours AVC est confirmé. Ce rattrapage est réservé au même clic sans intervention sur le lecteur.
+
 ## 40.0.19 — 17 décembre 2026
 
 Sur un direct ordinaire, le script ne demande une lecture anticipée que si le lecteur dispose d’au moins 0,9 seconde de vidéo continue. Twitch peut toujours démarrer plus tôt. En cas de pub au clic, le script conserve son aide immédiate dès que le secours de la bonne chaîne est prêt.
