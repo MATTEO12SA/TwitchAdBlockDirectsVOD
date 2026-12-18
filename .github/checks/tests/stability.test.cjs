@@ -2564,6 +2564,263 @@ test('slow opening: one warning separates the first search, the ad on mobile and
     }
 });
 
+function openingPoster(){
+    const {scope}=engine();
+    const at=scope.Date.now(),worker={},listeners=new Map(),logs=[];
+    const click={path:'/test',at,liveSources:new WeakSet([worker])};
+    const style={remove(){this.removed=true;}};
+    const poster={style:{backgroundImage:'url("https://static-cdn.jtvnw.net/jtv_user_pictures/test-channel_offline_image-123-1920x1080.jpeg")'},
+        offsetWidth:1280,offsetHeight:720,
+        hasAttribute:name=>name==='data-tas-live-poster'&&poster.tagged,
+        setAttribute(name){assert.equal(name,'data-tas-live-poster');this.tagged=true;},
+        removeAttribute(name){assert.equal(name,'data-tas-live-poster');this.tagged=false;}};
+    const root={querySelector:s=>s.includes('channel_offline_image')?poster:null,
+        contains:el=>el===poster||el===video,append:el=>{assert.equal(el,style);style.attached=true;}};
+    let frame,total=0,dropped=0;
+    const video={currentTime:.2,currentSrc:'blob:test',readyState:4,clientWidth:1280,isConnected:true,
+        closest:s=>s==='.video-player__container'?root:null,
+        getBoundingClientRect:()=>({width:1280,height:720,left:100,top:60}),
+        requestVideoFrameCallback:f=>{frame=f;return 7;},
+        getVideoPlaybackQuality:()=>({totalVideoFrames:total,droppedVideoFrames:dropped}),
+        addEventListener:(name,f)=>listeners.set(name,f),
+        removeEventListener:(name,f)=>{if(listeners.get(name)===f)listeners.delete(name);}};
+    const owner={core:{worker},getHTMLVideoElement:()=>video,getState:()=>'Playing',isPaused:()=>true};
+    const info={player:owner,state:{props:{content:{type:'live'}}}};
+    scope.location.pathname='/test';
+    scope.playerBufferState={openingClick:click,lastUserInputAt:0};
+    scope.getPlayerAndState=()=>info;
+    scope.isPageHidden=()=>false;
+    scope.document={elementsFromPoint:(x,y)=>x===740&&y===420?[poster,video]:[],createElement:tag=>tag==='style'?style:null};
+    scope.performance={timeOrigin:at};
+    scope.setTimeout=()=>1;
+    scope.clearTimeout=()=>{};
+    scope.vaftLog=line=>logs.push(line);
+    const start=delayed=>{
+        scope.advance(16000);
+        scope.observeOpeningVideo(worker,{channel:'test',started:at+50,selected:at+16000,delayed});
+    };
+    const step=(losses,mediaTime)=>{
+        scope.advance(100);
+        total+=6;
+        dropped+=losses;
+        video.currentTime=mediaTime;
+        frame(0,{height:720,presentationTime:scope.Date.now()-at,mediaTime,presentedFrames:total});
+    };
+    return {scope,click,video,owner,info,poster,root,style,listeners,logs,start,step,
+        reveal:()=>scope.revealOpeningLive(video,owner,click),emit:type=>listeners.get(type)?.({type})};
+}
+test('pre-roll: only a moving live source with new drops can uncover the empty offline poster',()=>{
+    for(const mode of ['live','delayed','no drops','still','replaced','no click']){
+        const h=openingPoster();
+        if(mode==='no click')h.scope.playerBufferState.openingClick=null;
+        h.start(mode==='delayed');
+        h.step(4,.1);
+        h.step(2,.2);
+        assert.equal(h.style.attached,undefined);
+        if(mode==='replaced')h.video.currentSrc='blob:other';
+        h.step(mode==='no drops'?0:1,mode==='still'?.2:.3);
+        assert.equal(!!h.style.attached,mode==='live',mode);
+        if(mode!=='live')continue;
+        assert.equal(h.poster.tagged,true);
+        assert.match(h.style.textContent,/^\.video-player__overlay > div\[data-tas-live-poster\]:empty:not\(\[role\]\)\[style\*="channel_offline_image"\]\{background:transparent!important\}$/);
+        assert.equal(h.reveal(),undefined);
+        for(let i=4;i<=9;i++)h.step(0,i/10);
+        assert.equal(h.logs.length,1);
+        h.step(0,1);
+        assert.match(h.logs[1],/Vidéo en mouvement.*16300 ms/);
+    }
+});
+test('pre-roll: leave a stale owner, protected content, user controls and unrelated artwork intact',()=>{
+    for(const mutate of [
+        h=>h.scope.playerBufferState.openingClick={},h=>h.scope.location.pathname='/next',
+        h=>h.owner.core.worker={},h=>h.scope.playerBufferState.lastUserInputAt=h.click.at,
+        h=>h.scope.playerBufferState.userPausedByInput=true,h=>h.scope.playerBufferState.userPauseIntent=true,
+        h=>h.scope.isPageHidden=()=>true,h=>h.video.isConnected=false,h=>h.video.paused=true,
+        h=>h.video.ended=true,h=>h.video.error={},h=>h.video.seeking=true,h=>h.video.readyState=2,
+        h=>h.video.currentTime=0,h=>h.video.currentSrc='',h=>h.video.dataset={tasAdHidden:'1'},
+        h=>h.video.closest=()=>null,h=>h.root.querySelector=()=>null,
+        h=>h.poster.style.backgroundImage='url("https://other.invalid/jtv_user_pictures/channel_offline_image.png")',
+        h=>h.poster.style.backgroundImage=h.poster.style.backgroundImage.replace('channel_offline_image','profile_image'),
+        h=>h.poster.style.backgroundImage+=', url("https://other.invalid/other.jpg")',
+        h=>h.info.player={},h=>h.info.state.props.content.type='vod',h=>h.owner.getHTMLVideoElement=()=>({}),
+        h=>h.owner.getState=()=>'Idle',h=>h.root.querySelector=s=>s.includes('content-overlay-gate')?{}:h.poster,
+        h=>h.root.querySelector=s=>s.includes('video-ad-label')?{}:h.poster,
+        h=>h.poster.offsetWidth=600,h=>h.poster.offsetHeight=280,
+        h=>h.scope.document.elementsFromPoint=()=>[h.video,h.poster],
+        h=>h.scope.document.elementsFromPoint=()=>[h.poster],h=>h.scope.document.elementsFromPoint=()=>[h.video]
+    ]){
+        const h=openingPoster();
+        mutate(h);
+        assert.equal(h.reveal(),undefined,String(mutate));
+        assert.equal(h.listeners.size,0);
+        assert.equal(h.style.attached,undefined);
+    }
+});
+test('pre-roll: remove the temporary poster style and listeners when playback changes',()=>{
+    for(const reason of ['pause','ended','emptied','error','loadstart','channel','worker','source','click','artwork','detached']){
+        const h=openingPoster();
+        assert.equal(h.reveal(),true);
+        h.emit('timeupdate');
+        assert.equal(h.poster.tagged,true);
+        if(reason==='channel')h.scope.location.pathname='/other';
+        if(reason==='worker')h.owner.core.worker={};
+        if(reason==='source')h.video.currentSrc='blob:new';
+        if(reason==='click')h.scope.playerBufferState.openingClick={};
+        if(reason==='artwork')h.poster.style.backgroundImage='none';
+        if(reason==='detached')h.root.contains=()=>false;
+        if(reason==='pause')h.scope.playerBufferState.userPausedByInput=true;
+        h.emit(h.listeners.has(reason)?reason:'timeupdate');
+        assert.equal(h.style.removed,true,reason);
+        assert.equal(h.poster.tagged,false);
+        assert.equal(h.listeners.size,0);
+    }
+});
+
+test('pre-roll: preserve the visible video across short automatic pauses, never across a user pause',()=>{
+    for(const mode of ['manual','brief','stopped','new channel']){
+        const h=openingPoster();
+        let timer;
+        h.scope.setTimeout=fn=>{timer=fn;return 5;};
+        assert.equal(h.reveal(),true);
+        h.video.paused=false;
+        h.emit('pause'); // A queued pause delivered after the switch to HD has already resumed.
+        assert.equal(h.poster.tagged,true);
+        assert.equal(timer,undefined);
+        h.video.paused=true;
+        if(mode==='manual')h.scope.playerBufferState.lastUserInputAt=h.click.at+50;
+        h.emit('pause');
+        if(mode==='manual'){
+            assert.equal(h.style.removed,true);
+            assert.equal(timer,undefined);
+            continue;
+        }
+        assert.equal(h.poster.tagged,true);
+        h.video.paused=mode==='stopped';
+        if(mode==='new channel')h.scope.location.pathname='/other';
+        timer();
+        assert.equal(h.poster.tagged,mode==='brief');
+        if(mode==='brief')h.emit('ended');
+        assert.equal(h.listeners.size,0);
+    }
+});
+function openingRefill(){
+    const h=openingPoster(),{scope,owner,click,video,emit}=h,worker=owner.core.worker;
+    const calls=[];
+    const monitor={video,paused:true,play:()=>{calls.push('sink');}};
+    owner.core.mediaSinkManager={sink:{video,playbackMonitor:monitor}};
+    owner.play=()=>{calls.push('player');};
+    scope.document.querySelector=()=>null;
+    let timer;
+    scope.setTimeout=fn=>{timer=fn;return 8;};
+    scope.clearTimeout=()=>{timer=null;};
+    scope.advance(30000);
+    scope.watchOpeningRefill(video,owner,click,worker);
+    const wait=()=>{
+        video.readyState=2;
+        video.currentTime=1.959;
+        emit('waiting');
+    };
+    const pause=()=>{
+        scope.advance(4);
+        owner.getState=()=>'Ended';
+        video.currentTime=1.962;
+        video.paused=true;
+        scope.playerBufferState.userPauseIntent=true;
+        emit('pause');
+    };
+    const refill=()=>{
+        scope.advance(900);
+        video.readyState=4;
+        emit('canplay');
+    };
+    return {...h,monitor,calls,wait,pause,refill,timeout:()=>timer?.()};
+}
+test('pre-roll: recover once when IVS ends the playing live at an empty buffer then refills',()=>{
+    const h=openingRefill();
+    h.emit('canplay');
+    h.wait();
+    h.pause();
+    assert.deepEqual(h.calls,[]);
+    h.refill();
+    h.refill();
+    assert.deepEqual(h.calls,['player','sink']);
+    assert.equal(h.listeners.size,0);
+    assert.equal(h.video.currentTime,1.962);
+    for(const change of [
+        h=>h.owner.core.worker={},h=>h.video.currentSrc='blob:new',h=>h.monitor.video={},
+        h=>h.owner.core.mediaSinkManager.sink.playbackMonitor={}
+    ]){
+        const swap=openingRefill();
+        swap.wait();
+        swap.pause();
+        swap.owner.play=()=>{change(swap);};
+        swap.refill();
+        assert.deepEqual(swap.calls,[]);
+    }
+});
+test('pre-roll: a refill cannot restart a viewer pause, a different player, a replay or a gated channel',()=>{
+    for(const mutate of [
+        h=>h.scope.playerBufferState.lastUserInputAt=h.scope.Date.now(),
+        h=>h.scope.playerBufferState.userPausedByInput=true,h=>h.scope.location.pathname='/new',
+        h=>h.scope.playerBufferState.openingClick=null,h=>h.click.liveSources=new WeakSet(),
+        h=>h.scope.document.pictureInPictureElement=h.video,h=>h.scope.isPageHidden=()=>true,
+        h=>h.scope.document.querySelector=s=>s.includes('content-overlay-gate')?{}:null,
+        h=>h.scope.document.querySelector=s=>s.includes('video-ad-label')?{}:null,
+        h=>h.info.state.props.content.type='vod',h=>h.info.player={},h=>h.owner.core.worker={},
+        h=>h.owner.getHTMLVideoElement=()=>({}),h=>h.monitor.video={},h=>h.monitor.paused=false,
+        h=>h.video.currentSrc='blob:new',h=>h.video.currentTime=6,h=>h.video.paused=false,
+        h=>h.video.error={},h=>h.video.ended=true,h=>h.video.seeking=true,h=>h.video.isConnected=false,
+        h=>h.owner.getState=()=>'Playing',h=>h.owner.isPaused=()=>false,
+        h=>h.video.dataset={tasAdHidden:'1'},h=>h.scope.advance(5000),h=>h.click.refilled=true,
+        h=>h.emit('emptied'),h=>h.emit('pause'),h=>h.timeout()
+    ]){
+        const h=openingRefill();
+        h.wait();
+        h.pause();
+        mutate(h);
+        h.refill();
+        assert.deepEqual(h.calls,[],String(mutate));
+        assert.equal(h.listeners.size,0);
+    }
+    for(const mode of ['no waiting','late pause','no pause','no refill']){
+        const h=openingRefill();
+        if(mode!=='no waiting')h.wait();
+        if(mode==='late pause')h.scope.advance(300);
+        if(mode!=='no pause')h.pause();
+        if(mode==='no refill')h.timeout();else h.refill();
+        assert.deepEqual(h.calls,[],mode);
+        assert.equal(h.listeners.size,0);
+    }
+});
+
+test('pre-roll: worker MediaSource handles have stable identity even without currentSrc',()=>{
+    for(const key of ['MediaSourceHandle','MediaSource']){
+        const h=openingPoster();
+        h.scope[key]=class {};
+        h.video.currentSrc='';
+        h.video.srcObject=new h.scope[key]();
+        assert.equal(h.reveal(),true);
+        h.emit('timeupdate');
+        assert.equal(h.poster.tagged,true);
+        h.video.srcObject=new h.scope[key]();
+        h.emit('timeupdate');
+        assert.equal(h.style.removed,true);
+    }
+    for(const replacement of [false,true]){
+        const h=openingRefill();
+        h.scope.MediaSourceHandle=class {};
+        h.video.currentSrc='';
+        h.video.srcObject=new h.scope.MediaSourceHandle();
+        h.wait();
+        h.pause();
+        if(replacement)h.video.srcObject=new h.scope.MediaSourceHandle();
+        h.refill();
+        assert.deepEqual(h.calls,replacement?[]:['player','sink']);
+    }
+    const h=openingPoster();
+    h.video.srcObject={getTracks:()=>[]};
+    assert.equal(h.reveal(),undefined);
+});
 test('pre-roll: a late player can recover after a warning and report the first sustained picture',()=>{
     const {scope}=engine();
     const logs=[],timers=new Map(),worker={};

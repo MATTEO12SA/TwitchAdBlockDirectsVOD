@@ -3789,6 +3789,119 @@
                 ' · ' + reason + (timed && pending ? ' · pré-roll détecté à ' + (pending.started - start) + ' ms' : ''), 'warn');
         }, Math.max(0, 3000 - (Date.now() - start)));
     }
+    // In Chromium a worker may attach MediaSource through srcObject, leaving
+    // currentSrc empty. Track the handle itself, never a camera or a MediaStream.
+    function openingMediaSource(video) {
+        const source = video.srcObject;
+        if (!source) return video.currentSrc;
+        if ((typeof MediaSourceHandle === 'function' && source instanceof MediaSourceHandle) ||
+            (typeof MediaSource === 'function' && source instanceof MediaSource)) return source;
+    }
+    // Twitch can leave its offline poster above a playing live video after a long pre-roll.
+    // Only the background of that empty poster is affected. Never hide its parent, a gate
+    // or a player control. Never pause, seek or change the volume or quality.
+    function revealOpeningLive(video, owner, click) {
+        const state = playerBufferState;
+        if (!click || click !== state.openingClick || click.path !== location.pathname.toLowerCase() ||
+            !click.liveSources?.has(owner.core?.worker) || state.lastUserInputAt >= click.at ||
+            state.userPausedByInput || state.userPauseIntent || isPageHidden() || !video.isConnected ||
+            video.paused || video.ended || video.error || video.seeking || video.readyState < 3 ||
+            !openingMediaSource(video) || !(video.currentTime > 0) || video.dataset?.tasAdHidden) return;
+        const root = video.closest?.('.video-player__container');
+        const poster = root?.querySelector('.video-player__overlay > div:empty[style*="channel_offline_image"]:not([role])');
+        if (!poster || poster.hasAttribute('data-tas-live-poster') ||
+            !/^url\("https:\/\/static-cdn\.jtvnw\.net\/jtv_user_pictures\/[^/?#"]*channel_offline_image[^/?#"]*\.(?:png|jpe?g|webp)"\)$/i.test(poster.style.backgroundImage)) return;
+        const info = getPlayerAndState();
+        if (info?.player !== owner || info.state?.props?.content?.type !== 'live' ||
+            owner.getHTMLVideoElement?.() !== video || owner.getState?.() !== 'Playing' ||
+            root.querySelector('[data-a-target="content-overlay-gate"],[data-test-selector="content-overlay-gate"],[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"]')) return;
+        const rect = video.getBoundingClientRect();
+        if (rect.width < 240 || rect.height < 140 || poster.offsetWidth < rect.width - 1 || poster.offsetHeight < rect.height - 1) return;
+        const stack = document.elementsFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        const pos = stack.indexOf(poster);
+        if (pos < 0 || pos >= stack.indexOf(video)) return;
+        const style = document.createElement('style');
+        style.textContent = '.video-player__overlay > div[data-tas-live-poster]:empty:not([role])[style*="channel_offline_image"]{background:transparent!important}';
+        const src = openingMediaSource(video), image = poster.style.backgroundImage, worker = owner.core.worker;
+        const events = ['pause', 'ended', 'emptied', 'error', 'loadstart', 'timeupdate'];
+        let pendingPause;
+        const restore = event => {
+            // IVS briefly pauses during a refill and again when it switches to HD.
+            // Let the same playing video keep the style across those pauses.
+            if (event.type === 'pause' && !state.userPausedByInput && state.lastUserInputAt < click.at &&
+                !video.ended && !video.error) {
+                if (!video.paused || pendingPause) return;
+                pendingPause = setTimeout(() => {
+                    pendingPause = null;
+                    restore({type:video.paused ? 'stopped' : 'timeupdate'});
+                }, 1500);
+                return;
+            }
+            if (event.type === 'timeupdate' && root.contains(poster) && root.contains(video) && poster.style.backgroundImage === image &&
+                openingMediaSource(video) === src && owner.core?.worker === worker && state.openingClick === click &&
+                location.pathname.toLowerCase() === click.path) return;
+            clearTimeout(pendingPause);
+            for (const name of events) video.removeEventListener(name, restore);
+            poster.removeAttribute('data-tas-live-poster');
+            style.remove();
+        };
+        root.append(style);
+        poster.setAttribute('data-tas-live-poster', '');
+        for (const name of events) video.addEventListener(name, restore);
+        vaftLog('Affichage du direct sous une affiche hors ligne restée sur le lecteur', 'info');
+        return true;
+    }
+    // An empty pre-roll can leave IVS in Ended. Its first playable segment
+    // starts, runs dry, then IVS pauses even as the next segment arrives.
+    function watchOpeningRefill(video, owner, click, worker) {
+        const state = playerBufferState;
+        let waiting, paused;
+        const eligible = () => click === state.openingClick && click.liveSources?.has(worker) &&
+            click.path === location.pathname.toLowerCase() && state.lastUserInputAt < click.at &&
+            !state.userPausedByInput && !isPageHidden() && !document.pictureInPictureElement &&
+            video.isConnected && !video.ended && !video.error && !video.seeking && !video.dataset?.tasAdHidden &&
+            owner.core?.worker === worker && owner.getHTMLVideoElement?.() === video;
+        const stop = () => {
+            clearTimeout(timer);
+            for (const name of events) video.removeEventListener(name, handle);
+        };
+        const handle = e => {
+            if (e.type === 'waiting' && !waiting && eligible() && !video.paused && openingMediaSource(video) &&
+                !state.userPauseIntent && video.currentTime > 0 && video.currentTime < 4 && video.readyState < 3 &&
+                owner.getState?.() === 'Playing') {
+                waiting = {at:Date.now(), src:openingMediaSource(video), time:video.currentTime};
+                return;
+            }
+            if (waiting && !paused && e.type === 'pause' && Date.now() - waiting.at < 150 && eligible() &&
+                video.readyState < 3 && owner.getState?.() === 'Ended') {
+                paused = true;
+                return;
+            }
+            if (!waiting && e.type === 'canplay') return;
+            stop();
+            if (!paused || e.type !== 'canplay' || !eligible() || openingMediaSource(video) !== waiting.src ||
+                !video.paused || video.readyState < 3 || Math.abs(video.currentTime - waiting.time) > 0.1 ||
+                owner.getState?.() !== 'Ended' || owner.isPaused?.() !== true || click.refilled ||
+                Date.now() - waiting.at > 4000) return;
+            const info = getPlayerAndState();
+            if (info?.player !== owner || info.state?.props?.content?.type !== 'live' ||
+                document.querySelector('[data-a-target="content-overlay-gate"],[data-test-selector="content-overlay-gate"],[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"]')) return;
+            const sink = owner.core.mediaSinkManager?.sink, monitor = sink?.playbackMonitor;
+            if (sink?.video !== video || monitor?.video !== video || monitor?.paused !== true ||
+                typeof monitor.play !== 'function' || typeof owner.play !== 'function') return;
+            click.refilled = true;
+            try {
+                owner.play()?.catch?.(() => {});
+                if (eligible() && video.paused && monitor.paused && owner.core.mediaSinkManager?.sink === sink &&
+                    sink.playbackMonitor === monitor && monitor.video === video && openingMediaSource(video) === waiting.src)
+                    monitor.play()?.catch?.(() => {});
+            } catch { return; }
+            vaftLog('Reprise demandée après le retour des données vidéo', 'info');
+        };
+        const events = ['waiting', 'pause', 'canplay', 'ended', 'emptied', 'error'];
+        const timer = setTimeout(stop, 9000);
+        for (const name of events) video.addEventListener(name, handle);
+    }
     // Measure visible motion after a real opening segment was selected. A
     // playlist, a still frame and a previous channel's player are not proof.
     // Only keep the last local link click. No URLs, images or events are sent.
@@ -3818,6 +3931,9 @@
             !video.ended && !video.dataset?.tasAdHidden &&
             playerBufferState.openingClick === click;
         let id, first, previous, warning, droppedAtStart, stopped = false;
+        let checkPoster = timed && !data.delayed;
+        if (checkPoster && data.selected - data.started >= 7000 && video.addEventListener) watchOpeningRefill(video, owner, click, worker);
+        let retryPoster = 0;
         const warn = (allowGrace, sample = null) => {
             if (!stopped && current() && !(playerBufferState.userPausedByInput && playerBufferState.lastUserInputAt >= start)) {
                 // Edge may present an entire second of frames between callbacks.
@@ -3862,15 +3978,22 @@
                 const shown = quality?.totalVideoFrames - quality?.droppedVideoFrames;
                 const measured = Number.isFinite(shown) && shown >= 0;
                 const delta = shown - previous?.shown;
-                const src = video.currentSrc;
+                const src = openingMediaSource(video);
                 const reset = (previous && src !== previous.src) || (measured &&
                     (quality.droppedVideoFrames < previous?.lost || quality.totalVideoFrames < previous?.total));
                 if (!previous || reset || droppedAtStart == null) droppedAtStart = quality?.droppedVideoFrames;
+                let uncovered = false;
+                if (checkPoster && at >= retryPoster && measured && !reset && advance > 0 && quality.droppedVideoFrames - droppedAtStart >= 3 &&
+                    video.readyState >= 3 && video.currentTime > 0) {
+                    try { uncovered = revealOpeningLive(video, owner, click); } catch {}
+                    checkPoster = !uncovered && !retryPoster;
+                    retryPoster = at + 300;
+                }
                 // A late drop can reduce the net count by one without a reset.
                 const stalled = gap <= 350 && Number.isFinite(delta) && at - previous.progress > 350;
                 const continuous = gap > 350 && gap <= 1250 && Math.abs(advance - gap) <= 100 &&
                     f.presentedFrames - previous.frames >= gap / 50 && (!Number.isFinite(delta) || delta >= gap / 50);
-                const restart = !previous || reset || stalled || advance <= 0 ||
+                const restart = !previous || reset || uncovered || stalled || advance <= 0 ||
                     (!continuous && (gap > 350 || advance > 500));
                 const confirmed = !restart && at - first.at >= 650 && f.mediaTime - first.time >= 0.3 &&
                     (!measured || !Number.isFinite(first.shown) || shown - first.shown >= 3);
@@ -3895,7 +4018,7 @@
                 } else {
                     if (restart) first = {at, time:f.mediaTime, height:f.height, shown};
                     previous = {at, time:f.mediaTime, frames:f.presentedFrames, shown, src,
-                        progress:!previous || reset || !measured || delta > 0 ? at : previous.progress,
+                        progress:!previous || reset || uncovered || !measured || delta > 0 ? at : previous.progress,
                         total:quality?.totalVideoFrames, lost:quality?.droppedVideoFrames};
                 }
             } else previous = null;
