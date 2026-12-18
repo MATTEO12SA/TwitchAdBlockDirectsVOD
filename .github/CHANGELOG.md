@@ -2,6 +2,8 @@
 
 ## 40.0.21 — 18 décembre 2026
 
+Lors du passage en AVC au démarrage, le lecteur peut rester sur une image alors que le direct est déjà en mémoire. Si le temps avance sans aucune nouvelle image, le script demande une seule reprise à la position courante.
+
 Si les seules images du direct en HD datent d’avant la pub, le script continue de chercher une vidéo plus récente, y compris en 360p si nécessaire. Dès que la HD revient, elle garde la priorité.
 
 Le diagnostic du démarrage tient compte des images perdues signalées par le navigateur. Il pouvait annoncer que la vidéo avançait alors que l’image restait figée.

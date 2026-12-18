@@ -3982,8 +3982,55 @@
             monitor.play()?.catch?.(() => {});
         } catch {}
     }
+    // MATTEO12SA 40.0.21: after an AVC reload Twitch can replace the first buffered
+    // video while its clock is already running. Edge then waits for a new keyframe.
+    // Re-seek the current position once, only on a confirmed live opening with
+    // buffered data and a frozen total counter. Drops alone are not this failure.
+    function recoverOpeningDecoder(video, click) {
+        const state = playerBufferState, reload = click?.avcReload;
+        if (!reload || reload !== state.reloadId || !click.liveSources || !video?.getVideoPlaybackQuality ||
+            !video.currentSrc || !video.videoWidth || video.currentTime > 0.45 ||
+            Date.now() < click.at || Date.now() - click.at > 7000) return;
+        const src = video.currentSrc;
+        const current = () => state.openingClick === click && state.reloadId === reload &&
+            location.pathname.toLowerCase() === click.path && !(state.lastUserInputAt >= click.at) &&
+            !state.userPausedByInput && !state.userPauseIntent && !isPageHidden() && video.isConnected &&
+            video.currentSrc === src && !video.paused && !video.seeking && !video.ended && !video.error &&
+            !video.dataset?.tasAdHidden && video.readyState >= 3;
+        const owner = () => {
+            try {
+                const info = getPlayerAndState(), player = info?.player;
+                return info?.state?.props?.content?.type === 'live' && click.liveSources.has(player?.core?.worker) &&
+                    player?.getHTMLVideoElement?.() === video;
+            } catch { return false; }
+        };
+        if (!current() || !owner()) return;
+        click.avcReload = 0;
+        const started = Date.now();
+        const sample = (total, time) => {
+            try {
+                if (!current() || Date.now() - started > 1200) return;
+                const count = video.getVideoPlaybackQuality()?.totalVideoFrames;
+                const pos = video.currentTime;
+                if (!Number.isSafeInteger(count) || !(count > 0 && pos > 0 && pos < 1.5)) return;
+                if (total == null) {
+                    setTimeout(() => sample(count, pos), 360);
+                    return;
+                }
+                if (count !== total || pos - time < 0.25 || !owner() || video.clientWidth < 240) return;
+                const covers = (ranges, margin) => ranges?.length === 1 && ranges.start(0) <= pos &&
+                    ranges.end(0) >= pos + margin;
+                if (!covers(video.buffered, 0.5) || !covers(video.seekable, 0)) return;
+                video.currentTime = pos;
+                vaftLog('Reprise à la même position après passage en AVC · compteur vidéo figé malgré la réserve', 'warn');
+            } catch {}
+        };
+        // The decoder can finish its queued frames during the first 400 ms.
+        setTimeout(() => sample(), 440);
+    }
     function trackUserInput() {
         document.addEventListener('canplay', e => startReadyLive(e.target, playerBufferState.openingClick), true);
+        document.addEventListener('playing', e => recoverOpeningDecoder(e.target, playerBufferState.openingClick), true);
         document.addEventListener('click', e => {
             if (!e.isTrusted || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return;
             const link = e.target?.closest?.('a[href]');
@@ -5145,6 +5192,8 @@
             playerBufferState.lastReloadAt = Date.now();
             playerBufferState.lastReloadPath = location.pathname;// MATTEO12SA
             const reloadId = playerBufferState.reloadId = (playerBufferState.reloadId || 0) + 1;
+            if (reloadKind === 'codec-avc' && playerBufferState.openingClick)
+                playerBufferState.openingClick.avcReload = reloadId;
             const channel = playerBufferState.channelName;
             // MATTEO12SA 39.7.0: the sound and the saved settings are put back for this reload on this page and channel,
             // whatever the viewer clicks meanwhile: the viewer's own mute is kept by userMuteIntent, and a setting the

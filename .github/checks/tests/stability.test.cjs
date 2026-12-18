@@ -2714,6 +2714,82 @@ test('pre-roll: frequent callbacks cannot confirm a frozen or replaced video',()
     }
 });
 
+test('AVC opening: re-seek once only when the clock advances over buffered video but the total frame count stops',()=>{
+    for (const mode of ['freeze','normal','drops','missing','throws','zero','reset','slow','clock','thin','outside',
+        'input','paused','user','new','route','old','hidden','source','worker','replaced','preview','archive','not-avc',
+        'VOD','time','seek','error','unseekable','low','expired','detached','ended','ad','reload','late','twice',
+        'intent','missing-owner','future']) {
+        const {scope}=engine();
+        const q=[],actions=[],worker={};
+        const now=scope.Date.now();
+        let pos=.05,total=12,lost=0;
+        const video={currentSrc:'blob:one',isConnected:true,readyState:4,videoWidth:1920,clientWidth:960,
+            get currentTime(){return pos;},set currentTime(x){actions.push(x);},
+            getVideoPlaybackQuality(){if(mode==='throws')throw Error('not supported');return {totalVideoFrames:total,droppedVideoFrames:lost};},
+            buffered:{length:1,start:()=>0,end:()=>3.2},seekable:{length:1,start:()=>0,end:()=>10}};
+        const click={path:'/test',at:now-1800,avcReload:9,liveSources:new WeakSet([worker])};
+        const state=scope.playerBufferState={openingClick:click,reloadId:9,lastUserInputAt:now-2500};
+        const player={core:{worker},getHTMLVideoElement:()=>video};
+        const content={type:'live'};
+        scope.getPlayerAndState=()=>({player,state:{props:{content}}});
+        scope.location.pathname='/test';
+        scope.isPageHidden=()=>mode==='hidden';
+        scope.setTimeout=(f,ms)=>{q.push([f,ms]);return f;};
+        if(mode==='missing')delete video.getVideoPlaybackQuality;
+        if(mode==='zero')total=0;
+        if(mode==='archive')click.liveSources=new WeakSet();
+        if(mode==='not-avc')delete click.avcReload;
+        if(mode==='VOD')content.type='video';
+        if(mode==='old')click.at=now-12000;
+        if(mode==='future')click.at=now+1000;
+        if(mode==='missing-owner')scope.getPlayerAndState=()=>{throw Error('player gone');};
+        if(mode==='time')pos=3;
+        if(mode==='preview')player.getHTMLVideoElement=()=>({});
+        const events={};
+        scope.document={addEventListener:(name,fn)=>{events[name]=fn;}};
+        scope.trackUserInput();
+        events.playing({target:video});
+        if(mode==='twice')events.playing({target:video});
+        let steps=0;
+        while(q.length){
+            const [fn,ms]=q.shift();
+            assert.ok(++steps<=2,mode);
+            scope.advance(ms);
+            pos=steps===1 ? .31 : .67;
+            if(steps===2){
+                if(mode==='normal')total+=20;
+                if(mode==='drops'){lost+=20;total+=20;}
+                if(mode==='reset')total=3;
+                if(mode==='clock')pos=.31;
+                if(mode==='slow')pos=.39;
+                if(mode==='thin')video.buffered.end=()=>.86;
+                if(mode==='outside')video.buffered.start=()=>.9;
+                if(mode==='input')state.lastUserInputAt=now;
+                if(mode==='paused')video.paused=true;
+                if(mode==='user')state.userPausedByInput=true;
+                if(mode==='intent')state.userPauseIntent=true;
+                if(mode==='new')state.openingClick={...click};
+                if(mode==='route')scope.location.pathname='/other';
+                if(mode==='source')video.currentSrc='blob:two';
+                if(mode==='worker')player.core.worker={};
+                if(mode==='replaced')player.getHTMLVideoElement=()=>({});
+                if(mode==='seek')video.seeking=true;
+                if(mode==='error')video.error={code:2};
+                if(mode==='unseekable')video.seekable.length=0;
+                if(mode==='low')video.readyState=2;
+                if(mode==='expired')scope.advance(6000);
+                if(mode==='detached')video.isConnected=false;
+                if(mode==='ended')video.ended=true;
+                if(mode==='ad')video.dataset={tasAdHidden:'1'};
+                if(mode==='reload')state.reloadId++;
+                if(mode==='late')pos=1.98;
+            }
+            fn();
+        }
+        assert.deepEqual(actions,['freeze','twice'].includes(mode)?[.67]:[],mode);
+    }
+});
+
 test('pre-roll: check player size at the ends of the sample without forcing layout every frame',()=>{
     for (const mini of [false,true]) {
         const {scope}=engine();
@@ -3553,6 +3629,10 @@ test('Domingo: 15.7 s after the click the confirmed AVC signal reaches setSrc de
         const opening=mode==='missing'?null:{...cue,worker:mode==='other'?{}:core.worker};
         scope.doTwitchPlayerTask(mode==='post-ad'?'post-ad':'codec-avc',{opening});
         assert.deepEqual(calls,mode==='empty'?[[false,false],'play']:[],mode);
+        if(mode==='empty'){
+            assert.ok(scope.playerBufferState.reloadId);
+            assert.equal(scope.playerBufferState.openingClick?.avcReload,scope.playerBufferState.reloadId);
+        }else assert.ok(!scope.playerBufferState.openingClick?.avcReload,mode);
     }
 });
 

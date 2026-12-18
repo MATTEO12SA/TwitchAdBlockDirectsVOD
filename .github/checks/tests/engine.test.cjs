@@ -276,10 +276,11 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Distinguish archive HTTP denials from stale playlists and do not retry permanent client errors.
 //      Check dropped frames and media changes. Read the player width only at both ends of a sample.
 //      Keep looking for live video if the HD playlist only contains live segments before an ad.
+//      After an AVC reload, re-seek once only if a buffered live opening advances without any new frames.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '50f1356f46c9f09674361d85f3779302964cc40ac2523d196b81d439156c5dda');
+        '0ba833e3105b8a8fbe80ad6f76ed684cd89e92881a650eb4622b38ebdf6878ce');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
