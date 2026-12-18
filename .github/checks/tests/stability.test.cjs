@@ -35,6 +35,42 @@ function engine() {
     return { scope, stream, lane: scope.tableLane(stream, media) };
 }
 
+test('AVC fallback lists the actual video once, keeps audio and restores the original master',async()=>{
+    for (const codec of ['hev1.1.6.L150.B0','av01.0.12M.08']) for (const mode of ['groups','ivs','shared','no-avc','no-enhanced']){
+        const {scope}=engine();
+        const track=(key,size,format,group)=> {
+            const label=mode==='ivs'?',STABLE-VARIANT-ID="'+key+'",IVS-NAME="'+key+'"':',VIDEO="'+group+'"';
+            const tag=mode==='ivs'||mode==='shared'&&key==='hd'?'':'#EXT-X-MEDIA:TYPE=VIDEO,GROUP-ID="'+group+'",NAME="'+key+'"\n';
+            return tag+variant(size,60,'https://fixture.invalid/'+key+'.m3u8?x=1')
+                .replace('avc1.4d',format).replace('CODECS=', 'AUDIO="audio"'+label+',CODECS=');
+        };
+        const group=mode==='shared'?'both':'enhanced';
+        const header='#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="main"\n';
+        const high=mode==='no-enhanced'?'':track('top','2560x1440',codec,group);
+        const hd=mode==='no-avc'?'':track('hd','1920x1080','avc1.64002a',mode==='shared'?group:'hd');
+        const sd=mode==='no-avc'?'':track('sd','640x360','avc1.4d','sd');
+        const original=header+high+hd+sd;
+        scope.StreamInfos=Object.create(null);
+        scope.fetch=async url=>new Response(url===master?original:'#EXTM3U\n');
+        scope.hookWorkerFetch();
+        const read=async()=>await (await scope.fetch(master)).text();
+        assert.equal(await read(),original);
+        const stream=scope.StreamInfos.test;
+        if(!high||!hd){assert.equal(stream.ModifiedM3U8,null);continue;}
+        stream.IsUsingModifiedM3U8=true;
+        const result=await read();
+        const urls=result.split('\n').filter(l=>l.startsWith('https://')).map(l=>l.trim());
+        assert.equal(urls.length,2,mode);
+        assert.equal(new Set(urls).size,2,mode);
+        assert.ok(result.includes(hd)&&result.includes(sd));
+        assert.ok(result.includes(header));
+        assert.doesNotMatch(result,/enhanced|2560x1440|top\.m3u8/);
+        if(mode==='shared')assert.match(result,/TYPE=VIDEO,GROUP-ID="both"/);
+        stream.IsUsingModifiedM3U8=false;
+        assert.equal(await read(),original);
+    }
+});
+
 function openingHints(size = 14) {
     const {scope,stream,lane}=engine(),now=scope.Date.now(),n=39+size;
     Object.assign(lane,{coldStart:true,breakActive:true,backup:{playerType:'mobile_feed'},offset:1,mainK:1,discSeq:0});
@@ -3365,6 +3401,30 @@ test('Domingo: 15.7 s after the click the confirmed AVC signal reaches setSrc de
         const opening=mode==='missing'?null:{...cue,worker:mode==='other'?{}:core.worker};
         scope.doTwitchPlayerTask(mode==='post-ad'?'post-ad':'codec-avc',{opening});
         assert.deepEqual(calls,mode==='empty'?[[false,false],'play']:[],mode);
+    }
+});
+
+test('a codec reload cannot leave a temporary 1080p or 360p setting if the tab closes during setSrc',()=>{
+    for(const kind of ['codec-avc','codec-restore','early']) for(const choice of ['1440p60','auto','480p30',null]){
+        const {scope,core}=readyPlayer(),{player,state}=scope.getPlayerAndState();
+        const original=choice===null?null:JSON.stringify({default:choice});
+        let value=original;
+        const writes=[],seen=[];
+        scope.skipRepairOffline=()=>false;
+        scope.iosSoftReload=false;
+        scope.localStorageHookFailed=false;
+        scope.localStorage={
+            getItem:key=>key==='video-quality'?value:null,
+            setItem:(key,v)=>{if(key==='video-quality'){writes.push(v);value=v;}}
+        };
+        core.state.quality={group:kind==='codec-avc'?'360p30':'1080p60'};
+        player.isAutoQualityMode=()=>choice==='auto'||kind==='early'&&choice===null;
+        player.play=()=>{};
+        state.setSrc=()=>seen.push(value);
+        scope.getPlayerAndState=()=>({player,state});
+        scope.doTwitchPlayerTask(kind);
+        assert.deepEqual(seen,[original],kind+' '+choice);
+        assert.deepEqual(writes,[]);
     }
 });
 

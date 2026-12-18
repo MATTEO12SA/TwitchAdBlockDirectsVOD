@@ -93,7 +93,10 @@ const MUTANTS = [
     // Not a mutant: tooSoonSinceLastReload only picks a journal line (the end-of-break reload bypasses the cooldown on
     // purpose), so breaking it changes nothing anyone could see. Kept out so that the score stays honest.
     // Live engine, on the page.
-    ['auto-fige', 'la qualité « Auto » est figée après une pub (défaut A23)', [['if (!autoQuality && player?.core?.state?.quality?.group) {', 'if (player?.core?.state?.quality?.group) {']]],
+    ['auto-fige', 'la qualité « Auto » est figée après une pub (défaut A23)', [['if (!autoQuality && player?.core?.state?.quality?.group &&', 'if (player?.core?.state?.quality?.group &&']], ['tests/stability.test.cjs']],
+    ['qualite-provisoire', 'la qualité du secours est enregistrée pendant le retour au direct', [["reloadKind !== 'codec-avc' && reloadKind !== 'codec-restore') {", "reloadKind !== 'codec-avc') {"]], ['tests/stability.test.cjs']],
+    ['variante-double', 'la variante 1440p temporaire subsiste au passage en AVC', [['if (enhanced.has(i)) return false;', 'if (enhanced.has(i)) return true;']], ['tests/stability.test.cjs']],
+    ['groupe-partage', 'un groupe vidéo partagé disparaît au passage en AVC', [['|| videoGroups.has(group);', ';']], ['tests/stability.test.cjs']],
     ['copie-reglages-perimee', 'un réglage effacé se lit encore avec son ancienne valeur', [['                    cachedValues.set(key, null);', '                    void key;']]],
     ['son-coupe-oublie', 'le son coupé par la personne revient après un rechargement', [['if (playerVideo && playerVideo.muted && !userIntendedMute && !playerBufferState.userMuteIntent) {', 'if (playerVideo && playerVideo.muted) {']]],
     ['pause-ignoree', 'une pause faite par la personne est relancée par le script', [['            if (playerBufferState.userPauseIntent) {\n                if (!playerBufferState.loggedPauseIntent) {', '            if (false) {\n                if (!playerBufferState.loggedPauseIntent) {']]],
@@ -321,6 +324,7 @@ const groups = {
         'clic-reserve-rapide','clic-reserve-borne','clic-image-recente','retour-proche','horloge-fixe','horloge-coupure',
         'secours-lecteur-termine','secours-ancien-worker','secours-pause-manuelle',
         'page-apres-mobile','page-sans-pub-mobile',
+        'auto-fige','qualite-provisoire','variante-double','groupe-partage',
         'depart-segment-incomplet','depart-segment-coupe',
         'mobile-avc-tardif','avc-deja-verifie','avc-entame','page-retour-tardif','page-retour-ancien',
         'mobile-360-apres-pub','retour-natif-interrompu',

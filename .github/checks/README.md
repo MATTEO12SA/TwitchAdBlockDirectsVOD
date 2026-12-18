@@ -6,10 +6,10 @@ Depuis ce dossier, avec Node 22 ou plus récent. Les tests travaillent sur des d
 
 | Commande | Utilisation |
 |---|---|
-| `npm run test:quick` | Après une modification. Syntaxe, tests Node et 172 défauts volontaires. La durée varie avec la charge de la machine. |
+| `npm run test:quick` | Après une modification. Syntaxe, tests Node et 176 défauts volontaires. La durée varie avec la charge de la machine. |
 | `npm run test:browser` | Avant publication, en complément. Lecteur, réseau et moteur dans un navigateur. Environ 4 à 5 min sur la machine de test. |
 | `npm run test:mutants` | Échantillon seul. Vérifie que chaque défaut provoque deux fois l’échec d’au moins un même test nommé. |
-| `npm run test:mutants:full` | Audit ponctuel des 269 défauts, navigateur inclus. Peut prendre plusieurs heures. |
+| `npm run test:mutants:full` | Audit ponctuel des 272 défauts, navigateur inclus. Peut prendre plusieurs heures. |
 
 Le lancement manuel sur GitHub utilise aussi l’échantillon. Les contrôles automatiques sur `main` et les demandes de fusion gardent la syntaxe, les tests Node et le navigateur.
 
@@ -32,7 +32,7 @@ Sous Windows, les tests cherchent aussi Edge et Chrome. Les variables `VAFT_TEST
 - Pour reproduire la panne de reprise, lancer `node --test tests/page-player-recovery.cjs tests/held-break.cjs`. Le secours mobile fonctionne d’abord, puis passe en pub. Dans un cas le lecteur arrête ses demandes, dans l’autre il continue. On vérifie respectivement une seule relance après confirmation du direct et une reprise sans rechargement.
 - Depuis la 40, le faux Twitch sert aussi une VOD comme Twitch la sert à un compte connecté : une liste `/v1/vod/` qui avance comme un direct, avec la pub incrustée (forme relevée le 15 décembre). La pub doit être retirée, les vrais numéros gardés et le lecteur jamais rechargé. Quatre défauts volontaires vérifient ce test.
 - Les tests navigateur couvrent notamment les requêtes natives, la continuité des segments et la qualité pendant les coupures. Leur nombre varie selon les navigateurs disponibles.
-- La passe rapide vérifie la détection de 172 défauts et la syntaxe des 269 transformations. Seul l’audit complet mesure la détection des 269 défauts.
+- La passe rapide vérifie la détection de 176 défauts et la syntaxe des 272 transformations. Seul l’audit complet mesure la détection des 272 défauts.
 - La première passe exécute le fichier cible en entier. Pour confirmer un défaut de stabilité, un nouveau processus relance les tests qui ont échoué. Au moins un même test nommé doit échouer deux fois. Une sélection vide ou interrompue invalide le résultat.
 - Dans `stability.test.cjs`, la 40 vérifie les annonces de segments après une coupure, la reprise entre deux qualités, les deux sens de changement de numérotation et le démarrage sur une pub avec des secours dont les dates concordent ou divergent. Une horloge simulée vérifie aussi le nombre de lectures quand une heure de fin de pub périmée reste annoncée.
 - Le groupe A35 exerce la reprise devant un trou, la pause volontaire, le retour de la vidéo après la fin de la coupure et le rechargement si le tampon reste vide. Pour le rejouer seul avec le navigateur configuré, utiliser `node --test --test-name-pattern=A35 tests/page-player.cjs`. Vérifier que les onze cas sont exécutés, dont la reprise spontanée pendant l’attente : retard de 9 ou 20 s, illisible (absent, nul, erreur, illisible au moment de décider) et pause.

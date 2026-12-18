@@ -922,97 +922,43 @@
                                         streamInfo.MayShowAds = !streamInfo.ViewerAdFree && (tokenInfo.hide_ads === false || tokenInfo.show_ads === true);
                                     } catch {}
                                     const lines = encodingsM3u8.split(/\r?\n/).map(line => line.trimEnd());
+                                    const enhanced = new Set(), videoGroups = new Set(), removedGroups = new Set();
+                                    let hasAvc = false;
                                     for (let i = 0; i < lines.length - 1; i++) {
-                                        if (lines[i].startsWith('#EXT-X-STREAM-INF') && lines[i + 1].includes('.m3u8')) {
-                                            const attributes = parseAttributes(lines[i]);
-                                            const resolution = attributes['RESOLUTION'];
-                                            if (resolution) {
-                                                const resolutionInfo = {
-                                                    Resolution: resolution,
-                                                    FrameRate: attributes['FRAME-RATE'],
-                                                    // || '' like the three below: CODECS is optional on a STREAM-INF line,
-                                                    // and this entry is pushed whenever RESOLUTION is present. Leaving it
-                                                    // undefined is what let a direct .startsWith() reader throw and hang the
-                                                    // master-playlist fetch. Keep every field in this object string-valued.
-                                                    Codecs: attributes['CODECS'] || '',
-                                                    // AUDIO/VIDEO/SUBTITLES groups are copied onto the rewritten STREAM-INF
-                                                    // line during HEVC→AVC fallback so the variant references matching media
-                                                    // groups (mirrors TTV-AB v6.7.5 parser fix). Without these, the rewritten
-                                                    // line keeps the original HEVC variant's group ids, which point at audio
-                                                    // tracks the AVC backup may not carry — black screen / audio desync.
-                                                    Audio: attributes['AUDIO'] || '',
-                                                    Video: attributes['VIDEO'] || '',
-                                                    Subtitles: attributes['SUBTITLES'] || '',
-                                                    Url: lines[i + 1]
-                                                };
-                                                streamInfo.Urls[lines[i + 1]] = resolutionInfo;
-                                                streamInfo.ResolutionList.push(resolutionInfo);
+                                        if (!lines[i].startsWith('#EXT-X-STREAM-INF:') || !lines[i + 1].includes('.m3u8')) continue;
+                                        const attributes = parseAttributes(lines[i]), url = lines[i + 1];
+                                        const resolution = attributes.RESOLUTION, codecs = attributes.CODECS || '';
+                                        const family = videoCodecFamily(codecs);
+                                        const omit = resolution && (family === 'hevc' || family === 'av1');
+                                        if (attributes.VIDEO) (omit ? removedGroups : videoGroups).add(attributes.VIDEO);
+                                        if (resolution) {
+                                            const info = { Resolution: resolution, FrameRate: attributes['FRAME-RATE'], Codecs: codecs, Url: url };
+                                            streamInfo.Urls[url] = info;
+                                            streamInfo.ResolutionList.push(info);
+                                            if (family === 'avc') hasAvc = true;
+                                            if (omit) {
+                                                enhanced.add(i);
+                                                enhanced.add(i + 1);
                                             }
-                                            StreamInfosByUrl[lines[i + 1]] = streamInfo;
                                         }
+                                        StreamInfosByUrl[url] = streamInfo;
                                     }
                                     if (streamInfo.ResolutionList.length === 0) {
                                         vaftLog('[AD DEBUG] No resolutions parsed from encodings m3u8 — Twitch may have changed the format');
                                     }
-                                    // Codec-safe swap-target pool = AVC (H.264) only. Mirrors TTV-AB v12.0.9 /
-                                    // parser.ts _isEnhancedCodecString: AV1 ('av0*') is an "enhanced" codec that can go
-                                    // BLACK for the whole ad break on some browsers/hardware (GosuDRM/TTV-AB #47), exactly
-                                    // like HEVC — so AV1 must NOT be a swap target. If a stream has no AVC at all
-                                    // (enhanced-only), this list is empty and the swap below simply doesn't fire — we leave
-                                    // the stream untouched, matching TTV-AB's all-enhanced short-circuit.
-                                    const decodableResolutionList = streamInfo.ResolutionList.filter((element) => videoCodecFamily(element.Codecs) === 'avc');
-                                    // Fire when ANY enhanced variant (HEVC or AV1) is present and we have a decodable (AVC)
-                                    // target. Adding av0 here fixes native-AV1 streams that previously never triggered a
-                                    // swap and played AV1 straight into the ad-break black screen.
-                                    if (decodableResolutionList.length > 0 && streamInfo.ResolutionList.some((element) => { const f = videoCodecFamily(element.Codecs); return f === 'hevc' || f === 'av1'; })) {
-                                        // Replace OR append a STREAM-INF attribute (replace if present, append after a comma if absent).
-                                        // Used below to copy AUDIO/VIDEO/SUBTITLES groups from the closest non-HEVC variant onto the
-                                        // rewritten HEVC line, matching TTV-AB v6.7.5's parser fix.
-                                        const replaceOrAppendStreamInfAttr = (line, key, value) => {
-                                            if (typeof value !== 'string' || !value) return line;
-                                            const escaped = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-                                            const next = key + '="' + escaped + '"';
-                                            const pattern = new RegExp('(^|,)' + key + '=("[^"]*"|[^,]*)');
-                                            return pattern.test(line) ? line.replace(pattern, '$1' + next) : line + ',' + next;
-                                        };
-                                        if (decodableResolutionList.length > 0) {
-                                            for (let i = 0; i < lines.length - 1; i++) {
-                                                if (lines[i].startsWith('#EXT-X-STREAM-INF')) {
-                                                    const resSettings = parseAttributes(lines[i].substring(lines[i].indexOf(':') + 1));
-                                                    const codecsKey = 'CODECS';
-                                                    const lineFamily = videoCodecFamily(resSettings[codecsKey]);
-                                                    // MATTEO12SA: RESOLUTION is optional; without it the line is kept as is instead of
-                                                    // throwing and failing the whole master playlist (xBandaku 68.5.30).
-                                                    if ((lineFamily === 'hevc' || lineFamily === 'av1') && typeof resSettings['RESOLUTION'] === 'string') {
-                                                        const oldResolution = resSettings['RESOLUTION'];
-                                                        const [targetWidth, targetHeight] = oldResolution.split('x').map(Number);
-                                                        const targetArea = targetWidth * targetHeight;
-                                                        let newResolutionInfo = null;
-                                                        let closestDiff = Infinity;
-                                                        for (let j = 0; j < decodableResolutionList.length; j++) {
-                                                            const candidate = decodableResolutionList[j];
-                                                            const [streamWidth, streamHeight] = candidate.Resolution.split('x').map(Number);
-                                                            const diff = Math.abs((streamWidth * streamHeight) - targetArea);
-                                                            if (diff < closestDiff) {
-                                                                closestDiff = diff;
-                                                                newResolutionInfo = candidate;
-                                                            }
-                                                        }
-                                                        if (!newResolutionInfo) continue;
-                                                        vaftLog('ModifiedM3U8 swap ' + resSettings[codecsKey] + ' to ' + newResolutionInfo.Codecs + ' oldRes:' + oldResolution + ' newRes:' + newResolutionInfo.Resolution);
-                                                        lines[i] = lines[i].replace(/CODECS="[^"]+"/, `CODECS="${newResolutionInfo.Codecs}"`);
-                                                        // Copy media-group attributes from the closest non-HEVC variant so the
-                                                        // rewritten line references audio/video/subtitle tracks the AVC backup
-                                                        // actually carries. TTV-AB v6.7.5 parser fix.
-                                                        lines[i] = replaceOrAppendStreamInfAttr(lines[i], 'AUDIO', newResolutionInfo.Audio);
-                                                        lines[i] = replaceOrAppendStreamInfAttr(lines[i], 'VIDEO', newResolutionInfo.Video);
-                                                        lines[i] = replaceOrAppendStreamInfAttr(lines[i], 'SUBTITLES', newResolutionInfo.Subtitles);
-                                                        lines[i + 1] = newResolutionInfo.Url + ' '.repeat(i + 1);// The stream doesn't load unless each url line is unique
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        streamInfo.ModifiedM3U8 = lines.join('\n');
+                                    // During a codec fallback keep the actual AVC renditions. Giving the same 1080p
+                                    // URL a second 1440p identity can make IVS initialise the same video twice.
+                                    // Keep shared groups, audio and subtitles. The original master is never edited.
+                                    if (hasAvc && enhanced.size) {
+                                        streamInfo.ModifiedM3U8 = lines.filter((line, i) => {
+                                            if (enhanced.has(i)) return false;
+                                            if (!removedGroups.size || !line.startsWith('#EXT-X-MEDIA:')) return true;
+                                            // A malformed optional label must not break the original master.
+                                            try {
+                                                const media = parseAttributes(line), group = media['GROUP-ID'];
+                                                return media.TYPE !== 'VIDEO' || !removedGroups.has(group) || videoGroups.has(group);
+                                            } catch { return true; }
+                                        }).join('\n');
                                     }
                                 }
                                 streamInfo.LastSeenAt = Date.now();
@@ -5059,7 +5005,10 @@
                 // picture and sound for 0.3 s (1 s in a hidden tab).
                 let autoQuality = false;
                 try { autoQuality = player.isAutoQualityMode?.() === true || player.core?.state?.autoQualityMode === true; } catch {}
-                if (!autoQuality && player?.core?.state?.quality?.group) {
+                // The current group can be a temporary 360p or 1080p rendition. A tab closed before the
+                // restore timer fires must never leave it in place of the viewer's saved choice.
+                if (!autoQuality && player?.core?.state?.quality?.group && currentQualityLS === null &&
+                    reloadKind !== 'codec-avc' && reloadKind !== 'codec-restore') {
                     localStorage.setItem(lsKeyQuality, JSON.stringify({default:player.core.state.quality.group}));
                 }
             } catch {}

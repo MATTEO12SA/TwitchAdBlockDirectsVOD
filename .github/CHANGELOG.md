@@ -2,6 +2,8 @@
 
 ## 40.0.21 — 18 décembre 2026
 
+Lors du passage temporaire en AVC, le lecteur reçoit les qualités disponibles. Une même vidéo en 1080p pouvait aussi être annoncée en 1440p et se charger deux fois. Le script préserve le choix enregistré même si l’onglet se ferme pendant le changement de format.
+
 Quand on clique sur une chaîne en direct dans les suggestions de la barre de recherche, le script prépare aussi le secours mobile dès le clic. Le simple survol ne déclenche rien.
 
 Lors d’une pub au démarrage, le lecteur peut demander une vidéo encore en cours d’encodage. Si le secours mobile le permet, le script lui propose un segment déjà complet. La liste suivante revient au rythme normal du direct.

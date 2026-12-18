@@ -471,13 +471,19 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         });
 
         await t.test('39.1: codec reloads on the page, then an old timer must not unmute the next channel', async () => {
-            const fake = await openPlayer(browser);
+            const original = '{"default":"1440p60"}';
+            const fake = await openPlayer(browser, { storage: { 'video-quality': original } });
             try {
+                await drive(fake, { auto: false, group: '360p30' });
                 await fake.postAsEngine({ key: 'ReloadPlayer', kind: 'codec-avc' });
                 await until(fake, 'move to AVC', p => p.setSrc.length === 1);
+                // A tab may close before the restore timer. Check the real storage as well as the page hook.
+                assert.deepEqual(await savedQuality(fake), { read: original, stored: original });
                 await fake.pause(600);
+                await drive(fake, { group: '1080p60' });
                 await fake.postAsEngine({ key: 'ReloadPlayer', kind: 'codec-restore' });
                 const after = await until(fake, 'restore source format', p => p.setSrc.length === 2);
+                assert.deepEqual(await savedQuality(fake), { read: original, stored: original });
                 assert.deepEqual(after.setSrc, [{ isNewMediaPlayerInstance: false, refreshAccessToken: false },
                     { isNewMediaPlayerInstance: true, refreshAccessToken: true }]);
                 await fake.page.evaluate(() => {
@@ -488,6 +494,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 await fake.pause(5750);
                 assert.equal((await player(fake)).muted, true);
                 assert.equal(await fake.page.evaluate(() => localStorage.getItem('volume')), '0.12');
+                assert.deepEqual(await savedQuality(fake), { read: original, stored: original });
                 await fake.expectLine(/Rechargement du lecteur .*passage en AVC/);
                 assert.deepEqual(fake.pageErrors, []);
             } finally { await fake.close(); }
