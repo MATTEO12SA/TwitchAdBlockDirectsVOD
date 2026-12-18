@@ -35,6 +35,98 @@ function engine() {
     return { scope, stream, lane: scope.tableLane(stream, media) };
 }
 
+function openingHints(size = 14) {
+    const {scope,stream,lane}=engine(),now=scope.Date.now(),n=39+size;
+    Object.assign(lane,{coldStart:true,breakActive:true,backup:{playerType:'mobile_feed'},offset:1,mainK:1,discSeq:0});
+    stream.AdBreakStartedAt=now-420;
+    scope.tableReach(lane,n);
+    const hint=i=>'#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/'+i+'.ts\n';
+    const original=playlist(40,size)+hint(n+1)+hint(n+2);
+    scope.tableAbsorb(lane,scope.tableParse(original),'backup','mobile');
+    return {scope,stream,lane,now,n,original,read:()=>scope.tableServe(stream,lane,scope.Date.now(),false)};
+}
+
+test('the first mobile pre-roll starts on a complete segment and restores both live hints on the next read',()=>{
+    for (const size of [5,14]) {
+        const {scope,lane,n,original,read}=openingHints(size);
+        const first=read(),start=scope.tableParse(first.text);
+        assert.equal(first.hi,n-1);
+        assert.equal(lane.servedTo,n-1);
+        assert.equal(start.mediaSequence,41);
+        assert.equal(first.used.newBackup,size-1);
+        assert.equal(start.segments,size-1);
+        assert.equal(start.hasAds,false);
+        const hints=Array.from(start.items.filter(it=>it.hint),it=>it.url);
+        assert.deepEqual(hints,[n,n+1].map(i=>'https://fixture.invalid/'+i+'.ts'));
+        assert.equal(lane.hintPick.get(n),'backup');
+        scope.advance(550);
+        const next=read();
+        assert.equal(next.lo,first.lo);
+        assert.equal(next.hi,n);
+        assert.equal(next.used.newBackup,1);
+        assert.equal((next.text.match(/#EXT-X-TWITCH-PREFETCH:/g)||[]).length,2);
+        assert.ok(next.text.endsWith(original.slice(original.indexOf('https://fixture.invalid/'+n+'.ts'))));
+        assert.equal(read().used.newBackup,0);
+    }
+});
+
+test('the startup hint never replaces another source, a cut, an archive or a normal live edge',()=>{
+    for (const mode of ['short','normal','mid','late','future','archive','modified','other','end','cut','init',
+        'missing','new-backup','different','main','mixed','hinted','returned','duration','previous']) {
+        const size=mode==='short'?4:14;
+        const {lane,stream,n,read}=openingHints(size);
+        const last=lane.rows.get(n).backup;
+        if(mode==='normal')lane.coldStart=false;
+        if(mode==='mid')stream.IsMidroll=true;
+        if(mode==='late')stream.AdBreakStartedAt-=3580;
+        if(mode==='future')stream.AdBreakStartedAt+=421;
+        if(mode==='archive')stream.ArchiveServed=true;
+        if(mode==='modified')stream.IsUsingModifiedM3U8=true;
+        if(mode==='other')lane.backup.playerType='site';
+        if(mode==='end')lane.mainEnded=n;
+        if(mode==='cut')last.cut=true;
+        if(mode==='init')last.map='URI="init.mp4"';
+        if(mode==='missing')lane.hints.delete(n+2);
+        if(mode==='new-backup')lane.hints.get(n+2).backup.tag='other';
+        if(mode==='different')lane.hints.get(n+1).backup.tag='other';
+        if(mode==='main')lane.hints.get(n+1).main={...last,tag:'main'};
+        if(mode==='mixed')lane.rows.get(n-2).main={...last,tag:'main'};
+        if(mode==='hinted')lane.hints.set(n,{backup:last});
+        if(mode==='returned')lane.breakActive=false;
+        if(mode==='duration')last.dur=2.2;
+        if(mode==='previous')lane.hintPick.set(n-1,'backup');
+        assert.equal(read().hi,n,mode);
+    }
+});
+
+test('a change of quality cannot silently rewrite the first mobile segment already announced',()=>{
+    const {lane,n,read}=openingHints();
+    read();
+    const row=lane.rows.get(n),url=row.backup.url;
+    row.backup={...row.backup,tag:'another',url:'https://fixture.invalid/new.ts'};
+    row.main={...row.backup,tag:'main',url:'https://fixture.invalid/page.ts'};
+    const second=read();
+    assert.ok(second.text.includes('\n'+url+'\n'));
+    assert.doesNotMatch(second.text,/\/(new|page)\.ts/);
+    assert.equal(second.used.newBackup,1);
+});
+
+test('a real pre-roll shape yields a complete first prefetch without a second mobile request',async()=>{
+    const {scope,stream,ad}=fastOpening();
+    const requests=[];
+    const list=playlist(40,14)+'#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/54.ts\n'+
+        '#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/55.ts\n';
+    const result=await scope.processPlaylist(media,ad,async url=>{
+        requests.push(url);
+        return new Response(url==='mobile_feed'?list:ad);
+    });
+    assert.doesNotMatch(result,/ad\.ts|Amazon/);
+    assert.equal(requests.filter(u=>u==='mobile_feed').length,1);
+    assert.match(result,/#EXT-X-TWITCH-PREFETCH:https:\/\/fixture\.invalid\/53\.ts\n/);
+    assert.equal(scope.messages.find(m=>m.key==='OpeningVideoReady')?.backup,13);
+    assert.equal(stream.TableBackupNumbers,13);
+});
+
 test('the first live number and Twitch elapsed time agree even with variable segment lengths', async () => {
     const {scope,stream}=engine();
     stream.TableActive=true;

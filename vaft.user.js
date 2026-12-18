@@ -1848,6 +1848,25 @@
             lane.offset = lane.mainK ?? streamInfo.TableOffset ?? (lane.mainMs !== null ? lane.mainMs - lo : 0);
         }
         if (streamInfo.TableOffset == null) streamInfo.TableOffset = lane.offset;
+        // The player can start on the first PREFETCH while Twitch is still encoding it.
+        // On a cold mobile pre-roll, give it one complete segment in that slot. Its number,
+        // URL and source stay fixed. The next playlist advertises the normal live edge.
+        if (firstPicture && lane.breakActive && !streamInfo.IsMidroll && !streamInfo.ArchiveServed &&
+            !streamInfo.IsUsingModifiedM3U8 && now >= streamInfo.AdBreakStartedAt && now - streamInfo.AdBreakStartedAt < 4000 &&
+            lane.backup?.playerType === 'mobile_feed' && lane.mainEnded === null && hi - lo >= 4 &&
+            !lane.hintPick.size && !lane.hints.has(hi) && !lane.cuts.has(hi)) {
+            const ready = rows.get(hi)?.backup, next = lane.hints.get(hi + 1), last = lane.hints.get(hi + 2);
+            if (ready?.tag && ready.dur >= 1 && ready.dur <= 2.1 && !ready.cut && ready.url.startsWith('https://') &&
+                !next?.main && !last?.main && next?.backup?.tag === ready.tag && last?.backup?.tag === ready.tag &&
+                rows.get(hi - 1)?.backup?.map === ready.map && next.backup.map === ready.map && last.backup.map === ready.map) {
+                let n = lo;
+                while (n <= hi && sourceOf(n) === 'backup' && rows.get(n)?.backup?.tag === ready.tag) n++;
+                if (n > hi) {
+                    lane.hints.set(hi, {backup:ready});
+                    hi--;
+                }
+            }
+        }
         let maxDur = 0;
         for (let n = lo; n <= hi; n++) maxDur = Math.max(maxDur, durOf(n));
         const ms = lo + lane.offset;
