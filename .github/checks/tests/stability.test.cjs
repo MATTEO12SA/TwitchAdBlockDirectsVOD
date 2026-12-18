@@ -4646,6 +4646,58 @@ test('a verified archive on an empty enhanced opening goes only to the matching 
     }
 });
 
+test('a cold enhanced player can use the page HD rendition after an empty round without waiting for it',async()=>{
+    for(const mode of ['video','tail','av1','mobile','no-mobile','ad','ended','stale','error','invalid','wrong-codec',
+        'missing','orphan','changed','superseded','sent','new-break','new-player','retired']){
+        const {scope,stream,lane,small,ad}=fastOpening();
+        const hd='https://video-weaver.test.ttvnw.net/hd.m3u8';
+        Object.assign(stream.Urls[media],{Url:media,Codecs:mode==='av1'?'av01.0.13M.08':'hev1',Resolution:'2560x1440'});
+        scope.StreamInfosByUrl[small]=stream;
+        if(mode!=='orphan')scope.StreamInfosByUrl[hd]=stream;
+        stream.ResolutionList.push(stream.Urls[hd]={Url:hd,Resolution:'1920x1080',Codecs:mode==='wrong-codec'?'hev1':'avc1.4d',FrameRate:60});
+        stream.ModifiedM3U8='#EXTM3U\n'+variant('640x360',30,small)+(mode==='missing'?'':variant('1920x1080',60,hd));
+        let send,hdReads=0;
+        const fetch=async u=>{
+            if(u===hd){hdReads++;return new Promise(resolve=>{send=resolve;});}
+            if(u==='mobile_feed'){
+                if(mode==='mobile')return new Response(playlist(100,14));
+                if(mode==='no-mobile')return new Response('',{status:503});
+            }
+            return new Response(ad);
+        };
+        const first=scope.processPlaylist(media,ad,fetch);
+        await new Promise(setImmediate);
+        const switches=()=>scope.messages.filter(m=>m.kind==='codec-avc').length;
+        if(['mobile','no-mobile','wrong-codec','missing','orphan'].includes(mode)){
+            assert.equal(hdReads,0,mode);
+            assert.equal(switches(),Number(mode==='mobile'),mode);
+            continue;
+        }
+        assert.equal(hdReads,1,mode);
+        assert.equal(lane.backupRounds,1,mode);
+        assert.equal(switches(),0,mode);
+        if(mode==='retired')scope.retireStream(stream);
+        if(mode==='changed')stream.ModifiedM3U8+='#changed\n';
+        if(mode==='new-break')stream.AdBreakStartedAt++;
+        if(mode==='new-player')scope.StreamInfos.test={};
+        if(mode==='superseded')scope.StreamInfosByUrl[hd]={};
+        if(mode==='sent')stream.OpeningVideoSent=true;
+        const tail=ad+'#EXT-X-TWITCH-LIVE-SEQUENCE:101\n#EXTINF:2,live\nhttps://fixture.invalid/101.ts\n';
+        const body=({ad,tail,ended:playlist(100)+'#EXT-X-ENDLIST\n',stale:playlist(100)+adTag+commercial,invalid:'oops'})[mode]||playlist(100);
+        send(new Response(body,{status:mode==='error'?503:200}));
+        await new Promise(setImmediate);
+        const ok=['video','tail','av1'].includes(mode);
+        assert.equal(switches(),Number(ok),mode);
+        assert.doesNotMatch(await first,/Amazon|\.ts/,mode);
+        if(ok){
+            const result=await scope.processPlaylist(hd,body,fetch);
+            assert.match(result,/fixture\.invalid\/10\d\.ts/,mode);
+            assert.doesNotMatch(result,/Amazon|ad\.ts/,mode);
+            assert.equal(switches(),1);
+        }
+    }
+});
+
 test('when every live source advertises, the enhanced player reloads once, reads AVC and returns to live',async()=>{
     for(const mode of ['video','denied','different','offline','mobile','late-mobile','retired']){
         const {scope,stream,lane,get,queries,fetched}=archiveFixture(mode);
@@ -4814,6 +4866,37 @@ test('a failed archive exposes a short diagnostic only, never raw errors, addres
         assert.equal(messages.length,1,mode);
         assert.equal(messages[0].archive,reason,mode);
         assert.doesNotMatch(JSON.stringify(messages),/https|token|signature|m3u8/i);
+    }
+});
+
+test('archive HTTP denials stop at once, stale or temporary failures keep their bounded retry',async()=>{
+    for(const level of ['master','media'])for(const status of [401,403,404,429,503]){
+        const {scope,stream,lane,get,timers}=archiveFixture();
+        let hits=0;
+        const fetch=async u=>{
+            if(u.includes('/vod/')!==(level==='master'))return get(u);
+            hits++;
+            return new Response('private response body',{status});
+        };
+        scope.prepareOpeningArchive(stream,lane,fetch);
+        await new Promise(setImmediate);
+        const retry=level==='media'&&status===503;
+        assert.equal(timers.size,Number(retry),level+' '+status);
+        for(let i=0;i<2&&timers.size;i++){
+            const [fn,ms]=timers.entries().next().value;
+            timers.delete(fn);
+            assert.equal(ms,1200);
+            scope.advance(ms);
+            fn();
+            await new Promise(setImmediate);
+        }
+        assert.equal(hits,retry?3:1);
+        assert.equal(timers.size,0);
+        const messages=scope.messages.filter(x=>x.key==='OpeningVideoPending');
+        assert.equal(messages.length,1);
+        assert.equal(messages[0].archive,[401,403].includes(status)?'access':'network',level+' '+status);
+        assert.doesNotMatch(JSON.stringify(messages),/private|https|token|signature|m3u8/i);
+        assert.equal(scope.openingArchiveWindow(stream,lane,scope.Date.now()),null);
     }
 });
 

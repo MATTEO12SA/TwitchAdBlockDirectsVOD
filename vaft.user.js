@@ -2658,6 +2658,12 @@
         const waiting = () => current() && lane.breakActive && lane.coldStart && lane.top === null &&
             lane.servedTo === null && lane.rawServedTo === null && !streamInfo.OpeningVideoSent &&
             !streamInfo.ArchiveServed && !streamInfo.IsUsingModifiedM3U8 && !tableOpeningObsolete(streamInfo, lane);
+        const switchOnPageVideo = body => {
+            const p = tableParse(body);
+            return p.ok && !p.ended && !p.unnumberedLive && p.lastLive && (!tableBackupHasAd(p) || p.liveAfterAds > 0) &&
+                (!p.sessionNumbers || tableAlignByDate(lane, p, true)) &&
+                tableMoveToAvc(streamInfo, lane, 'page live after pre-roll', true);
+        };
         lane.backupPolling = true;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
         let roundStarted = Date.now(), idleMobile = null;
@@ -2696,10 +2702,7 @@
                             page.checked = now;
                             const r = await tableReadBackup(streamInfo, realFetch, page.url, Math.min(700, remaining)).catch(() => null);
                             if (r?.status !== 200 || !waiting() || lane.pageReturn !== page || streamInfo.AdBreakStartedAt !== started) continue;
-                            const p = tableParse(r.body);
-                            if (p.ok && !p.ended && !p.unnumberedLive && p.lastLive && (!tableBackupHasAd(p) || p.liveAfterAds > 0) &&
-                                (!p.sessionNumbers || tableAlignByDate(lane, p, true)) &&
-                                tableMoveToAvc(streamInfo, lane, 'page live after pre-roll', true)) {
+                            if (switchOnPageVideo(r.body)) {
                                 lane.finishOpening?.();
                                 break;
                             }
@@ -2773,6 +2776,22 @@
                     streamInfo.AllBackupsAdLaden = adSeen;
                     lane.roundFoundNothing = true;
                     if (canSwitch && coldCodec && lane.mobileAd && !lane.backupRounds && waiting()) {
+                        // MATTEO12SA 40.0.21: the player asked for HEVC/AV1 and the quick check
+                        // covered only 360p. Check the page's own higher AVC list once, without
+                        // delaying the next round or feeding AVC to the old decoder.
+                        const master = streamInfo.ModifiedM3U8, source = streamInfo.Urls[lane.url];
+                        const started = streamInfo.AdBreakStartedAt;
+                        const target = !streamInfo.IsMidroll && !SimulatedAdsDepth && ['hevc','av1'].includes(videoCodecFamily(source?.Codecs)) &&
+                            tablePickVariant(master, {...source, Codecs:'avc1'}, 360)?.url;
+                        const matches = () => streamInfo.IsShowingAd && StreamInfos[streamInfo.ChannelName] === streamInfo &&
+                            StreamInfosByUrl[lane.url] === streamInfo && StreamInfosByUrl[target] === streamInfo &&
+                            streamInfo.ModifiedM3U8 === master && streamInfo.AdBreakStartedAt === started &&
+                            videoCodecFamily(streamInfo.Urls[target]?.Codecs) === 'avc';
+                        if (/^https:\/\/[\w.-]+\.ttvnw\.net\//.test(target) && matches()) {
+                            tableReadBackup(streamInfo, realFetch, target, 900).then(r => {
+                                if (r.status === 200 && waiting() && matches() && switchOnPageVideo(r.body)) lane.finishOpening?.();
+                            }).catch(() => {});
+                        }
                         prepareOpeningArchive(streamInfo, lane, realFetch);
                     }
                     // tableMoveToAvc also returns true to forbid blanks on an enhanced-only player.
@@ -3109,6 +3128,14 @@
         }
         d.busy = true;
         clearTimeout(d.timer);
+        // MATTEO12SA 40.0.21: do not confuse an HTTP refusal with stale HLS.
+        // Never retry a denied or throttled list in this opening.
+        const playlistBody = ({status, body}) => {
+            if (status === 200) return body;
+            if (status === 401 || status === 403) throw Error('access');
+            if (status >= 400 && status < 500 && status !== 408) throw Error('http');
+            throw Error('network');
+        };
         const load = async () => {
             if (!d.variant) {
                 const info = await stream.OpeningArchiveInfo;
@@ -3135,14 +3162,14 @@
                 })();
                 const response = await stream.OpeningArchiveMaster;
                 if (!current()) return;
-                const variant = response.status === 200 && tablePickVariant(response.body, want, 0);
+                const variant = tablePickVariant(playlistBody(response), want, 0);
                 if (!variant || !/^https:\/\/[\w.-]+\.(?:cloudfront\.net|ttvnw\.net)\/[^?#\\]+\.m3u8$/.test(variant.url)) throw Error('format');
                 d.variant = variant;
             }
             const result = await fetchPlaylistWithin(realFetch, d.variant.url, 2000);
             if (!current()) return;
             const now = Date.now();
-            const list = result.status === 200 && archiveTail(result.body, d.start, now);
+            const list = archiveTail(playlistBody(result), d.start, now);
             if (!list || (d.queue.length && d.map !== list.map)) throw Error('segments');
             d.map = list.map;
             d.target = list.target;
@@ -3172,7 +3199,7 @@
             if (!current()) return;
             // A CDN can still be serving an old snapshot on the first read.
             // Retry the same public list only, never a denied permission.
-            if (!enhanced && d.variant && error?.message !== 'gap' && d.retries++ < 2) {
+            if (!enhanced && d.variant && !['access','http','gap'].includes(error?.message) && d.retries++ < 2) {
                 d.next = Date.now() + 1200;
                 d.timer = setTimeout(() => { if (current()) prepareOpeningArchive(stream, lane, realFetch); }, 1200);
                 return;

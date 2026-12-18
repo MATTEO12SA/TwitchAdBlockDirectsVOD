@@ -16,6 +16,9 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['page-avc-hd-absente','la piste HD de la page reste ignorée après un tour vide', [['tablePickVariant(master, {...source, Codecs:\'avc1\'}, 360)?.url','false']], ['tests/stability.test.cjs']],
+    ['page-avc-hd-perimee','la réponse HD tardive relance une autre visite', [['waiting() && matches() && switchOnPageVideo(r.body)','waiting() && switchOnPageVideo(r.body)']], ['tests/stability.test.cjs']],
+    ['archive-refusee','une liste interdite est redemandée', [["!['access','http','gap'].includes(error?.message)","error?.message !== 'gap'"]], ['tests/stability.test.cjs']],
     ['mobile-avc-tardif','le mobile compatible attend les autres sessions', [['!variant && index === 0 && mobileAvc', 'false && mobileAvc']], ['tests/stability.test.cjs']],
     ['page-apres-mobile','la dernière réponse du direct arrive après les huit vérifications', [['lane.pageChecks > 0 && lane.pageChecks < 9','false']], ['tests/stability.test.cjs']],
     ['page-sans-pub-mobile','la recherche est prolongée sans preuve de pub sur le mobile', [['!regular && lane.roundFoundNothing && streamInfo.BackupSessionAdSince.mobile_feed', '!regular && lane.roundFoundNothing']], ['tests/stability.test.cjs']],
@@ -337,6 +340,7 @@ const groups = {
         'secours-lecteur-termine','secours-ancien-worker','secours-pause-manuelle',
         'page-apres-mobile','page-sans-pub-mobile','page-fin-prematuree','page-autre-coupure',
         'page-derniere-seconde','archive-avc-absente','archive-avc-ancienne','archive-avc-autre',
+        'page-avc-hd-absente','page-avc-hd-perimee','archive-refusee',
         'auto-fige','qualite-provisoire','variante-double','groupe-partage',
         'depart-segment-incomplet','depart-segment-coupe',
         'mobile-avc-tardif','avc-deja-verifie','avc-entame','page-retour-tardif','page-retour-ancien',
