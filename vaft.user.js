@@ -2667,20 +2667,29 @@
                     if (remaining > 0) {
                         // The page can leave its pre-roll before every backup. Check just this
                         // existing rendition for up to six seconds, including the first slow round.
-                        // After an empty round with a mobile ad, give a late live segment one
-                        // last chance in an idle slot. Never open a session or delay the next round.
+                        // When the page's estimate is early, the last check can expire while a
+                        // regular read is still in flight. Once the five page retries stop, use
+                        // up to four idle slots on that same URL, only during the first 18 s.
                         // An end time is not evidence that the video is live.
                         const page = lane.pageReturn;
-                        const regular = page && lane.pageChecks < 8 && Date.now() <= page.end + 6000;
-                        const extra = page && !regular && lane.pageChecks > 0 && lane.pageChecks < 9 &&
-                            lane.roundFoundNothing && streamInfo.BackupSessionAdSince.mobile_feed && Date.now() <= page.end + 7200;
-                        const untilPage = (regular || extra) && waiting() ?
-                            Math.max(page.checked + 500, page.end + (extra ? 6250 : lane.pageChecks * 800)) - Date.now() : Infinity;
-                        if (untilPage <= 0 && remaining >= 350) {
-                            lane.pageChecks = extra ? 9 : lane.pageChecks + 1;
-                            page.checked = Date.now();
+                        const now = Date.now(), started = streamInfo.AdBreakStartedAt;
+                        const regular = page && lane.pageChecks < 8 && now <= page.end + 6000;
+                        const empty = page && !regular && lane.roundFoundNothing && streamInfo.BackupSessionAdSince.mobile_feed;
+                        const extra = empty && lane.pageChecks > 0 && lane.pageChecks < 9 && now <= page.end + 7200;
+                        const late = empty && !extra && !idleMobile && lane.pageChecks > 0 && lane.backupRounds > 5 &&
+                            lane.latePageChecks < 4 && started > 0 && now >= started && now - started <= 18000;
+                        let untilPage = Infinity;
+                        if ((regular || extra || late) && waiting()) {
+                            const gap = late && lane.latePageChecks ? 1500 : 500;
+                            const offset = late ? 6600 : extra ? 6250 : lane.pageChecks * 800;
+                            untilPage = Math.max(page.checked + gap, page.end + offset) - now;
+                        }
+                        if (untilPage <= 0 && remaining >= (late ? 550 : 350)) {
+                            if (late) lane.latePageChecks++;
+                            else lane.pageChecks = extra ? 9 : lane.pageChecks + 1;
+                            page.checked = now;
                             const r = await tableReadBackup(streamInfo, realFetch, page.url, Math.min(700, remaining)).catch(() => null);
-                            if (r?.status !== 200 || !waiting() || lane.pageReturn !== page) continue;
+                            if (r?.status !== 200 || !waiting() || lane.pageReturn !== page || streamInfo.AdBreakStartedAt !== started) continue;
                             const p = tableParse(r.body);
                             if (p.ok && !p.ended && !p.unnumberedLive && p.lastLive && (!tableBackupHasAd(p) || p.liveAfterAds > 0) &&
                                 (!p.sessionNumbers || tableAlignByDate(lane, p, true)) &&
@@ -3228,6 +3237,7 @@
             lane.backupRounds = 0;
             lane.pageReturn = null;
             lane.pageChecks = 0;
+            lane.latePageChecks = 0;
             lane.archive = lane.archiveLast = null;
             lane.mobileAd = false;
             lane.openingReads = null;

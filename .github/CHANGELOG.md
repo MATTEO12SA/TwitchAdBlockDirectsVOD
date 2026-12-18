@@ -8,7 +8,7 @@ Quand on clique sur une chaîne en direct dans les suggestions de la barre de re
 
 Lors d’une pub au démarrage, le lecteur peut demander une vidéo encore en cours d’encodage. Si le secours mobile le permet, le script lui propose un segment déjà complet. La liste suivante revient au rythme normal du direct.
 
-Si la recherche ne donne rien et que le mobile affiche aussi une pub, le script peut vérifier une dernière fois la vidéo de la chaîne entre deux tentatives. Cela aide quand le direct revient plus tard que prévu.
+Quand toutes les sources essayées restent en pub, le script peut encore vérifier le retour du direct entre deux tentatives. Si la fin annoncée était trop tôt, il garde jusqu’à quatre vérifications supplémentaires sur la même chaîne pendant les 18 premières secondes de la coupure.
 
 Sur un direct en HEVC ou AV1 qui démarre par une pub, le script vérifie plus tôt la vidéo mobile en AVC si le flux mobile ne propose pas le format du lecteur. Une réponse dans le format initial garde la priorité pendant la courte vérification de compatibilité.
 
