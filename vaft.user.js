@@ -2365,7 +2365,7 @@
         let winner;
         if (prior) {
             winner = await within(normal, 150, null);
-            if (!winner && canReturn()) winner = {switchAvc:true, playerType:'mobile_feed', master:previous.master};
+            if (!winner && canReturn()) winner = {switchAvc:true, playerType:'mobile_feed', master:previous.master, unread:previous};
         }
         if (!winner) winner = await ordinary;
         finished = true;
@@ -2416,15 +2416,20 @@
                 if (winner.master && streamInfo.BackupEncodingsM3U8Cache[winner.playerType] !== winner.master) return false;
                 if (winner.switchAvc) {
                     if (lane.top === null && lane.servedTo === null && lane.rawServedTo === null) {
-                        // Twitch can request 360p first, then HEVC, then AVC. If the
-                        // switch is already necessary, overlap one HD read with it.
+                        // Auto can abandon 360p or 720p for HEVC before reading media.
+                        // Only overlap a higher AVC list for that same unused answer.
                         const now = Date.now(), master = streamInfo.BackupEncodingsM3U8Cache.mobile_feed;
                         const sent = streamInfo.OpeningVideoSent, started = streamInfo.AdBreakStartedAt;
-                        const hd = !winner.match && sent && master && !streamInfo.ArchiveServed && now - started < 3500 &&
-                            Object.values(streamInfo.TableLanes).some(l => l.servedTo !== null && l.breakActive &&
-                                l.backup?.playerType === 'mobile_feed' && l.backup.resolution?.endsWith('x360')) &&
-                            tablePickVariant(master, {...want, Codecs:'avc1'});
-                        const target = winner.match?.variant || hd;
+                        const proof = winner.unread;
+                        const from = Number(proof?.backup.resolution?.split('x')[1]);
+                        const hd = (from === 360 || from === 720) && proof === serveLiveTable.unreadAvc &&
+                            sent && !streamInfo.ArchiveServed && proof.started === started && now - started < 3500 &&
+                            proof.lane.breakActive && proof.lane.backup === proof.backup &&
+                            tablePickVariant(master, {...want, Codecs:'avc1'}, from);
+                        // A second AVC lane may already have served this exact list.
+                        const served = hd && Object.values(streamInfo.TableLanes).some(l =>
+                            l.servedTo !== null && l.breakActive && l.backup?.url === hd.url);
+                        const target = winner.match?.variant || (!served && hd);
                         if (target && Number(target.resolution.split('x')[1]) > 360) {
                             const saved = streamInfo.OpeningAvc = {match:winner.match, at:winner.at ?? now, started, sent};
                             setTimeout(() => { if (streamInfo.OpeningAvc === saved) streamInfo.OpeningAvc = null; }, 1200);
@@ -4007,14 +4012,18 @@
         if (!current() || !owner()) return;
         click.avcReload = 0;
         const started = Date.now();
-        const sample = (total, time) => {
+        const sample = (total, time, remaining) => {
             try {
-                if (!current() || Date.now() - started > 1200) return;
+                const age = Date.now() - started;
+                if (!current() || age < 0 || age > 1500) return;
                 const count = video.getVideoPlaybackQuality()?.totalVideoFrames;
                 const pos = video.currentTime;
                 if (!Number.isSafeInteger(count) || !(count > 0 && pos > 0 && pos < 1.5)) return;
-                if (total == null) {
-                    setTimeout(() => sample(count, pos), 360);
+                // A late replacement can leave queued frames through the second
+                // sample. Only an advancing clock and counter extend the check.
+                if (remaining && (total == null || (count > total && pos - time >= 0.25))) {
+                    const delay = remaining === 1 ? 300 : 360;
+                    if (age + delay <= 1500) setTimeout(() => sample(count, pos, remaining - 1), delay);
                     return;
                 }
                 if (count !== total || pos - time < 0.25 || !owner() || video.clientWidth < 240) return;
@@ -4026,7 +4035,7 @@
             } catch {}
         };
         // The decoder can finish its queued frames during the first 400 ms.
-        setTimeout(() => sample(), 440);
+        setTimeout(() => sample(null, 0, 3), 440);
     }
     function trackUserInput() {
         document.addEventListener('canplay', e => startReadyLive(e.target, playerBufferState.openingClick), true);

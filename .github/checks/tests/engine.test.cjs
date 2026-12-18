@@ -277,10 +277,11 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Check dropped frames and media changes. Read the player width only at both ends of a sample.
 //      Keep looking for live video if the HD playlist only contains live segments before an ad.
 //      After an AVC reload, re-seek once only if a buffered live opening advances without any new frames.
+//      Check for late freezes through 1.5 s. Overlap a higher AVC list only for the same unused 360p or 720p mobile answer.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '0ba833e3105b8a8fbe80ad6f76ed684cd89e92881a650eb4622b38ebdf6878ce');
+        '81d36c6d91316157786db8a8d249348dce405187f7b19dc7099e7c41ef9aba8a');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

@@ -1909,15 +1909,19 @@ test('Auto drops a clean AVC opening for HEVC before fetching media: only a rece
     }
 });
 
-test('after a mobile 360p start, a necessary AVC switch overlaps HD without waiting on it',async()=>{
-    for(const mode of ['ready','pending','ad','bad','retired','expired','another-session','old','native','hd-first','low-first','late-ad','replaced']){
+test('after a mobile 360p or 720p start, a necessary AVC switch overlaps HD without waiting on it',async()=>{
+    for(const low of ['640x360','1280x720'])
+    for(const mode of ['ready','pending','ad','bad','retired','expired','another-session','old','native','hd-first','low-first','late-ad','replaced','no-upgrade','hd-served','same-low','probe-ad']){
         const {scope,stream,ad,small,poll,reads,timers}=fastOpening();
         const race=['hd-first','low-first','late-ad','replaced'].includes(mode);
         let finishHd,finishLow;
         stream.Urls[media]={Codecs:'hev1.1.6.L150.B0',Resolution:'2560x1440',FrameRate:60};
         stream.ModifiedM3U8='avc-master';
         const hd='mobile-hd',avc='https://fixture.invalid/avc.m3u8';
-        stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('1920x1080',60,hd)+variant('640x360',30,'mobile-low');
+        stream.Urls[small].Resolution=low;
+        // A second URL with more fps at the same height is not a higher rendition.
+        const upper=variant(mode==='no-upgrade'?low:'1920x1080',60,hd);
+        stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+upper+variant(low,30,'mobile-low');
         stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
         scope.StreamInfosByUrl[small]=stream;
         scope.openBackupSession=async(info,type)=>{
@@ -1927,6 +1931,7 @@ test('after a mobile 360p start, a necessary AVC switch overlaps HD without wait
             return info.BackupEncodingsM3U8Cache.autoplay='#EXTM3U\n'+variant('640x360',30,'auto');
         };
         const fetch=async url=>{
+            if(mode==='no-upgrade' && url==='mobile-low')reads.push(url);
             if(url===hd){
                 reads.push(url);
                 if(race){
@@ -1943,6 +1948,17 @@ test('after a mobile 360p start, a necessary AVC switch overlaps HD without wait
             return new Response(url===small?ad:playlist(100));
         };
         assert.match(await settledOpening(scope.processPlaylist(small,ad,fetch),mode),/102\.ts/);
+        if(mode==='hd-served'){
+            stream.ResolutionList.push(stream.Urls[avc]={Url:avc,Resolution:'1920x1080',Codecs:'avc1.4d',FrameRate:60});
+            scope.StreamInfosByUrl[avc]=stream;
+            scope.advance(70);
+            assert.match(await settledOpening(scope.processPlaylist(avc,ad,fetch),mode),/122\.ts/);
+            assert.deepEqual(reads,[hd]);
+        }
+        if(mode==='probe-ad'){
+            stream.FirstMobile={at:scope.Date.now(),url:hd,master:stream.BackupEncodingsM3U8Cache.mobile_feed,
+                pending:Promise.resolve({status:200,body:ad})};
+        }
         scope.advance(mode==='old'?3500:486);
         const first=scope.processPlaylist(media,ad,fetch);
         await new Promise(setImmediate);
@@ -1955,7 +1971,21 @@ test('after a mobile 360p start, a necessary AVC switch overlaps HD without wait
         }
         assert.doesNotMatch(await settledOpening(first,mode),/ad\.ts|10[12]\.ts|122\.ts/);
         assert.equal(scope.messages.filter(m=>m.kind==='codec-avc').length,1,mode);
-        assert.equal(reads.length,Number(mode!=='old'),mode);
+        if(mode==='no-upgrade'||mode==='hd-served'){
+            assert.deepEqual(reads,[mode==='hd-served'?hd:'mobile-low']);
+            assert.ok(!stream.OpeningAvc);
+            scope.retireStream(stream);
+            continue;
+        }
+        assert.equal(reads.length,Number(mode!=='old'&&mode!=='probe-ad'),mode);
+        if(mode==='same-low'){
+            scope.advance(168);
+            const lowAnswer=await settledOpening(scope.processPlaylist(small,ad,fetch),mode);
+            assert.doesNotMatch(lowAnswer,/122\.ts|ad\.ts/);
+            assert.equal(scope.tableLane(stream,small).backup.resolution,low);
+            scope.retireStream(stream);
+            continue;
+        }
         if(mode==='retired'){scope.retireStream(stream);await poll(1200);assert.equal(stream.OpeningAvc,null);continue;}
         if(mode==='old')continue;
         if(mode==='another-session')stream.BackupEncodingsM3U8Cache.mobile_feed+='#new\n';
@@ -1985,6 +2015,10 @@ test('after a mobile 360p start, a necessary AVC switch overlaps HD without wait
         }else if(mode==='ready'){
             assert.match(next,/122\.ts/);
             assert.equal(reads.length,1);
+        }else if(mode==='probe-ad'){
+            // The early ad was rejected. A fresh HD answer may still win.
+            assert.deepEqual(reads,[hd]);
+            assert.match(next,/122\.ts/);
         }else if(['pending','bad','ad'].includes(mode))assert.match(next,/102\.ts/);
         else assert.equal(reads.length,2,mode);
         stream.Retired=true;
@@ -2718,7 +2752,9 @@ test('AVC opening: re-seek once only when the clock advances over buffered video
     for (const mode of ['freeze','normal','drops','missing','throws','zero','reset','slow','clock','thin','outside',
         'input','paused','user','new','route','old','hidden','source','worker','replaced','preview','archive','not-avc',
         'VOD','time','seek','error','unseekable','low','expired','detached','ended','ad','reload','late','twice',
-        'intent','missing-owner','future']) {
+        'intent','missing-owner','future','third','fourth','pause-later','new-later','input-later','drift',
+        'reset-later','vod-later','archive-later','disconnected-later','buffer-later','slow-later','one-frame',
+        'clock-back','late-gesture','visibility-later','lag-first']) {
         const {scope}=engine();
         const q=[],actions=[],worker={};
         const now=scope.Date.now();
@@ -2753,12 +2789,33 @@ test('AVC opening: re-seek once only when the clock advances over buffered video
         let steps=0;
         while(q.length){
             const [fn,ms]=q.shift();
-            assert.ok(++steps<=2,mode);
+            assert.ok(++steps<=4,mode);
+            assert.equal(ms,[440,360,360,300][steps-1],mode);
             scope.advance(ms);
-            pos=steps===1 ? .31 : .67;
+            pos=[.31,.67,1.03,1.33][steps-1];
+            if(mode==='lag-first'&&steps===1)scope.advance(850);
+            if(mode==='clock-back'&&steps===1)scope.advance(-1000);
+            if(steps>1&&mode==='normal')total+=20;
+            if(steps>1&&mode==='drops'){lost+=20;total+=20;}
+            if(steps>1&&mode==='one-frame')total++;
+            if(['third','fourth','drift','lag-first','clock-back'].includes(mode)||mode.endsWith('-later')||mode==='late-gesture'){
+                if(steps===2||steps===3&&mode!=='third')total+=12;
+                if(steps===4){
+                    if(mode==='pause-later')video.paused=true;
+                    if(mode==='new-later')state.openingClick={...click};
+                    if(mode==='input-later')state.lastUserInputAt=scope.Date.now();
+                    if(mode==='drift')scope.advance(100);
+                    if(mode==='reset-later')total=1;
+                    if(mode==='vod-later')content.type='video';
+                    if(mode==='archive-later')click.liveSources=new WeakSet();
+                    if(mode==='disconnected-later')video.isConnected=false;
+                    if(mode==='buffer-later')video.buffered.end=()=>1.54;
+                    if(mode==='slow-later')pos=1.09;
+                    if(mode==='late-gesture')state.userPauseIntent=true;
+                    if(mode==='visibility-later')scope.isPageHidden=()=>true;
+                }
+            }
             if(steps===2){
-                if(mode==='normal')total+=20;
-                if(mode==='drops'){lost+=20;total+=20;}
                 if(mode==='reset')total=3;
                 if(mode==='clock')pos=.31;
                 if(mode==='slow')pos=.39;
@@ -2786,7 +2843,9 @@ test('AVC opening: re-seek once only when the clock advances over buffered video
             }
             fn();
         }
-        assert.deepEqual(actions,['freeze','twice'].includes(mode)?[.67]:[],mode);
+        const expected={freeze:[.67],twice:[.67],third:[1.03],fourth:[1.33]};
+        assert.deepEqual(actions,expected[mode]||[],mode);
+        if(['normal','drops','one-frame'].includes(mode))assert.equal(steps,4,mode);
     }
 });
 

@@ -2,7 +2,9 @@
 
 ## 40.0.21 — 18 décembre 2026
 
-Lors du passage en AVC au démarrage, le lecteur peut rester sur une image alors que le direct est déjà en mémoire. Si le temps avance sans aucune nouvelle image, le script demande une seule reprise à la position courante.
+Lors du passage en AVC au démarrage, l’image peut se figer après quelques instants alors que le direct est déjà en mémoire. Pendant la première seconde et demie, si le temps avance sans aucune nouvelle image, le script peut demander une seule reprise à la position courante.
+
+Si Twitch abandonne un premier flux mobile 720p avant de le lire pour changer de format, le script peut préparer le 1080p pendant ce changement. Une qualité plus basse reste disponible si elle arrive en premier.
 
 Si les seules images du direct en HD datent d’avant la pub, le script continue de chercher une vidéo plus récente, y compris en 360p si nécessaire. Dès que la HD revient, elle garde la priorité.
 
