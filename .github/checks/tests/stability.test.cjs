@@ -2020,9 +2020,10 @@ test('slow enhanced opening overlaps one managed AVC list, but switches only on 
 });
 
 test('a different mobile 360p list can start a cold stream only after an HD ad and real video',async()=>{
-    for(const mode of ['ok','hevc','end','ad','before','off','old','late','same','clean','tail']){
+    for(const mode of ['ok','hevc','end','ad','before','off','old','late','same','clean','tail','prefix','prefix-hevc','prefix-ad','hd-return','hd-marker']){
         const {scope,stream,lane,ad,reads,poll,timers}=fastOpening();
-        if(mode==='hevc'){
+        const enhanced=mode==='hevc'||mode==='prefix-hevc';
+        if(enhanced){
             stream.Urls[media]={Codecs:'hev1.1.6.L150.B0',Resolution:'2560x1440',FrameRate:60};
             stream.ModifiedM3U8='avc-master';
         }
@@ -2035,6 +2036,10 @@ test('a different mobile 360p list can start a cold stream only after an HD ad a
         const fetch=async url=>{
             reads.push(url);
             if(url===hd&&mode==='clean')return new Response(playlist(100));
+            if(url===hd&&mode.startsWith('prefix'))return new Response(playlist(90)+adTag+commercial);
+            if(url===hd&&mode==='hd-return')return new Response(ad+'#EXT-X-TWITCH-LIVE-SEQUENCE:101\n#EXTINF:2,live\nhttps://fixture.invalid/101.ts\n');
+            if(url===hd&&mode==='hd-marker')return new Response(playlist(90)+adTag);
+            if(url===low&&mode==='prefix-ad')return new Response(playlist(90)+adTag+commercial);
             if(url!==low||mode==='ad')return new Response(ad);
             if(mode==='end')return new Response(playlist(100)+'#EXT-X-ENDLIST\n');
             if(mode==='before')return new Response(playlist(100)+adTag+commercial);
@@ -2045,17 +2050,17 @@ test('a different mobile 360p list can start a cold stream only after an HD ad a
         let result;
         scope.processPlaylist(media,ad,fetch).then(text=>{result=text;});
         await new Promise(setImmediate);
-        assert.equal(reads.filter(r=>r===low).length,Number(!['off','same','clean'].includes(mode)),mode);
+        assert.equal(reads.filter(r=>r===low).length,Number(!['off','same','clean','hd-return','hd-marker'].includes(mode)),mode);
         assert.equal(reads.filter(r=>r===hd).length,1,mode);
         if(mode==='old')stream.BackupEncodingsM3U8Cache.mobile_feed='other';
         if(mode==='late')stream.Retired=true;
         finish?.();
         await new Promise(setImmediate);
         if([...timers.values()].includes(150))await poll(150);
-        assert.equal(scope.messages.filter(m=>m.kind==='codec-avc').length,Number(mode==='hevc'),mode);
-        if(['ok','clean','tail'].includes(mode)){
+        assert.equal(scope.messages.filter(m=>m.kind==='codec-avc').length,Number(enhanced),mode);
+        if(['ok','clean','tail','prefix','hd-return'].includes(mode)){
             assert.match(result,/10[12]\.ts/,mode);
-            if(mode!=='tail')assert.equal(lane.backup.resolution,mode==='clean'?'1920x1080':'640x360');
+            if(!['tail','hd-return'].includes(mode))assert.equal(lane.backup.resolution,mode==='clean'?'1920x1080':'640x360');
             if(mode==='ok'){
                 assert.equal(lane.backup.fastOpening,true);
                 scope.advance(2000);
@@ -2066,7 +2071,7 @@ test('a different mobile 360p list can start a cold stream only after an HD ad a
                 assert.equal(lane.backup.resolution,'1920x1080');
             }
         }else assert.doesNotMatch(result||'',/10[12]\.ts/,mode);
-        assert.doesNotMatch(result||'',/ad\.ts|Amazon/,mode);
+        assert.doesNotMatch(result||'',/ad\.ts|Amazon|\/9[0-9]\.ts/,mode);
         stream.Retired=true;
     }
 });
@@ -2636,6 +2641,102 @@ test('pre-roll: sparse callbacks get one chance to confirm motion, a real stall 
             assert.equal(logs.length,mode==='stall'?1:0);
             assert.equal(timers.size,1);
         }
+    }
+});
+
+test('pre-roll: compositor submissions do not establish playback when Edge drops the frames',()=>{
+    for(const mode of ['drops','one','reset','clear','unavailable','throws']){
+        const {scope}=engine();
+        const logs=[],timers=new Set(),worker={};
+        let frame,counts;
+        const video={clientWidth:960,isConnected:true,readyState:4,currentTime:0,
+            requestVideoFrameCallback:f=>{frame=f;return 3;},
+            getVideoPlaybackQuality:()=>{if(mode==='throws')throw Error('unsupported');return counts;}};
+        if(mode==='unavailable')delete video.getVideoPlaybackQuality;
+        const player={core:{worker},getHTMLVideoElement:()=>video};
+        scope.getPlayerAndState=()=>({player});
+        scope.isPageHidden=()=>false;
+        scope.location.pathname='/test';
+        scope.performance={timeOrigin:1000};
+        scope.setTimeout=f=>{timers.add(f);return f;};
+        scope.clearTimeout=f=>timers.delete(f);
+        scope.playerBufferState={openingClick:{path:'/test',at:1000}};
+        scope.vaftLog=t=>logs.push(t);
+        scope.observeOpeningVideo(worker,{channel:'test',started:2000,selected:2200});
+        const emit=(t,media,frames,total,lost)=>{
+            counts={totalVideoFrames:total,droppedVideoFrames:lost};
+            video.currentTime=media;
+            frame(0,{height:1080,presentationTime:t,mediaTime:media,presentedFrames:frames});
+        };
+        // Same video clock and compositor progress, different display counters.
+        emit(2264,.500,31,35,29);
+        const lost=mode==='drops'?89:mode==='one'?88:29;
+        emit(3282,1.517,92,mode==='reset'?2:95,mode==='reset'?0:lost);
+        if(['drops','one','reset'].includes(mode)){
+            assert.deepEqual(logs,[],mode);
+            emit(4270,2.500,151,mode==='reset'?61:154,mode==='reset'?0:lost);
+            assert.match(logs[0],/en mouvement.*3282 ms/,mode);
+            if(mode==='drops')assert.match(logs[0],/60 images perdues/,mode);
+        }else assert.match(logs[0],/en mouvement.*2264 ms/,mode);
+        assert.equal(logs.length,1,mode);
+        assert.equal(timers.size,0,mode);
+    }
+});
+
+test('pre-roll: frequent callbacks cannot confirm a frozen or replaced video',()=>{
+    for (const swap of [false,true]) {
+        const {scope}=engine();
+        const logs=[],timers=new Set(),worker={};
+        let frame,total=0,dropped=0;
+        const video={clientWidth:960,isConnected:true,readyState:4,currentTime:0,currentSrc:'blob:one',
+            requestVideoFrameCallback:f=>{frame=f;return 3;},
+            getVideoPlaybackQuality:()=>({totalVideoFrames:total,droppedVideoFrames:dropped})};
+        const owner={core:{worker},getHTMLVideoElement:()=>video};
+        scope.getPlayerAndState=()=>({player:owner});
+        scope.isPageHidden=()=>false;
+        scope.location.pathname='/test';
+        scope.performance={timeOrigin:1000};
+        scope.setTimeout=f=>{timers.add(f);return f;};
+        scope.clearTimeout=f=>timers.delete(f);
+        scope.playerBufferState={openingClick:{path:'/test',at:1000}};
+        scope.vaftLog=t=>logs.push(t);
+        scope.observeOpeningVideo(worker,{channel:'test',started:2000,selected:2200});
+        for(let i=0;i<=18;i++){
+            if(i===5 && swap)video.currentSrc='blob:two';
+            total+=6;
+            if(!swap&&i>0&&i<=10)dropped+=6;
+            frame(0,{height:1080,presentationTime:2000+i*100,mediaTime:i/10,presentedFrames:total});
+            if(i<(swap?12:18))assert.deepEqual(logs,[],i);
+            if(logs.length)break;
+        }
+        assert.match(logs[0],swap?/en mouvement.*2500 ms/:/en mouvement.*3100 ms/);
+        assert.equal(timers.size,0);
+    }
+});
+
+test('pre-roll: check player size at the ends of the sample without forcing layout every frame',()=>{
+    for (const mini of [false,true]) {
+        const {scope}=engine();
+        const worker={},logs=[];
+        let frame,reads=0,width=960;
+        const video={get clientWidth(){reads++;return width;},isConnected:true,
+            requestVideoFrameCallback:f=>{frame=f;return 3;}};
+        const owner={core:{worker},getHTMLVideoElement:()=>video};
+        scope.getPlayerAndState=()=>({player:owner});
+        scope.location.pathname='/test';
+        scope.performance={timeOrigin:1000};
+        scope.isPageHidden=()=>false;
+        scope.setTimeout=()=>1;
+        scope.clearTimeout=()=>{};
+        scope.playerBufferState={openingClick:{path:'/test',at:1000}};
+        scope.vaftLog=t=>logs.push(t);
+        scope.observeOpeningVideo(worker,{channel:'test',started:2000,selected:2200});
+        for(let i=0;i<40;i++){
+            if(mini&&i===38)width=120;
+            frame(0,{height:1080,presentationTime:2000+i*1000/60,mediaTime:i/60,presentedFrames:i+1});
+        }
+        assert.equal(logs.length,Number(!mini));
+        assert.equal(reads,2);
     }
 });
 

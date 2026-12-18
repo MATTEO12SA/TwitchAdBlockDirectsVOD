@@ -2,6 +2,10 @@
 
 ## 40.0.21 — 18 décembre 2026
 
+Si les seules images du direct en HD datent d’avant la pub, le script continue de chercher une vidéo plus récente, y compris en 360p si nécessaire. Dès que la HD revient, elle garde la priorité.
+
+Le diagnostic du démarrage tient compte des images perdues signalées par le navigateur. Il pouvait annoncer que la vidéo avançait alors que l’image restait figée.
+
 Lors du passage temporaire en AVC, le lecteur reçoit les qualités disponibles. Une même vidéo en 1080p pouvait aussi être annoncée en 1440p et se charger deux fois. Le script préserve le choix enregistré même si l’onglet se ferme pendant le changement de format.
 
 Quand on clique sur une chaîne en direct dans les suggestions de la barre de recherche, le script prépare aussi le secours mobile dès le clic. Le simple survol ne déclenche rien.

@@ -2167,7 +2167,9 @@
             const {parsed} = await read;
             if (!current() || !parsed?.ok || parsed.ended || parsed.unnumberedLive ||
                 (master && streamInfo.BackupEncodingsM3U8Cache[playerType] !== master)) return null;
-            if (!parsed.lastLive) {
+            // MATTEO12SA 40.0.21: old live segments before an ad cannot start
+            // the player. Keep looking until a rendition has video after it.
+            if (!liveEdge(parsed)) {
                 if (playerType === 'page-360' && parsed.hasAdSegment && Number.isFinite(parsed.adEndsAt) &&
                     ['hevc','av1'].includes(videoCodecFamily(want.Codecs)) && streamInfo.ModifiedM3U8 && !streamInfo.IsUsingModifiedM3U8 &&
                     videoCodecFamily(streamInfo.Urls[variant.url]?.Codecs) === 'avc') {
@@ -2195,7 +2197,7 @@
                 }
                 return null;
             }
-            if (!liveEdge(parsed) || !aligned(parsed)) return null;
+            if (!aligned(parsed)) return null;
             return {playerType, master, variant, index:types.indexOf(playerType), read};
         };
         const started = Date.now();
@@ -3810,7 +3812,7 @@
             owner.core?.worker === worker && owner.getHTMLVideoElement?.() === video &&
             !video.ended && !video.dataset?.tasAdHidden &&
             playerBufferState.openingClick === click;
-        let id, first, previous, warning, stopped = false;
+        let id, first, previous, warning, droppedAtStart, stopped = false;
         const warn = (allowGrace, sample = null) => {
             if (!stopped && current() && !(playerBufferState.userPausedByInput && playerBufferState.lastUserInputAt >= start)) {
                 // Edge may present an entire second of frames between callbacks.
@@ -3843,20 +3845,38 @@
         const frame = (_, f) => {
             if (stopped || !current()) { clearTimeout(warning); clearTimeout(timeout); return; }
             const at = Math.round(performance.timeOrigin + f.presentationTime);
-            if (!video.paused && !video.seeking && video.clientWidth >= 240 && f.height >= 140 && at >= data.selected) {
+            if (!video.paused && !video.seeking && f.height >= 140 && at >= data.selected) {
                 // Edge may skip callbacks while presenting the whole interval. Require both
                 // new frames and matching media time before bridging a sparse sample.
                 const gap = previous && at - previous.at;
                 const advance = previous && (f.mediaTime - previous.time) * 1000;
+                // MATTEO12SA 40.0.21: Edge can submit frames to the compositor
+                // while discarding almost all of them. Check the same media load.
+                let quality;
+                try { quality = video.getVideoPlaybackQuality?.(); } catch {}
+                const shown = quality?.totalVideoFrames - quality?.droppedVideoFrames;
+                const measured = Number.isFinite(shown) && shown >= 0;
+                const delta = shown - previous?.shown;
+                const src = video.currentSrc;
+                const reset = (previous && src !== previous.src) || (measured &&
+                    (quality.droppedVideoFrames < previous?.lost || quality.totalVideoFrames < previous?.total));
+                if (!previous || reset || droppedAtStart == null) droppedAtStart = quality?.droppedVideoFrames;
+                // A late drop can reduce the net count by one without a reset.
+                const stalled = gap <= 350 && Number.isFinite(delta) && at - previous.progress > 350;
                 const continuous = gap > 350 && gap <= 1250 && Math.abs(advance - gap) <= 100 &&
-                    f.presentedFrames - previous.frames >= gap / 50;
-                if (!previous || advance <= 0 || (!continuous && (gap > 350 || advance > 500)))
-                    first = {at, time:f.mediaTime, height:f.height};
-                previous = {at, time:f.mediaTime, frames:f.presentedFrames};
-                if (at - first.at >= 650 && f.mediaTime - first.time >= 0.3) {
+                    f.presentedFrames - previous.frames >= gap / 50 && (!Number.isFinite(delta) || delta >= gap / 50);
+                const restart = !previous || reset || stalled || advance <= 0 ||
+                    (!continuous && (gap > 350 || advance > 500));
+                const confirmed = !restart && at - first.at >= 650 && f.mediaTime - first.time >= 0.3 &&
+                    (!measured || !Number.isFinite(first.shown) || shown - first.shown >= 3);
+                // Reading clientWidth can force layout during navigation. Check both ends of a sample.
+                if ((restart || confirmed) && !(video.clientWidth >= 240)) {
+                    previous = null;
+                } else if (confirmed) {
                     clearTimeout(warning);
                     clearTimeout(timeout);
                     const slow = first.at - start >= 3000;
+                    const lost = quality?.droppedVideoFrames - droppedAtStart;
                     vaftLog((slow ? 'Démarrage lent · ' : '') + 'Vidéo en mouvement sur ' + data.channel + ' en ' + first.height + 'p, ' +
                         (first.at - start) + ' ms ' + origin + ' (flux trouvé à ' + (data.selected - start) + ' ms)' +
                         (data.delayed ? ' · léger différé' : '') +
@@ -3864,8 +3884,14 @@
                         (Number.isInteger(data.ads) ? ' · segments Twitch ' + data.ads + ' pub, ' + data.native +
                             ' direct · secours fourni ' + data.backup : '') +
                         (slow && data.backup && data.height ? ' · secours initial ' + data.height + 'p ' + data.codec : '') +
-                        (slow ? ' · du flux à l’image ' + (first.at - data.selected) + ' ms' : ''), slow ? 'warn' : 'ok');
+                        (slow ? ' · du flux à l’image ' + (first.at - data.selected) + ' ms' : '') +
+                        (lost >= 10 ? ' · ' + lost + ' images perdues depuis la première image' : ''), slow ? 'warn' : 'ok');
                     return;
+                } else {
+                    if (restart) first = {at, time:f.mediaTime, height:f.height, shown};
+                    previous = {at, time:f.mediaTime, frames:f.presentedFrames, shown, src,
+                        progress:!previous || reset || !measured || delta > 0 ? at : previous.progress,
+                        total:quality?.totalVideoFrames, lost:quality?.droppedVideoFrames};
                 }
             } else previous = null;
             id = video.requestVideoFrameCallback(frame);

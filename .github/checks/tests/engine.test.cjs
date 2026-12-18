@@ -274,10 +274,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      a recent public archive can enable an AVC switch. Reject reloads from an earlier visit.
 //      Try the page's higher AVC list once in parallel after the empty round. Ignore stale or foreign replies.
 //      Distinguish archive HTTP denials from stale playlists and do not retry permanent client errors.
+//      Check dropped frames and media changes. Read the player width only at both ends of a sample.
+//      Keep looking for live video if the HD playlist only contains live segments before an ad.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '151210793a58dea8653029b3626d6ab1161e12ca21144f37109c608a2336d260');
+        '50f1356f46c9f09674361d85f3779302964cc40ac2523d196b81d439156c5dda');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
