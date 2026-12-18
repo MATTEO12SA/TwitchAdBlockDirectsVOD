@@ -18,6 +18,8 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
     ['mobile-avc-tardif','le mobile compatible attend les autres sessions', [['!variant && index === 0 && mobileAvc', 'false && mobileAvc']], ['tests/stability.test.cjs']],
+    ['avc-deja-verifie','une seconde recherche retarde le retour à un AVC encore disponible', [['const prior = previous && firstMobile', 'const prior = false && previous && firstMobile']], ['tests/stability.test.cjs']],
+    ['avc-entame','le changement de format reste accéléré après la demande de vidéo', [['previous === serveLiveTable.unreadAvc && current()', 'current()']], ['tests/stability.test.cjs']],
     ['page-retour-tardif','le dernier retour du direct échappe à la recherche', [['page && lane.pageChecks < 8', 'page && lane.pageChecks < 6']], ['tests/stability.test.cjs']],
     ['mobile-360-apres-pub','le 360p mobile reste oublié derrière une pub HD', [['low?.resolution.endsWith(\'x360\') && low.url !== variant.url', 'false']], ['tests/stability.test.cjs']],
     ['retour-natif-interrompu','un retour natif est interrompu par une bascule tardive', [['Date.now() - lane.progressAt < 4000', 'false']], ['tests/stability.test.cjs']],
@@ -314,7 +316,7 @@ const groups = {
         'clic-reserve-courte','clic-secours-retarde','clic-reprise-source','clic-alerte-images',
         'clic-reserve-rapide','clic-reserve-borne','clic-image-recente','retour-proche','horloge-fixe','horloge-coupure',
         'secours-lecteur-termine','secours-ancien-worker','secours-pause-manuelle',
-        'mobile-avc-tardif','page-retour-tardif','page-retour-ancien',
+        'mobile-avc-tardif','avc-deja-verifie','avc-entame','page-retour-tardif','page-retour-ancien',
         'mobile-360-apres-pub','retour-natif-interrompu',
         'clic-pub-en-cache','clic-budget-mobile','clic-mobile-attribution',
         'clic-qualites-tardives', 'clic-reponse-native', 'clic-ancienne-session',

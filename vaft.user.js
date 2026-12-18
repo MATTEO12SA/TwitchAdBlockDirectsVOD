@@ -811,6 +811,10 @@
                     return new Response(BLANK_MP4);
                 }
                 const path = url.split(/[?#]/, 1)[0];
+                // A media request can mean the decoder has committed to the old
+                // rendition. Never accelerate a switch on that evidence again.
+                if (serveLiveTable.unreadAvc && (!path.endsWith('.m3u8') || path.includes('/channel/hls/')))
+                    serveLiveTable.unreadAvc = null;
                 const rolling = StripVodAds && path.includes('/v1/vod/') && path.endsWith('.m3u8');
                 if (path.startsWith('https://usher.ttvnw.net/vod/') || path.includes('/channel/hls/') ||
                     (rolling && url !== vodAddress)) {
@@ -2369,14 +2373,34 @@
         const normal = mobile ? Promise.race([regular(), mobile]) : regular();
         const candidates = PreferLowQualityBackup && lane.coldStart && streamInfo.ResolutionList.length ?
             firstUsable(normal, quick()) : normal;
-        let winner = await (mobileAvc ? Promise.race([candidates, mobileAvc]) : candidates);
-        // An AVC switch means a player reload. Prefer a native stream
-        // already about to arrive, without waiting on a slow source.
-        if (winner?.switchAvc) {
+        // Auto can discard a playable AVC list for a new HEVC request before
+        // fetching any media. Keep the native race, but do not wait for a second
+        // proof of AVC availability in the same opening, or reuse its bytes here.
+        const previous = serveLiveTable.unreadAvc;
+        const canReturn = () => previous === serveLiveTable.unreadAvc && current() &&
+            streamInfo.OpeningVideoSent && !streamInfo.ArchiveServed && !streamInfo.IsUsingModifiedM3U8 &&
+            streamInfo.AdBreakStartedAt === previous.started && previous.master === streamInfo.BackupEncodingsM3U8Cache.mobile_feed &&
+            previous.at < lane.mainSeenAt && Date.now() >= lane.mainSeenAt && Date.now() - previous.at < 1000 &&
+            previous.lane.breakActive && previous.lane.backup === previous.backup && lane.top === null;
+        const prior = previous && firstMobile && streamInfo.ModifiedM3U8 &&
+            ['hevc','av1'].includes(videoCodecFamily(want.Codecs)) && canReturn() &&
+            streamInfo.TableLanes[previous.lane.url] === previous.lane && !tablePickVariant(previous.master, want);
+        const race = mobileAvc ? Promise.race([candidates, mobileAvc]) : candidates;
+        // Keep the original deadline running independently. If the player
+        // requests media in the meantime, the normal race stays unchanged.
+        const ordinary = race.then(async candidate => {
+            if (!candidate?.switchAvc || finished) return candidate;
             const native = await within(normal, 150, null);
-            if (native) winner = native;
-            else if (winner.playerType === 'mobile_feed' && (streamInfo.OpeningVideoSent || streamInfo.ArchiveServed)) winner = null;
+            if (native) return native;
+            if (candidate.playerType === 'mobile_feed' && (streamInfo.OpeningVideoSent || streamInfo.ArchiveServed)) return null;
+            return candidate;
+        });
+        let winner;
+        if (prior) {
+            winner = await within(normal, 150, null);
+            if (!winner && canReturn()) winner = {switchAvc:true, playerType:'mobile_feed', master:previous.master};
         }
+        if (!winner) winner = await ordinary;
         finished = true;
         for (const expire of deadlines) expire();
         return winner;
@@ -3349,6 +3373,14 @@
                 postMessage({key:'ArchiveReturn', channel:streamInfo.ChannelName});
             } else {
                 const ads = parsed.items.filter(item => !item.hint && !item.live).length;
+                const master = streamInfo.BackupEncodingsM3U8Cache.mobile_feed;
+                if (master && out.used.backup && !out.used.main && lane.backup?.playerType === 'mobile_feed' &&
+                    !streamInfo.IsUsingModifiedM3U8 && streamInfo.ModifiedM3U8 &&
+                    videoCodecFamily(streamInfo.Urls[lane.url]?.Codecs) === 'avc' &&
+                    tablePickVariant(master, streamInfo.Urls[lane.url])?.url === lane.backup.url) {
+                    const proof = serveLiveTable.unreadAvc = {at:t, started:streamInfo.AdBreakStartedAt, master, lane, backup:lane.backup};
+                    setTimeout(() => { if (serveLiveTable.unreadAvc === proof) serveLiveTable.unreadAvc = null; }, 1000);
+                }
                 postMessage({key:'OpeningVideoReady', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt,
                     codec:videoCodecFamily(streamInfo.Urls[lane.url]?.Codecs), height:Number(lane.backup?.resolution?.split('x')[1]) || 0,
                     selected:t, ads, native:parsed.segments - ads, backup:out.used.backup});

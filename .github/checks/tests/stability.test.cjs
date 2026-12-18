@@ -1710,6 +1710,77 @@ test('a decoder switch transfers the clean mobile HD list once, only to the same
     }
 });
 
+test('Auto drops a clean AVC opening for HEVC before fetching media: only a recent unused answer can shorten the search',async()=>{
+    for(const mode of ['hd','low','av1','media','late-media','late-native','expired','expired-during','new-master','other-break','archive','newer','native','has-hevc','same-time','replaced']){
+        const {scope,stream,ad,small,poll,timers}=fastOpening();
+        const hd='https://fixture.invalid/hd.m3u8';
+        stream.Urls[hd]={Url:hd,Resolution:'1920x1080',FrameRate:60,Codecs:'avc1.4d'};
+        scope.StreamInfosByUrl[small]=scope.StreamInfosByUrl[hd]=stream;
+        stream.ResolutionList.push(stream.Urls[hd]);
+        const hevc=variant('2560x1440',60,'native').replace('avc1.4d','hev1.1.6.L150.B0');
+        stream.Urls[media]={Codecs:mode==='av1'?'av01.0.08M.08':'hev1.1.6.L150.B0',Resolution:'2560x1440',FrameRate:60};
+        stream.ModifiedM3U8='avc-master';
+        stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('1920x1080',60,'hd')+variant('640x360',30,'low')+
+            (mode==='has-hevc'?hevc:'');
+        stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+        scope.openBackupSession=async(info,type)=>{
+            if((mode==='native'||mode==='late-native')&&type==='site')return info.BackupEncodingsM3U8Cache.site='#EXTM3U\n'+hevc;
+            return new Promise(()=>{});
+        };
+        let releaseNative,releaseLow,enhanced=false;
+        const fetch=async url=>{
+            if(enhanced&&mode==='late-native'){
+                if(url===small)await new Promise(r=>{releaseLow=r;});
+                if(url==='native')await new Promise(r=>{releaseNative=r;});
+                return new Response(playlist(100));
+            }
+            if(url==='native'&&mode==='has-hevc')return new Promise(()=>{});
+            return new Response(url===small?ad:playlist(100));
+        };
+        scope.fetch=fetch;
+        scope.hookWorkerFetch();
+        const first=mode==='low'?small:hd;
+        assert.match(await settledOpening(scope.processPlaylist(first,ad,fetch),mode),/102\.ts/);
+        if(mode==='media')await scope.fetch('https://fixture.invalid/102.ts?part=1');
+        scope.advance(mode==='expired'?1000:mode==='expired-during'?900:mode==='same-time'?0:186);
+        if(mode==='archive')stream.ArchiveServed=true;
+        if(mode==='other-break')stream.AdBreakStartedAt++;
+        if(mode==='new-master')stream.BackupEncodingsM3U8Cache.mobile_feed+='#changed\n';
+        if(mode==='replaced')stream.TableLanes[first].backup={...stream.TableLanes[first].backup};
+        let answer;
+        enhanced=true;
+        scope.processPlaylist(media,ad,fetch).then(t=>{answer=t;});
+        await new Promise(setImmediate);
+        if(mode==='late-native'){
+            // A second candidate at +10 ms gets its own 150 ms. Invalidate
+            // the shortcut, then return HEVC at +155 ms between the deadlines.
+            scope.advance(10);
+            releaseLow();
+            await new Promise(setImmediate);
+            await scope.fetch(new Request('https://fixture.invalid/101.ts'));
+            const deadlines=[...timers].filter(([,delay])=>delay===150);
+            assert.equal(deadlines.length,2);
+            scope.advance(140);
+            timers.delete(deadlines[0][0]);
+            deadlines[0][0]();
+            await new Promise(setImmediate);
+            assert.equal(answer,undefined);
+            scope.advance(5);
+            releaseNative();
+            await new Promise(setImmediate);
+            assert.match(answer,/102\.ts/);
+        }
+        if(mode==='late-media')await scope.fetch(new Request('https://fixture.invalid/101.ts'));
+        if(mode==='newer')stream.TableLanes[first].mainSeenAt=scope.Date.now()+1;
+        if([...timers.values()].includes(150))await poll(150);
+        const switchNow=['low','hd','av1'].includes(mode);
+        assert.equal(scope.messages.filter(m=>m.kind==='codec-avc').length,Number(switchNow),mode);
+        if(switchNow)assert.doesNotMatch(answer,/\.ts|Amazon/,mode);
+        if(mode==='native')assert.match(answer,/102\.ts/);
+        scope.retireStream(stream);
+    }
+});
+
 test('after a mobile 360p start, a necessary AVC switch overlaps HD without waiting on it',async()=>{
     for(const mode of ['ready','pending','ad','bad','retired','expired','another-session','old','native','hd-first','low-first','late-ad','replaced']){
         const {scope,stream,ad,small,poll,reads,timers}=fastOpening();

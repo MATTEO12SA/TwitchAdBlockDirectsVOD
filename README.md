@@ -26,7 +26,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Démarrage en haute qualité**. Si la chaîne utilise un format différent du secours mobile, le script vérifie plus tôt si ce secours peut afficher le direct.
+- **Démarrage en mode Auto**. Le script vérifie plus tôt si le secours mobile peut afficher le direct. Si Twitch change de format juste avant la première image, le script peut réutiliser cette vérification.
 - **Quand toutes les sources sont en pub**, le script vérifie aussi le retour du direct en 360p entre deux recherches. Dès qu’une vidéo est disponible, il peut s’en servir temporairement.
 
 Violentmonkey peut demander de nouvelles autorisations. Le script utilise `unsafeWindow` pour accéder au lecteur et `GM_xmlhttpRequest` pour demander le flux mobile à `gql.twitch.tv` et `ttvnw.net`, sans les cookies du compte. Le diagnostic reste local. Tape `TAB40` dans le filtre de la console pour le voir.

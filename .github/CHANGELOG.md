@@ -1,10 +1,12 @@
 # Journal des versions
 
-## 40.0.21 — 17 décembre 2026
+## 40.0.21 — 18 décembre 2026
 
 Sur un direct en HEVC ou AV1 qui démarre par une pub, le script vérifie plus tôt la vidéo mobile en AVC si le flux mobile ne propose pas le format du lecteur. Une réponse dans le format initial garde la priorité pendant la courte vérification de compatibilité.
 
 Lors d’un changement de format, le lecteur peut reprendre immédiatement la liste HD déjà vérifiée pour la même qualité. Si Twitch commence en 360p, la recherche de la HD peut aussi démarrer pendant ce changement.
+
+Si le mode Auto change de format juste avant de lire la première vidéo, le script tient compte du secours AVC qu’il vient de vérifier. Il évite une seconde attente si ce secours est encore valable et que le lecteur n’a demandé aucun segment.
 
 Si le secours mobile HD est en pub, le script vérifie aussi son 360p quand il est proposé. La recherche de la HD continue. À la fin annoncée de la pub, il peut revérifier le 360p de la chaîne jusqu’à huit fois en six secondes. Il protège la première image du direct contre un changement de format tardif. Si Twitch fournit encore uniquement de la publicité, le direct reste indisponible.
 

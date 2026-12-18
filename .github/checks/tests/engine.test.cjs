@@ -263,10 +263,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Prepare mobile AVC for slow enhanced openings, check the mobile 360p after an HD ad and keep
 //      the first native segment playing if a request for another decoder arrives during its return.
 //      Pass one fresh HD result to the matching AVC lane or prepare it during an already required switch from 360p.
+//      When Auto discards an unconsumed mobile AVC list, avoid verifying it twice within one second.
+//      Keep the original native grace period on concurrent requests and abandon the shortcut on a media fetch.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '0e4c0568036b7e7cc8dc02ceaeaf0db4482f4649e6ba989bad10476ccc4fa289');
+        '6b27beab0209ed809c3b8974d2435c9a9fee8dbd3aaff03452c86f0e47e06c27');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
