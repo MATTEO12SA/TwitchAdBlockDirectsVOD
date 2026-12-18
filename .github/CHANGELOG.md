@@ -4,6 +4,8 @@
 
 Lors d’une pub au démarrage, le lecteur peut demander une vidéo encore en cours d’encodage. Si le secours mobile le permet, le script lui propose un segment déjà complet. La liste suivante revient au rythme normal du direct.
 
+Si la recherche ne donne rien et que le mobile affiche aussi une pub, le script peut vérifier une dernière fois la vidéo de la chaîne entre deux tentatives. Cela aide quand le direct revient plus tard que prévu.
+
 Sur un direct en HEVC ou AV1 qui démarre par une pub, le script vérifie plus tôt la vidéo mobile en AVC si le flux mobile ne propose pas le format du lecteur. Une réponse dans le format initial garde la priorité pendant la courte vérification de compatibilité.
 
 Lors d’un changement de format, le lecteur peut reprendre immédiatement la liste HD déjà vérifiée pour la même qualité. Si Twitch commence en 360p, la recherche de la HD peut aussi démarrer pendant ce changement.

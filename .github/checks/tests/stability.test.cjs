@@ -2145,6 +2145,51 @@ test('Gotaga: check the page between rounds near the end of the ad, never switch
     }
 });
 
+test('an empty mobile pre-roll can use one last idle page read without extending the round',async()=>{
+    for(const mode of ['video','ads','failed','first','clean','never-checked','spent','expired','busy','archive',
+        'other-lane','retired','changed','replaced','seven','expired-wake']) {
+        const {scope,stream,lane,ad,small}=fastOpening();
+        const now=scope.Date.now(),q=new Map(),reads=[];
+        scope.setTimeout=(f,ms)=>{q.set(f,scope.Date.now()+ms);return f;};
+        scope.clearTimeout=f=>q.delete(f);
+        stream.Urls[media].Codecs='hev1.1.6.L150.B0';
+        stream.ModifiedM3U8='avc-master';
+        stream.IsShowingAd=lane.coldStart=lane.breakActive=true;
+        stream.BackupSessionAdSince.mobile_feed=mode==='clean'?0:now-11000;
+        lane.mainSeenAt=now;
+        lane.roundFoundNothing=mode!=='first';
+        lane.pageChecks=mode==='spent'?9:mode==='never-checked'?0:mode==='seven'?7:8;
+        lane.pageReturn={url:small,end:now-(mode==='expired'?7201:6100),checked:now-605};
+        lane.backupWaitUntil=now+(mode==='busy'?480:2000);
+        if(mode==='archive')stream.ArchiveServed=true;
+        if(mode==='other-lane')stream.OpeningVideoSent=true;
+        let next=null;
+        scope.tableOpenBackup=async()=>{next=scope.Date.now();stream.Retired=true;return false;};
+        const poll=scope.tablePollBackup(stream,lane,async url=>{
+            assert.equal(url,small);
+            reads.push(scope.Date.now()-now);
+            if(mode==='retired')stream.Retired=true;
+            if(mode==='replaced')lane.pageReturn={...lane.pageReturn};
+            if(mode==='changed')lane.generation++;
+            if(mode==='failed')return new Response('',{status:503});
+            return new Response(mode==='ads'?ad:playlist(100,14));
+        });
+        let wakes=0;
+        while(q.size&&wakes++<40){
+            const [f,t]=[...q].sort((a,b)=>a[1]-b[1])[0];
+            q.delete(f);scope.advance(t-scope.Date.now()+(mode==='expired-wake'&&wakes===1?1200:0));
+            f();await new Promise(setImmediate);
+        }
+        await poll;
+        const eligible=['video','seven','ads','failed','retired','changed','replaced'].includes(mode);
+        assert.deepEqual(reads,eligible?[150]:[],mode);
+        if(eligible)assert.equal(lane.pageChecks,9,mode);
+        assert.equal(scope.messages.filter(m=>m.kind==='codec-avc').length,Number(mode==='video'||mode==='seven'),mode);
+        if(mode==='ads'||mode==='failed')assert.equal(next,lane.backupWaitUntil,mode);
+        assert.equal(lane.rows.size,0);
+    }
+});
+
 test('pre-roll: independent mobile site sessions are reserved for a real cold start', async () => {
     const {scope,stream,lane,ad}=fastOpening();
     lane.coldStart=true;

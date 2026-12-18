@@ -2721,12 +2721,17 @@
                     if (remaining > 0) {
                         // The page can leave its pre-roll before every backup. Check just this
                         // existing rendition for up to six seconds, including the first slow round.
+                        // After an empty round with a mobile ad, give a late live segment one
+                        // last chance in an idle slot. Never open a session or delay the next round.
                         // An end time is not evidence that the video is live.
                         const page = lane.pageReturn;
-                        const untilPage = page && lane.pageChecks < 8 && Date.now() <= page.end + 6000 && waiting() ?
-                            Math.max(page.checked + 500, page.end + lane.pageChecks * 800) - Date.now() : Infinity;
+                        const regular = page && lane.pageChecks < 8 && Date.now() <= page.end + 6000;
+                        const extra = page && !regular && lane.pageChecks > 0 && lane.pageChecks < 9 &&
+                            lane.roundFoundNothing && streamInfo.BackupSessionAdSince.mobile_feed && Date.now() <= page.end + 7200;
+                        const untilPage = (regular || extra) && waiting() ?
+                            Math.max(page.checked + 500, page.end + (extra ? 6250 : lane.pageChecks * 800)) - Date.now() : Infinity;
                         if (untilPage <= 0 && remaining >= 350) {
-                            lane.pageChecks++;
+                            lane.pageChecks = extra ? 9 : lane.pageChecks + 1;
                             page.checked = Date.now();
                             const r = await tableReadBackup(streamInfo, realFetch, page.url, Math.min(700, remaining)).catch(() => null);
                             if (r?.status !== 200 || !waiting() || lane.pageReturn !== page) continue;

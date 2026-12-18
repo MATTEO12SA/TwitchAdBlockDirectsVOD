@@ -18,6 +18,8 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
     ['mobile-avc-tardif','le mobile compatible attend les autres sessions', [['!variant && index === 0 && mobileAvc', 'false && mobileAvc']], ['tests/stability.test.cjs']],
+    ['page-apres-mobile','la dernière réponse du direct arrive après les huit vérifications', [['lane.pageChecks > 0 && lane.pageChecks < 9','false']], ['tests/stability.test.cjs']],
+    ['page-sans-pub-mobile','la recherche est prolongée sans preuve de pub sur le mobile', [['lane.roundFoundNothing && streamInfo.BackupSessionAdSince.mobile_feed && Date.now()', 'lane.roundFoundNothing && Date.now()']], ['tests/stability.test.cjs']],
     ['depart-segment-incomplet','la première annonce attend encore le segment en cours', [['hi - lo >= 4 &&','false && hi - lo >= 4 &&']], ['tests/stability.test.cjs']],
     ['depart-segment-coupe','une coupure remplace silencieusement le premier segment', [['ready.dur <= 2.1 && !ready.cut','ready.dur <= 2.1']], ['tests/stability.test.cjs']],
     ['avc-deja-verifie','une seconde recherche retarde le retour à un AVC encore disponible', [['const prior = previous && firstMobile', 'const prior = false && previous && firstMobile']], ['tests/stability.test.cjs']],
@@ -318,6 +320,7 @@ const groups = {
         'clic-reserve-courte','clic-secours-retarde','clic-reprise-source','clic-alerte-images',
         'clic-reserve-rapide','clic-reserve-borne','clic-image-recente','retour-proche','horloge-fixe','horloge-coupure',
         'secours-lecteur-termine','secours-ancien-worker','secours-pause-manuelle',
+        'page-apres-mobile','page-sans-pub-mobile',
         'depart-segment-incomplet','depart-segment-coupe',
         'mobile-avc-tardif','avc-deja-verifie','avc-entame','page-retour-tardif','page-retour-ancien',
         'mobile-360-apres-pub','retour-natif-interrompu',
