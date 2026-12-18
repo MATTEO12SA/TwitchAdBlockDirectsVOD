@@ -2,6 +2,8 @@
 
 ## 40.0.21 — 18 décembre 2026
 
+Quand on clique sur une chaîne en direct dans les suggestions de la barre de recherche, le script prépare aussi le secours mobile dès le clic. Le simple survol ne déclenche rien.
+
 Lors d’une pub au démarrage, le lecteur peut demander une vidéo encore en cours d’encodage. Si le secours mobile le permet, le script lui propose un segment déjà complet. La liste suivante revient au rythme normal du direct.
 
 Si la recherche ne donne rien et que le mobile affiche aussi une pub, le script peut vérifier une dernière fois la vidéo de la chaîne entre deux tentatives. Cela aide quand le direct revient plus tard que prévu.

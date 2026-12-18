@@ -3929,7 +3929,10 @@
                 const click = playerBufferState.openingClick;
                 if (typeof GM_xmlhttpRequest === 'function' && BackupAsOwnViewer &&
                     BackupPlayerTypes[0] === 'mobile_feed' && WarmBackupTypes?.includes('mobile_feed') &&
-                    link.closest?.('[data-a-target="side-nav-bar"],[data-a-target="side-nav-card"],[data-a-target="preview-card-image-link"],[data-a-target="search-result-live-channel"],[data-test-selector="search-result-live-channel"]')) {
+                    (link.closest?.('[data-a-target="side-nav-bar"],[data-a-target="side-nav-card"],[data-a-target="preview-card-image-link"],[data-a-target="search-result-live-channel"],[data-test-selector="search-result-live-channel"]') ||
+                        // The search tray also lists offline channels. Only live suggestions carry a viewer count.
+                        (!link.search && link.matches?.('[data-a-target="nav-search-tray"] a[data-tray-item="true"]') &&
+                            /\p{Decimal_Number}/u.test(link.querySelector?.('[data-a-target="nav-search-item"] span[aria-label]')?.getAttribute('aria-label') || '')))) {
                     click.master = managerMobile(click, {mobile:click.path.slice(1)}, true);
                     setTimeout(() => { delete click.master; managedSessions.delete(click); }, 8000);
                 }

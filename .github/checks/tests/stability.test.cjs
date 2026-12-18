@@ -3392,6 +3392,41 @@ test('a live command completing after a navigation cannot play, seek or reload a
     }
 });
 
+test('only a trusted same-tab click on a live search suggestion warms the mobile master',()=>{
+    const {scope}=engine(), events={}, requests=[];
+    Object.assign(scope,{
+        document:{addEventListener:(key,handler)=>{events[key]=handler;}},
+        playerBufferState:{}, GM_xmlhttpRequest(){}, BackupAsOwnViewer:true,
+        BackupPlayerTypes:['mobile_feed'], WarmBackupTypes:['mobile_feed'],
+        managerMobile:(click,request,prepare)=>requests.push([click.path,request.mobile,prepare]),
+        watchOpeningDelay(){}, setTimeout(){}
+    });
+    const origin=scope.location.origin='https://www.twitch.tv';
+    scope.trackUserInput();
+    function choose(label,changes={},input={}){
+        const link={origin,pathname:'/Test42',search:'',closest:()=>null,
+            matches:s=>s==='[data-a-target="nav-search-tray"] a[data-tray-item="true"]',
+            querySelector:s=>label&&s==='[data-a-target="nav-search-item"] span[aria-label]'?{getAttribute:()=>label}:null,
+            ...changes};
+        events.click({isTrusted:true,button:0,target:{closest:()=>link},...input});
+    }
+    choose(null);
+    choose('Hors ligne');
+    for(const changes of [{target:'_blank'},{origin:'https://example.org'},{pathname:'/videos/123'},
+        {pathname:'/search',search:'?term=test42'},{matches:()=>false}]){
+        choose('123 viewers',changes);
+    }
+    for(const input of [{isTrusted:false},{ctrlKey:true},{metaKey:true},{button:1}])choose('123 viewers',{},input);
+    assert.deepEqual(requests,[]);
+    choose('5 302 spectateurs');
+    choose('٢٣٤ مشاهدين');
+    choose(null,{closest:()=>({})});
+    assert.deepEqual(requests,Array(3).fill(['/test42','test42',true]));
+    scope.WarmBackupTypes=[];
+    choose('123 viewers');
+    assert.equal(requests.length,3);
+});
+
 function readyPlayer(change='same'){
     const {scope}=engine(), events={}, plays=[];
     const click={path:'/test',at:scope.Date.now()};
