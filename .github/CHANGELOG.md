@@ -8,7 +8,9 @@ Quand on clique sur une chaîne en direct dans les suggestions de la barre de re
 
 Lors d’une pub au démarrage, le lecteur peut demander une vidéo encore en cours d’encodage. Si le secours mobile le permet, le script lui propose un segment déjà complet. La liste suivante revient au rythme normal du direct.
 
-Quand toutes les sources essayées restent en pub, le script peut encore vérifier le retour du direct entre deux tentatives. Si la fin annoncée était trop tôt, il garde jusqu’à quatre vérifications supplémentaires sur la même chaîne pendant les 18 premières secondes de la coupure.
+Quand toutes les sources essayées restent en pub, le script vérifie le retour du direct entre deux tentatives. La fin annoncée par Twitch peut être en avance ou en retard. Le script peut anticiper une vérification et garder jusqu’à cinq essais supplémentaires sur la même chaîne pendant les 18 premières secondes de la coupure.
+
+Si le lecteur démarre en HEVC ou en AV1 et que le direct est indisponible, le script peut aussi utiliser un enregistrement public récent de la même émission. Il vérifie la vidéo avant de passer au format AVC. Le lecteur revient au direct dès que possible. Une réponse tardive de la chaîne précédente ne doit plus relancer le lecteur pendant ce changement de format.
 
 Sur un direct en HEVC ou AV1 qui démarre par une pub, le script vérifie plus tôt la vidéo mobile en AVC si le flux mobile ne propose pas le format du lecteur. Une réponse dans le format initial garde la priorité pendant la courte vérification de compatibilité.
 

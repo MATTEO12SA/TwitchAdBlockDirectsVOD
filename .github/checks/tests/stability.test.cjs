@@ -2269,7 +2269,8 @@ test('a late AVC segment can still end a pre-roll after the ordinary page retrie
         }
         await poll;
         const once=['video','failed','retired','changed','replaced','other-break'].includes(mode);
-        assert.deepEqual(reads,once?[364]:['ads','fourth'].includes(mode)?[364,1864,3364,4864]:[],mode);
+        // The last check leaves one second for the response inside the 18 s window.
+        assert.deepEqual(reads,once?[364]:['ads','fourth'].includes(mode)?[364,1864,3364,4059]:[],mode);
         assert.equal(scope.messages.filter(m=>m.kind==='codec-avc').length,Number(mode==='video'||mode==='fourth'),mode);
         if(mode==='ads'||mode==='failed')assert.equal(next,lane.backupWaitUntil,mode);
         assert.equal(lane.rows.size,0);
@@ -3478,6 +3479,25 @@ test('a codec reload cannot leave a temporary 1080p or 360p setting if the tab c
     }
 });
 
+test('a late opening cannot reload another live or an earlier visit on the same worker',()=>{
+    for(const mode of ['same','away','new-click','revisit','paused']){
+        const {scope,click,core}=readyPlayer(mode==='away'?'away':mode==='paused'?'paused':'same');
+        const {player,state}=scope.getPlayerAndState();
+        const calls=[];
+        scope.skipRepairOffline=()=>false;
+        scope.iosSoftReload=false;
+        scope.getPlayerAndState=()=>({player,state});
+        state.setSrc=()=>calls.push('load');
+        player.play=()=>{};
+        const opening={channel:'test',started:click.at+1000,worker:core.worker};
+        if(mode==='new-click'||mode==='revisit')scope.playerBufferState.openingClick={
+            path:mode==='new-click'?'/next':'/test',at:click.at+3000};
+        scope.advance(14900);
+        scope.doTwitchPlayerTask('codec-avc',{opening});
+        assert.deepEqual(calls,mode==='same'?['load']:[],mode);
+    }
+});
+
 test('a healthy return close to live avoids a seek, with catch-up retained at three seconds',()=>{
     for(const [latency,ahead,expected] of [[1.75,1.63,10],[2.99,2.4,10],[3,1.3,10],[3,2.5,11.4],[9,6,14.9]]){
         const {scope}=engine();
@@ -4538,6 +4558,142 @@ test('public archive rejects stale, ended, interrupted, malformed and advertisin
     const mp4 = text.replace('#EXTM3U','#EXTM3U\n#EXT-X-MAP:URI="init-0.mp4"').replaceAll('.ts','.mp4');
     assert.equal(parse(mp4).map,'init-0.mp4');
     assert.equal(parse(mp4.replace('init-0','../init-0')),null);
+});
+
+test('a late opening still samples the page once in the last second of the retry budget',async()=>{
+    for(const mode of ['video','late','empty','skipped','stale','second','busy','mobile','replaced']){
+        const {scope,stream,lane,ad,small}=fastOpening();
+        const now=scope.Date.now(),q=new Map(),reads=[];
+        scope.setTimeout=(f,ms)=>{q.set(f,scope.Date.now()+ms);return f;};
+        scope.clearTimeout=f=>q.delete(f);
+        stream.Urls[media].Codecs='hev1';
+        stream.ModifiedM3U8='avc-master';
+        stream.IsShowingAd=lane.coldStart=lane.breakActive=lane.roundFoundNothing=true;
+        stream.AdBreakStartedAt=now-(mode==='late'?18001:16800);
+        stream.BackupSessionAdSince.mobile_feed=mode==='mobile'?0:now-11000;
+        lane.mainSeenAt=now;
+        lane.backupRounds=7;
+        lane.pageChecks=9;
+        lane.latePageChecks=mode==='skipped'?5:mode==='second'?2:4;
+        lane.pageReturn={url:small,end:now-10800,checked:now-410};
+        lane.backupWaitUntil=now+(mode==='busy'?700:2300);
+        const until=lane.backupWaitUntil;
+        let next;
+        scope.tableOpenBackup=async()=>{next=scope.Date.now();stream.Retired=true;return false;};
+        const poll=scope.tablePollBackup(stream,lane,async url=>{
+            assert.equal(url,small);
+            reads.push(scope.Date.now()-now);
+            if(mode==='stale')lane.generation++;
+            if(mode==='replaced')stream.AdBreakStartedAt++;
+            return new Response(mode==='empty'?ad:playlist(100,14));
+        });
+        for(let i=0;i<32&&q.size;i++){
+            const [f,t]=[...q].sort((a,b)=>a[1]-b[1])[0];
+            q.delete(f);scope.advance(t-scope.Date.now());f();await new Promise(setImmediate);
+        }
+        await poll;
+        assert.deepEqual(reads,['late','skipped','busy','mobile'].includes(mode)?[]:[200],mode);
+        assert.equal(scope.messages.filter(m=>m.kind==='codec-avc').length,Number(['video','second'].includes(mode)),mode);
+        if(['empty','busy','late','mobile'].includes(mode))assert.equal(next,until,mode);
+    }
+});
+
+test('a verified archive on an empty enhanced opening goes only to the matching AVC player',async()=>{
+    for(const mode of ['video','av1','denied','different','redirect','retire','new','early','no-mobile','source',
+        'missing','clean','sub','midroll','off','old','replaced','changed','other','wrong-height','live','prior']){
+        const {scope,stream,lane:avc,get,queries,fetched}=archiveFixture(mode);
+        const url='https://video-weaver.test.ttvnw.net/hevc.m3u8';
+        const lane=scope.tableLane(stream,url),now=scope.Date.now();
+        scope.StreamInfosByUrl[url]=stream;
+        stream.Urls[url]={Codecs:mode==='av1'?'av01.0.08M.08':'hev1',Resolution:'2560x1440',FrameRate:60};
+        stream.ModifiedM3U8=mode==='missing'?null:'#EXTM3U\n'+variant('1280x720',60,avc.url);
+        Object.assign(lane,{coldStart:true,breakActive:true,mainSeenAt:now,mainMs:0,roundFoundNothing:mode!=='early',
+            mobileAd:mode!=='no-mobile',discSeq:0});
+        if(mode==='clean')lane.top=11;
+        if(mode==='sub')stream.ViewerAdFree=true;
+        if(mode==='midroll')stream.IsMidroll=true;
+        if(mode==='off')stream.OpeningArchiveAllowed=false;
+        if(mode==='source')stream.Urls[avc.url].Codecs='hev1';
+        if(mode==='prior')stream.IsUsingModifiedM3U8=true;
+        scope.prepareOpeningArchive(stream,lane,async address=>{
+            const result=await get(address);
+            if(fetched.length===2){
+                if(mode==='replaced')stream.AdBreakStartedAt++;
+                if(mode==='old')scope.advance(30000);
+                if(mode==='changed')lane.generation++;
+                if(mode==='live')stream.OpeningVideoSent=true;
+                if(mode==='other')scope.StreamInfosByUrl[avc.url]=null;
+            }
+            return result;
+        });
+        await new Promise(setImmediate);
+        const ok=['video','av1','wrong-height'].includes(mode);
+        assert.equal(scope.messages.filter(m=>m.kind==='codec-avc').length,Number(ok),mode);
+        assert.equal(scope.openingArchiveWindow(stream,lane,scope.Date.now()),null,mode);
+        assert.equal(stream.ArchiveServed,false,mode);
+        if(['early','no-mobile','source','missing','clean','sub','midroll','off','prior'].includes(mode))assert.equal(queries.length,0,mode);
+        if(!ok)continue;
+        assert.equal(fetched.length,2);
+        if(mode==='wrong-height')stream.Urls[avc.url].Resolution='640x360';
+        scope.prepareOpeningArchive(stream,avc,get);
+        const text=scope.openingArchiveWindow(stream,avc,scope.Date.now());
+        if(mode==='wrong-height'){assert.equal(text,null);continue;}
+        assert.match(text,/720\/1\.ts/);
+        assert.equal(fetched.length,2,'no second request for the same segment window');
+        assert.equal(queries.length,2);
+        avc.top=42;
+        assert.equal(scope.openingArchiveWindow(stream,avc,scope.Date.now()),null);
+    }
+});
+
+test('when every live source advertises, the enhanced player reloads once, reads AVC and returns to live',async()=>{
+    for(const mode of ['video','denied','different','offline','mobile','late-mobile','retired']){
+        const {scope,stream,lane,get,queries,fetched}=archiveFixture(mode);
+        const hd=lane.url,url='https://video-weaver.test.ttvnw.net/1440.m3u8';
+        stream.IsShowingAd=false;
+        stream.TableLanes=Object.create(null);
+        stream.Urls[hd].Url=hd;
+        stream.ResolutionList.push(stream.Urls[url]={Url:url,Codecs:'hev1',Resolution:'2560x1440',FrameRate:60});
+        scope.StreamInfosByUrl[url]=stream;
+        stream.ModifiedM3U8='#EXTM3U\n'+variant('1280x720',60,hd);
+        const ad='#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n'+adTag.trimEnd()+',X-TV-TWITCH-AD-ROLL-TYPE="PREROLL"\n'+commercial.repeat(3);
+        const seen=new Set();
+        scope.openBackupSession=async(info,type)=>{
+            info.BackupSessionStartedAt[type]=scope.Date.now();
+            return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant('1280x720',60,type);
+        };
+        const fetch=async u=>{
+            if(u.includes('/vod/')||u.includes('cloudfront.net')){
+                if(mode==='retired')scope.retireStream(stream);
+                if(mode==='late-mobile')stream.OpeningVideoSent=true;
+                if(mode==='offline')return new Response('',{status:404});
+                return get(u);
+            }
+            seen.add(u);
+            return new Response(mode==='mobile'&&u==='mobile_feed'?playlist(100,14):ad);
+        };
+        const first=scope.processPlaylist(url,ad,fetch);
+        await new Promise(setImmediate);
+        const before=scope.messages.filter(m=>m.kind==='codec-avc');
+        assert.equal(before.length,Number(mode==='video'||mode==='mobile'),mode);
+        if(mode==='mobile'){assert.equal(queries.length,0);continue;}
+        assert.ok(seen.has('mobile_feed')&&seen.size>2,mode);
+        assert.equal(queries.length,mode==='different'?1:2,mode);
+        assert.doesNotMatch(await first,/Amazon|\.ts/);
+        if(mode!=='video')continue;
+        assert.equal(stream.ArchiveServed,false);
+        const window=await scope.processPlaylist(hd,ad,fetch);
+        assert.match(window,/720\/1\.ts/);
+        assert.doesNotMatch(window,/Amazon|ad\.ts/);
+        assert.equal(fetched.length,2);
+        assert.equal(stream.ArchiveServed,true);
+        const live=await scope.processPlaylist(hd,playlist(110,6),fetch);
+        assert.match(live,/fixture\.invalid\/\d+\.ts/);
+        assert.match(live,/#EXT-X-DISCONTINUITY\n/);
+        assert.doesNotMatch(live,/Amazon|ad\.ts|cloudfront/);
+        assert.equal(scope.messages.filter(m=>m.kind==='codec-avc').length,1);
+        scope.retireStream(stream);
+    }
 });
 
 function archiveFixture(change='') {

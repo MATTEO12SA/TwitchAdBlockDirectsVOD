@@ -2552,6 +2552,7 @@
                     const tail = lane.coldStart && !streamInfo.OpeningVideoSent && !streamInfo.ArchiveServed &&
                         parsed.hasAdSegment && parsed.liveAfterAds > 0;
                     if (tableBackupHasAd(parsed) && !tail) {
+                        if (type === 'mobile_feed' && parsed.hasAdSegment) lane.mobileAd = true;
                         streamInfo.BackupSessionAdSince[type] ||= Date.now();
                         if (Number.isFinite(parsed.adEndsAt)) (lane.backupAdEndsAt || (lane.backupAdEndsAt = new Map())).set(type, parsed.adEndsAt);
                         continue;
@@ -2665,27 +2666,32 @@
                 if (!lane.backup) {
                     const remaining = lane.backupWaitUntil - Date.now();
                     if (remaining > 0) {
-                        // The page can leave its pre-roll before every backup. Check just this
-                        // existing rendition for up to six seconds, including the first slow round.
-                        // When the page's estimate is early, the last check can expire while a
-                        // regular read is still in flight. Once the five page retries stop, use
-                        // up to four idle slots on that same URL, only during the first 18 s.
-                        // An end time is not evidence that the video is live.
+                        // The ad end date is only an estimate. Keep the main and mobile polls
+                        // on time. After five empty rounds the page can return before its
+                        // estimate or well after it. Use only this already known AVC URL.
                         const page = lane.pageReturn;
                         const now = Date.now(), started = streamInfo.AdBreakStartedAt;
                         const regular = page && lane.pageChecks < 8 && now <= page.end + 6000;
+                        const early = regular && !lane.pageChecks && !lane.earlyPageChecked && !idleMobile &&
+                            lane.roundFoundNothing && streamInfo.BackupSessionAdSince.mobile_feed &&
+                            lane.backupRounds >= 5 && page.end - now >= 700;
                         const empty = page && !regular && lane.roundFoundNothing && streamInfo.BackupSessionAdSince.mobile_feed;
                         const extra = empty && lane.pageChecks > 0 && lane.pageChecks < 9 && now <= page.end + 7200;
                         const late = empty && !extra && !idleMobile && lane.pageChecks > 0 && lane.backupRounds > 5 &&
-                            lane.latePageChecks < 4 && started > 0 && now >= started && now - started <= 18000;
+                            lane.latePageChecks < 5 && started > 0 && now >= started && now - started <= 18000;
+                        // A request sent just before the first live segment can still return
+                        // an ad. Reserve a last check with room for its response before 18 s.
+                        const last = late && (lane.latePageChecks === 4 ||
+                            (lane.latePageChecks > 0 && page.checked + 1500 >= started + 17000));
                         let untilPage = Infinity;
                         if ((regular || extra || late) && waiting()) {
-                            const gap = late && lane.latePageChecks ? 1500 : 500;
-                            const offset = late ? 6600 : extra ? 6250 : lane.pageChecks * 800;
-                            untilPage = Math.max(page.checked + gap, page.end + offset) - now;
+                            const gap = late && lane.latePageChecks && !last ? 1500 : 500;
+                            const offset = early ? -1200 : late ? 6600 : extra ? 6250 : lane.pageChecks * 800;
+                            untilPage = Math.max(page.checked + gap, page.end + offset, last ? started + 17000 : 0) - now;
                         }
-                        if (untilPage <= 0 && remaining >= (late ? 550 : 350)) {
-                            if (late) lane.latePageChecks++;
+                        if (untilPage <= 0 && remaining >= (early ? 700 : late ? 550 : 350)) {
+                            if (early) lane.earlyPageChecked = true;
+                            else if (late) lane.latePageChecks = last ? 5 : lane.latePageChecks + 1;
                             else lane.pageChecks = extra ? 9 : lane.pageChecks + 1;
                             page.checked = now;
                             const r = await tableReadBackup(streamInfo, realFetch, page.url, Math.min(700, remaining)).catch(() => null);
@@ -2766,6 +2772,9 @@
                     }
                     streamInfo.AllBackupsAdLaden = adSeen;
                     lane.roundFoundNothing = true;
+                    if (canSwitch && coldCodec && lane.mobileAd && !lane.backupRounds && waiting()) {
+                        prepareOpeningArchive(streamInfo, lane, realFetch);
+                    }
                     // tableMoveToAvc also returns true to forbid blanks on an enhanced-only player.
                     // Without an AVC master, keep checking compatible sessions for the end of their own ad.
                     if (canSwitch && !coldCodec && tableMoveToAvc(streamInfo, lane, 'no backup in its codec')) break;
@@ -2927,6 +2936,7 @@
         streamInfo.OpeningVideoSent = false;
         streamInfo.ArchiveServed = false;
         streamInfo.OpeningArchiveFailure = false;
+        streamInfo.PendingAvcArchive = null;
         streamInfo.OpeningArchiveInfo = null;
         streamInfo.OpeningArchiveMaster = null;
         streamInfo.OpeningArchiveAllowed = OpeningArchive && /"preroll"/i.test(textStr) && !SimulatedAdsDepth;
@@ -2938,6 +2948,7 @@
     }
     function tableBreakEnded(streamInfo, now) {
         streamInfo.FirstMobile = null;
+        streamInfo.PendingAvcArchive = null;
         streamInfo.OpeningArchiveInfo = streamInfo.OpeningArchiveMaster = null;
         const seconds = streamInfo.AdBreakStartedAt ? Math.round((now - streamInfo.AdBreakStartedAt) / 1000) : 0;
         streamInfo.IsShowingAd = false;
@@ -3034,16 +3045,52 @@
         return {map, tail, age, target};
     }
     function prepareOpeningArchive(stream, lane, realFetch) {
-        const channel = stream.ChannelName, want = stream.Urls[lane.url];
+        const channel = stream.ChannelName, source = stream.Urls[lane.url];
         if (!lane.coldStart || !BackupAsOwnViewer || stream.ViewerAdFree || stream.IsMidroll ||
             !stream.OpeningArchiveAllowed || !/^[a-z0-9_]{1,25}$/.test(channel) ||
-            videoCodecFamily(want?.Codecs) !== 'avc' || !stream.ResolutionList.length ||
+            !source || !stream.ResolutionList.length || stream.OpeningVideoSent ||
             !/^https:\/\/[\w.-]+\.ttvnw\.net\//.test(lane.url)) return;
-        const generation = lane.generation;
-        const d = lane.archive ??= {generation, queue:[], until:stream.AdBreakStartedAt + 65000, retries:0};
+        const generation = lane.generation, started = stream.AdBreakStartedAt;
+        const family = videoCodecFamily(source.Codecs);
+        const enhanced = family === 'hevc' || family === 'av1';
+        const pending = stream.PendingAvcArchive;
+        let want = source, target;
+        if (enhanced) {
+            // Only a failed live search may prepare a change of decoder. Never
+            // put an AVC archive window in an HEVC or AV1 response.
+            if (!lane.roundFoundNothing || !lane.mobileAd || !stream.ModifiedM3U8 ||
+                stream.IsUsingModifiedM3U8 || stream.ArchiveServed || pending) return;
+            target = tablePickVariant(stream.ModifiedM3U8, {...source, Codecs:'avc1'}, 0)?.url;
+            want = stream.Urls[target];
+            if (!want || videoCodecFamily(want.Codecs) !== 'avc' || StreamInfosByUrl[target] !== stream) return;
+        } else if (family !== 'avc') return;
+        // The player chooses its own AVC rendition after reload. Only transfer
+        // to that exact rendition on the same visit, while the verified tail is fresh.
+        if (!enhanced && !lane.archive && pending?.ready && stream.IsUsingModifiedM3U8 &&
+            pending.avcUrl === lane.url && pending.resolution === want.Resolution && pending.started === started &&
+            pending.source.generation === pending.generation && pending.source.breakActive && pending.source.top === null &&
+            StreamInfosByUrl[pending.source.url] === stream && StreamInfosByUrl[lane.url] === stream &&
+            StreamInfos[channel] === stream && !stream.Retired && !stream.ArchiveServed &&
+            Date.now() < pending.expiry && Date.now() < pending.until && !tableOpeningObsolete(stream, lane)) {
+            stream.PendingAvcArchive = null;
+            lane.archive = pending;
+            pending.generation = generation;
+            delete pending.source;
+            pending.timer = setTimeout(() => {
+                if (lane.archive === pending) prepareOpeningArchive(stream, lane, realFetch);
+            }, Math.max(0, pending.next - Date.now()));
+            lane.finishOpening?.();
+            return;
+        }
+        const fresh = () => ({generation, queue:[], until:started + 65000, retries:0});
+        const d = enhanced ? (stream.PendingAvcArchive = {...fresh(), started, source:lane, avcUrl:target, resolution:want.Resolution}) :
+            (lane.archive ??= fresh());
         const current = () => !stream.Retired && !stream.OpeningVideoSent && stream.IsShowingAd &&
             StreamInfos[channel] === stream && StreamInfosByUrl[lane.url] === stream &&
-            lane.archive === d && generation === d.generation && generation === lane.generation &&
+            stream.AdBreakStartedAt === started && generation === d.generation && generation === lane.generation &&
+            (enhanced ? stream.PendingAvcArchive === d && !stream.IsUsingModifiedM3U8 && !stream.ArchiveServed &&
+                stream.ModifiedM3U8 && StreamInfosByUrl[target] === stream && stream.Urls[target] === want &&
+                videoCodecFamily(want.Codecs) === 'avc' : lane.archive === d) &&
             lane.breakActive && lane.top === null && lane.servedTo === null && lane.rawServedTo === null &&
             Date.now() < d.until && tableWantsBackup(lane, Date.now()) && !tableOpeningObsolete(stream, lane);
         if (d.busy || d.failed || Date.now() < d.next || !current()) return;
@@ -3108,6 +3155,14 @@
             d.expiry = now + 25000 - list.age;
             const delay = Math.max(1400, Math.min(8500, 10300 - list.age));
             d.next = now + delay;
+            if (enhanced) {
+                // Leave enough time for the player to request the AVC master.
+                // The live search continues if the archive is unavailable.
+                if (d.expiry - now < 3000 || !d.queue.length || !current()) return;
+                d.ready = true;
+                if (tableMoveToAvc(stream, lane, 'recent archive after empty pre-roll', true)) lane.finishOpening?.();
+                return;
+            }
             d.timer = setTimeout(() => { if (current()) prepareOpeningArchive(stream, lane, realFetch); }, delay);
             // A verified, recent segment can arrive while a probe is still
             // outstanding. The live table always gets first refusal on wake.
@@ -3117,7 +3172,7 @@
             if (!current()) return;
             // A CDN can still be serving an old snapshot on the first read.
             // Retry the same public list only, never a denied permission.
-            if (d.variant && error?.message !== 'gap' && d.retries++ < 2) {
+            if (!enhanced && d.variant && error?.message !== 'gap' && d.retries++ < 2) {
                 d.next = Date.now() + 1200;
                 d.timer = setTimeout(() => { if (current()) prepareOpeningArchive(stream, lane, realFetch); }, 1200);
                 return;
@@ -3237,6 +3292,7 @@
             lane.backupRounds = 0;
             lane.pageReturn = null;
             lane.pageChecks = 0;
+            lane.earlyPageChecked = false;
             lane.latePageChecks = 0;
             lane.archive = lane.archiveLast = null;
             lane.mobileAd = false;
@@ -4811,6 +4867,13 @@
     // keepPlace: the end of a break whose live playlist was released after blank video: no move ahead (see releaseReturn).
     // MATTEO12SA 39.7.0: noBlindReload: a playing player whose delay behind live cannot be read is left alone.
     function doTwitchPlayerTask(reloadKind, {afterHoleJump, keepPlace, reason, noBlindReload, opening} = {}) {
+        // A worker can outlive a channel visit. A delayed codec change must not
+        // interrupt the next stream, including a return to the same channel.
+        if (opening && reloadKind === 'codec-avc') {
+            const path = location.pathname.toLowerCase().replace(/\/$/, '');
+            if ((/^\/\w+$/.test(path) && path !== '/' + opening.channel) ||
+                playerBufferState.openingClick?.at > opening.started) return;
+        }
         const isReload = reloadKind !== 'resume';
         if (isReload && skipRepairOffline()) return;// MATTEO12SA 38.2.0
         const playerAndState = getPlayerAndState();

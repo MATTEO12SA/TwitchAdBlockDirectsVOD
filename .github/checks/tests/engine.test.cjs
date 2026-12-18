@@ -270,10 +270,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Prepare the mobile master on a live channel click in the navigation search tray.
 //      Keep only real AVC variants during the swap. Avoid writing the temporary quality on either codec reload.
 //      Once regular retries stop, check a late page return in idle slots while the same pre-roll is still active.
+//      Cover both sides of an inaccurate end estimate. After an empty round with a mobile ad,
+//      a recent public archive can enable an AVC switch. Reject reloads from an earlier visit.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '820210cb9d4454f862710af2f85a24b990c764df7bd1e5471689bf1f3b1da8da');
+        '84db854ffe923d67f16d34cd0f32aa9d0d5c046aab48ae7853734ca28d7cb476');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
