@@ -777,6 +777,37 @@ test('missed-ad alarm: segments that are not live, with no known ad marker, are 
     clock.now += 31000; report(unmarked, info); assert.equal(posted.length, 2);
 });
 
+test('a display ad alone leaves the live playlist playing', () => {
+    const scope = vm.createContext({});
+    vm.runInContext([grab('declareOptions'), grab('hasAdTags'), 'declareOptions(globalThis);'].join('\n'), scope);
+    const live = '#EXTM3U\n#EXT-X-DATERANGE:ID="slot",CLASS="twitch-maf-ad"\n#EXTINF:2,live\n0.ts\n';
+    assert.equal(scope.hasAdTags(live), false);
+    assert.equal(scope.hasAdTags(live + '#EXT-X-CUE-OUT:30\n'), true);
+});
+
+test('a clean mobile opening hands its first numbered segment to the player before polling again', async () => {
+    // One finite read. A broken selector must fail the assertion without scheduling endless retries.
+    const segment = { n: 0 };
+    const parsed = { ok: true, firstLive: segment, lastLive: segment };
+    const backup = { playerType: 'mobile_feed', resolution: '1920x1080', lastLive: null,
+        firstRead: Promise.resolve({status:200, parsed}) };
+    const stream = { BackupSessionAdSince: {mobile_feed:100}, BackupEncodingsM3U8Cache: {} };
+    const lane = { generation:1, breakActive:true, mainEdge:null, backup };
+    const trace = [];
+    const scope = vm.createContext({
+        SimulatedAdsDepth:0, tableWantsBackup:()=>!!lane.backup, tableAlignByDate:()=>true,
+        tableBackupHasAd:()=>false, tableAbsorb:(_,data)=>trace.push(data.lastLive.n),
+        vaftLog() {}, setTimeout(resolve,ms) { trace.push(ms); stream.Retired = true; resolve(); }
+    });
+    vm.runInContext(grab('tablePollBackup'), scope);
+    await scope.tablePollBackup(stream,lane);
+    assert.deepEqual(trace,[0,1000]);
+    assert.equal(lane.backupFirst,0);
+    assert.equal(lane.backupDelivered,true);
+    assert.equal(stream.ActiveBackupPlayerType,'mobile_feed');
+    assert.equal(stream.BackupSessionAdSince.mobile_feed,undefined);
+});
+
 // 38.1.0: a live playlist the engine does not track passes unfiltered; with ads, the player is reloaded (bounded).
 test('untracked playlists: ads get a reload, at most one per 30 s and two per 10 minutes; VOD and mini player left alone', () => {
     const pieces = ['declareOptions', 'hasAdTags', 'planUntrackedAdReload'].map(grab);

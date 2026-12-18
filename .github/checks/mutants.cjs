@@ -4,12 +4,11 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFile } = require('node:child_process');
 
 const scriptPath = path.join(__dirname, '..', '..', 'vaft.user.js');
 const NODE_FILES = ['tests/release.test.cjs', 'tests/engine.test.cjs', 'tests/stability.test.cjs', 'tests/vod.test.cjs', 'tests/client-ads.test.cjs', 'tests/alarm.test.cjs'];
-// Quickest first: each mutant stops at the first file that sees it. The page side is in four files since 9 Dec 2026
-// (one file of about 11 min before): a mutant the first of them sees no longer waits for the other three.
+// Each mutant stops at the first file that detects the fault unless --all-files was requested.
 const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/native-xhr.cjs', 'tests/held-break.cjs', 'tests/zero-360p.cjs',
     'tests/page-player-recovery.cjs', 'tests/page-player-mark.cjs', 'tests/page-player-end.cjs', 'tests/page-player-end-2.cjs', 'tests/page-player.cjs', 'tests/live-table.cjs'];
 
@@ -272,7 +271,7 @@ const MUTANTS = [
     ['son-geste-ignore', 'la sourdine de la personne juste après la remise du son par le script est ignorée', [['target?.muted === playerBufferState.lastOwnMuted', 'true']], ['tests/engine.test.cjs']],
     ['son-clic-bloque', 'un clic ou la molette pendant le rechargement laisse le son coupé', [['const sameReload = () => reloadId === playerBufferState.reloadId && path === location.pathname &&', 'const sameReload = () => reloadId === playerBufferState.reloadId && samePage() &&']], ['tests/page-player.cjs']],
     ['reglages-oublies', 'un réglage remis à zéro par Twitch pendant le rechargement n\'est pas rétabli', [['} else if (!viewerActed && value !== null) {', '} else if (false) {']], ['tests/page-player.cjs']],
-    ['fin-de-pub-abandonnee', 'un lecteur reparti seul pendant l\'attente n\'a plus de contrôle du retard', [["if (Number.isFinite(latency) && latency >= 0 && latency < 3600) doTwitchPlayerTask('post-ad', {afterHoleJump:gap.moved, keepPlace, noBlindReload:true});", 'void latency;']], ['tests/page-player.cjs']],
+    ['fin-de-pub-abandonnee', 'un lecteur reparti seul pendant l\'attente n\'a plus de contrôle du retard', [["if (Number.isFinite(latency) && latency >= 0 && latency < 3600) doTwitchPlayerTask('post-ad', {afterHoleJump:gap.moved, keepPlace, noBlindReload:true});", 'void latency;']], ['tests/page-player-recovery.cjs']],
     // 40.0.0: one engine. Each protection of the 40, anchored on the line that brings it.
     ["numeros-de-session-absents", "une playlist sans numéros de Twitch n'est plus numérotée par sa position", [["!numbered ? parsed.mediaSequence + parsed.segments : null", "null"]]],
     ["numeros-sans-suite", "la perte des numéros de Twitch change les numéros du lecteur", [["lane.numberShift = parsed.mediaSequence + parsed.lastLive.index - parsed.lastLive.n - lane.mainK;", "lane.numberShift = 0;"]]],
@@ -291,8 +290,8 @@ const MUTANTS = [
     ["roue-sans-secours", "sans aucun flux de secours, le lecteur bloqué n'est plus rechargé", [["streamInfo.AllBackupsAdLaden = adSeen;", "streamInfo.AllBackupsAdLaden = true;"]], ["tests/page-player-end.cjs"]],
     ["annonce-direct-refusee", "pendant la pub, l'annonce du premier segment du direct est refusée", [["confirmed: returning === 3 && live !== null", "confirmed: false"]], ["tests/live-table.cjs"]],
     ["annonce-direct-videe", "l'annonce d'un segment du direct après la pub reçoit la vidéo vide", [["                if (item.n === null && !item.afterLiveMark) AdSegmentCache.set(item.url, now);\n", "                if (item.n === null) AdSegmentCache.set(item.url, now);\n"]], ["tests/held-break.cjs"]],
-    ["saut-recharge-trop-tot", "après un saut pendant la pub, le contrôle de fin recharge sans attendre 3 s", [["const wait = movedInBreak ? 3000 - (Date.now() - (gap.movedAt || 0)) : 0;", "const wait = 0;"]], ["tests/page-player.cjs"]],
-    ["donnees-vues-a-chaque-tour", "le lecteur qui a joué hors d'une pub n'est plus noté comme ayant eu des données", [["                if (video && video.readyState >= 3) playerBufferState.hasHadData = true;\n", ""]], ["tests/page-player.cjs"]],
+    ["saut-recharge-trop-tot", "après un saut pendant la pub, le contrôle de fin recharge sans attendre 3 s", [["const wait = movedInBreak ? 3000 - (Date.now() - (gap.movedAt || 0)) : 0;", "const wait = 0;"]], ["tests/page-player-recovery.cjs"]],
+    ["donnees-vues-a-chaque-tour", "le lecteur qui a joué hors d'une pub n'est plus noté comme ayant eu des données", [["                if (video && video.readyState >= 3) playerBufferState.hasHadData = true;\n", ""]], ["tests/page-player-recovery.cjs"]],
     ["annonce-apres-nouvelle-pub", "une annonce d'avance après la balise d'une nouvelle pub garde le numéro du direct", [["                returning = 0;// MATTEO12SA 40.0.0: a new ad\n                newAd = true;\n", ""]]],
     ["annonce-sous-cue", "une annonce d'avance sous CUE-OUT reste celle du direct", [["                cue = true;\n                returning = 0;\n", "                cue = true;\n"], ["if (cue || newAd || (parsed.hasAds", "if (newAd || (parsed.hasAds"]]],
     ["annonce-apres-coupure", "une deuxième coupure après la fin de pub garde l'annonce du direct", [["returning = returning === 1 ? 2 : 0;", "if (returning === 1) returning = 2;"]]],
@@ -321,7 +320,14 @@ const nodeOnly = args.includes('--node-only');
 const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
-    stability: ['clic-retour','clic-meme-chaine','clic-lecture-native','clic-ancien-lecteur','clic-preroll-source','clic-double-lecture',
+    stability: [
+        '360p-devant','annonce-direct-refusee','avance-minuscule','avance-sans-reserve',
+        'bandeau-vide','fin-de-pub-jamais','mobile-feed-retire','pip-a-coup-inutile',
+        'pub-annoncee-gardee','retour-direct-jamais','saut-trou-jamais','secours-froids',
+        'secours-sans-delai','segments-pub-passent','sessions-jetees','table-annonces-pub-prises',
+        'table-annonces-refusees-apres-pub','table-autre-qualite-ignoree','table-sans-controle-fin','table-sans-coupure',
+        'table-sans-rythme','video-vide-cassee',
+        'clic-retour','clic-meme-chaine','clic-lecture-native','clic-ancien-lecteur','clic-preroll-source','clic-double-lecture',
         'clic-reserve-courte','clic-secours-retarde','clic-reprise-source','clic-alerte-images',
         'clic-reserve-rapide','clic-reserve-borne','clic-image-recente','retour-proche','horloge-fixe','horloge-coupure',
         'secours-lecteur-termine','secours-ancien-worker','secours-pause-manuelle',
@@ -354,24 +360,41 @@ const groups = {
         'mobile-origine', 'archive-emission', 'archive-fraicheur', 'archive-retour', 'archive-pause', 'archive-trou', 'archive-duree', 'archive-horloge',
         'archive-bloquee','archive-double','mobile-tardif',
         'intervalle-mobile', 'intervalle-mobile-retard', 'intervalle-decale'],
-    engine: ['vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero','vod-titre'],
+    engine: [
+        'demarrage-tardif-ignore','detection-off','flux-en-pause-oublie','flux-non-suivi-en-boucle',
+        'flux-non-suivi-ignore','hors-connexion-abandon','incrustation-passe','indice-alarme-muet',
+        'lecteur-mort-en-boucle','lecteur-mort-ignore','molette-coupe','onglet-cache-avoue',
+        'son-geste-ignore','timestamp-cite','secours-jamais-pris','incrustation-prise-pour-coupure',
+        'vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero','vod-titre'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large','vod-contexte'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
     alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette','alarme-retard','alarme-visite']
 };
-const target = new Map(Object.entries(groups).flatMap(([name, ids]) => ids.map(id => [id, 'tests/' + name + '.test.cjs'])));
+const targets = Object.entries(groups).flatMap(([name, ids]) => ids.map(id => [id, 'tests/' + name + '.test.cjs']));
+const target = new Map(targets);
 const ids = new Set(MUTANTS.map(([id]) => id));
 const invalid = args.filter(a => !['--node-only', '--all-files', '--full'].includes(a) && !ids.has(a));
-if (invalid.length || ids.size !== MUTANTS.length || [...target.keys()].some(id => !ids.has(id))) {
+if (invalid.length || ids.size !== MUTANTS.length || target.size !== targets.length || [...target.keys()].some(id => !ids.has(id))) {
     console.error('Sélection invalide ou identifiants en double', invalid);
     process.exit(2);
 }
 const selected = MUTANTS.filter(([id]) => quick ? target.has(id) : !only.length || only.includes(id));
 const files = quick ? [...new Set(target.values())] : nodeOnly ? NODE_FILES : [...NODE_FILES, ...BROWSER_FILES];
+// Only the Node sample is safe to run in parallel. Each job owns a separate script
+// and process. Browser timings remain sequential in the full audit.
+const jobs = Number(process.env.VAFT_MUTATION_JOBS ?? Math.min(4, Math.max(1, Math.floor(os.availableParallelism() / 2))));
+if (!Number.isInteger(jobs) || jobs < 1 || jobs > 4) {
+    console.error('VAFT_MUTATION_JOBS doit valoir 1, 2, 3 ou 4');
+    process.exit(2);
+}
 const original = fs.readFileSync(process.env.VAFT_TEST_SCRIPT || scriptPath, 'utf8').replace(/\r\n/g, '\n');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vaft-mutants-'));
-function runFile(testFile, script, repeat) {
+async function runFile(testFile, script, repeat) {
     const args = ['--test', '--test-reporter=tap'];
+    // execFile already isolates this single file. Avoid an extra Node process on
+    // versions which support this flag. Keep the usual runner for browser suites.
+    const node = NODE_FILES.includes(testFile);
+    if (node && process.allowedNodeEnvironmentFlags.has('--test-isolation')) args.push('--test-isolation=none');
     // The first pass always runs the entire file. Reproduce the observed failures
     // in a fresh process, without running unrelated stability tests a second time.
     if (repeat && testFile === 'tests/stability.test.cjs' && repeat.length <= 20 &&
@@ -379,33 +402,45 @@ function runFile(testFile, script, repeat) {
         const names = repeat.map(name => name.replace(/[.*+?^${}()[\]\\|]/g, '\\$&'));
         args.push('--test-name-pattern=^(?:' + names.join('|') + ')$');
     }
-    const run = spawnSync(process.execPath, [...args, testFile], {
-        cwd: __dirname, encoding: 'utf8', timeout: NODE_FILES.includes(testFile) ? 60000 : 600000,
+    const run = await new Promise(resolve => execFile(process.execPath, [...args, testFile], {
+        cwd: __dirname, encoding: 'utf8', windowsHide: true, timeout: node ? 60000 : 600000,
         env: { ...process.env, VAFT_TEST_SCRIPT: script, VAFT_TEST_MUTANT: '1' }
-    });
+    }, (error, stdout) => resolve({ stdout, status: error ? error.code : 0, signal: error?.signal,
+        error: error && (error.code !== 1 || error.killed) ? error : null })));
     const output = run.stdout || '';
     const names = [...output.matchAll(/^\s*not ok \d+ - (.+)$/gm)].map(m => m[1].trim())
         .filter(n => !n.endsWith('.cjs') && !/\s# (TODO|SKIP)\b/.test(n));
     const passed = Number(output.match(/^# pass (\d+)/m)?.[1]);
     const failed = Number(output.match(/^# fail (\d+)/m)?.[1]);
-    if (run.error || run.signal || !(passed + failed > 0) || failed !== names.length ||
+    if (run.error || run.signal || !(passed + failed > 0) || failed !== names.length || !/^# cancelled 0\s*$/m.test(output) ||
         run.status !== (failed ? 1 : 0) || /failureType: '(?:testTimeoutFailure|cancelledByParent|testAborted)'/.test(output) ||
         /^(?:# )?Error: .*asynchronous activity|^# (?:Warning|Error): .*after the test/m.test(output)) {
         throw Error(path.basename(script) + ' — ' + testFile + ' interrompu ou bilan incomplet ' + (run.error?.message || run.signal || run.status));
     }
     return names;
 }
-const results = [];
-try {
+async function main() {
+    const results = [];
+    try {
+        await measure(results);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+    const survivors = results.filter(r => !r.killers.length);
+    console.log('\n' + (results.length - survivors.length) + ' bug(s) vu(s) sur ' + selected.length + (survivors.length ? ' ; jamais vus : ' + survivors.map(r => r.id).join(', ') : ''));
+    if (survivors.length) process.exitCode = 1;
+}
+
+async function measure(results) {
     const intact = path.join(dir, 'intact.user.js');
     fs.writeFileSync(intact, original);
     // A named mutation may need just one browser file. Validate the intact
     // script before each file's first use, including any fallback suite.
     // Keep the full preflight for the quick sample and complete audit.
     const checked = new Set();
-    function checkIntact(testFile) {
+    async function checkIntact(testFile) {
         if (checked.has(testFile)) return;
-        const failed = runFile(testFile, intact);
+        const failed = await runFile(testFile, intact);
         if (failed.length) throw Error('Échec sur le script intact dans ' + testFile + ' — ' + failed.join(', '));
         checked.add(testFile);
     }
@@ -430,30 +465,46 @@ try {
         ready.push({ id, what, first, file });
     }
     // Fail on a stale target before spending minutes on any test process.
-    if (!only.length || allFiles) for (const testFile of files) checkIntact(testFile);
-    for (const { id, what, first, file } of ready) {
+    if (!only.length || allFiles) for (const testFile of files) await checkIntact(testFile);
+    async function measureOne({ id, what, first, file }) {
         const order = quick ? [target.get(id)] : [...new Set([target.get(id), ...first, ...files])].filter(f => files.includes(f));
         const killers = [];
         for (const testFile of order) {
-            checkIntact(testFile);
-            const failed = runFile(testFile, file);
+            await checkIntact(testFile);
+            const failed = await runFile(testFile, file);
             if (!failed.length) continue;
-            const confirmed = quick ? runFile(testFile, file, failed) : failed;
+            const confirmed = quick ? await runFile(testFile, file, failed) : failed;
             const common = failed.filter(n => confirmed.includes(n));
             if (!common.length) throw Error(id + ' — échec non reproduit');
             killers.push(path.basename(testFile) + ' (' + common.slice(0, 3).join(' | ') + ')');
             if (!allFiles) break;
         }
-        results.push({ id, killers });
-        console.log((killers.length ? 'vu   ' : 'RATÉ ') + id + ' — ' + what + (killers.length ? '\n       par ' + killers.join('\n       et  ') : ''));
+        return { id, what, killers };
     }
+    let cursor = 0, reported = 0, failure;
+    async function worker() {
+        while (!failure && cursor < ready.length) {
+            const index = cursor++;
+            try {
+                results[index] = await measureOne(ready[index]);
+            } catch (error) {
+                failure ??= error;
+                return;
+            }
+            // Emit complete entries in catalogue order even if job 3 finishes before job 1.
+            while (results[reported]) {
+                const { id, what, killers } = results[reported++];
+                console.log((killers.length ? 'vu   ' : 'RATÉ ') + id + ' — ' + what + (killers.length ? '\n       par ' + killers.join('\n       et  ') : ''));
+            }
+        }
+    }
+    // Wait for in-flight processes to finish before deleting their input files.
+    await Promise.all(Array.from({ length: quick ? jobs : 1 }, worker));
+    if (failure) throw failure;
     if (quick) console.log(MUTANTS.length + ' transformations vérifiées (cibles et syntaxe), ' + target.size + ' détections attendues');
-} catch (error) {
+}
+
+main().catch(error => {
     console.error('Mesure interrompue — ' + error.message);
     process.exitCode = 2;
-} finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-}
-const survivors = results.filter(r => !r.killers.length);
-console.log('\n' + (results.length - survivors.length) + ' bug(s) vu(s) sur ' + selected.length + (survivors.length ? ' ; jamais vus : ' + survivors.map(r => r.id).join(', ') : ''));
-if (!process.exitCode && survivors.length) process.exitCode = 1;
+});
