@@ -2209,6 +2209,12 @@
             // the player. Keep looking until a rendition has video after it.
             if (!liveEdge(parsed)) {
                 if (low && parsed.hasAdSegment) lane.mobileLowAd = low;
+                // The last opening round is also the last check of the page's own
+                // AVC 360p. It may return well before the larger rendition.
+                if (playerType === 'page-360' && lane.backupRounds === 5 && parsed.hasAdSegment &&
+                    videoCodecFamily(want.Codecs) === 'avc' && videoCodecFamily(streamInfo.Urls[variant.url]?.Codecs) === 'avc')
+                    lane.avcPage = {variant:streamInfo.Urls[variant.url], url:variant.url, generation:lane.generation,
+                        opening, checked:Date.now(), attempts:0};
                 if (playerType === 'page-360' && parsed.hasAdSegment && Number.isFinite(parsed.adEndsAt) &&
                     ['hevc','av1'].includes(videoCodecFamily(want.Codecs)) && streamInfo.ModifiedM3U8 && !streamInfo.IsUsingModifiedM3U8 &&
                     videoCodecFamily(streamInfo.Urls[variant.url]?.Codecs) === 'avc') {
@@ -2858,6 +2864,47 @@
                             lane.mobileLowAd?.generation === generation &&
                             now - (lane.mobileLowAd.checked || started) >= (elapsed >= 30000 ? 4500 : 5500) &&
                             waiting() && lane.mobileLowAd;
+                        // The mobile check goes first. Never borrow time from its next poll.
+                        const small = lane.avcPage;
+                        if (small && !low && !idleMobile && slot >= 500 && lane.roundFoundNothing && lane.mobileAd &&
+                            lane.backupRounds > 5 && elapsed >= 13000 && elapsed < 30000 &&
+                            small.attempts < 4 && (small.attempts === 3 ? elapsed >= 28000 && now - small.checked >= 2000 :
+                                now - small.checked >= 4000) && waiting()) {
+                            const variant = small.variant;
+                            const nextMobile = lane.mobileLowAd ?
+                                Math.min((lane.mobileLowAd.checked || started) + 5500, started + 30000) : Infinity;
+                            const windowMs = slot >= 1000 && now + 500 < nextMobile ? 1000 : 500;
+                            const valid = () => waiting() && lane.avcPage === small && variant && PreferLowQualityBackup &&
+                                !streamInfo.IsMidroll && streamInfo.IsShowingAd && generation === small.generation &&
+                                streamInfo.AdBreakStartedAt === small.opening && streamInfo.Urls[small.url] === variant &&
+                                variant.Url === small.url && variant.Resolution?.endsWith('x360') &&
+                                videoCodecFamily(streamInfo.Urls[lane.url]?.Codecs) === 'avc' && videoCodecFamily(variant.Codecs) === 'avc' &&
+                                StreamInfosByUrl[variant.Url] === streamInfo && StreamInfosByUrl[lane.url] === streamInfo &&
+                                StreamInfos[streamInfo.ChannelName] === streamInfo && Date.now() >= now && Date.now() - now < windowMs;
+                            if (valid()) {
+                                small.attempts++;
+                                small.checked = now;
+                                const read = tableReadBackup(streamInfo, realFetch, variant.Url, windowMs - 50);
+                                const result = await read.catch(() => null);
+                                if (valid()) {
+                                    const p = result?.status === 200 && tableParse(result.body);
+                                    if (p?.ok && !p.ended && !p.unnumberedLive && p.lastLive &&
+                                        (!tableBackupHasAd(p) || p.liveAfterAds > 0) && (!p.sessionNumbers || tableAlignByDate(lane, p, true))) {
+                                        lane.backup = {playerType:'page-360', url:variant.Url, resolution:variant.Resolution,
+                                            index:-1, lastLive:null, fastOpening:true, openedLow:true, firstRead:read, advancedAt:Date.now()};
+                                        lane.backupFirst = null;
+                                        lane.backupTried.add('page-360');
+                                        lane.backupWaitUntil = 0;
+                                        lane.avcPage = null;
+                                        continue;
+                                    }
+                                    if (!p?.ok || p.ended || p.unnumberedLive || !p.hasAdSegment) lane.avcPage = null;
+                                }
+                                const rest = windowMs - (Date.now() - now);
+                                if (rest > 0) await sleep(rest);
+                                continue;
+                            }
+                        }
                         if (low || (remaining >= 350 && untilMobile <= 0)) {
                             const master = low ? low.master : idleMobile.master;
                             const backup = low ? {playerType:'mobile_feed', url:low.variant.url, resolution:low.variant.resolution,
@@ -3565,6 +3612,7 @@
             lane.backupTried.clear();
             lane.backupRounds = 0;
             lane.pageReturn = null;
+            lane.avcPage = null;
             lane.pageChecks = 0;
             lane.earlyPageChecked = false;
             lane.latePageChecks = 0;
@@ -4132,10 +4180,10 @@
             for (const name of events) video.removeEventListener(name, handle);
         };
         const handle = e => {
-            // IVS can report Ended and waiting before the first picture.
-            // Only a later Playing → waiting → pause sequence can arm a restart.
-            if (!waiting && e.type === 'waiting' && video.currentTime < 0.1 && eligible() &&
-                !video.paused && owner.getState?.() === 'Ended') return;
+            // IVS often waits while seeking to the first picture. Keep listening
+            // for a later Playing → waiting → pause sequence without starting playback here.
+            if (!waiting && e.type === 'waiting' && video.currentTime < 0.1 && !video.paused &&
+                (video.seeking || (eligible() && ['Ended', 'Buffering'].includes(owner.getState?.())))) return;
             if (e.type === 'waiting' && !waiting && eligible() && !video.paused && openingMediaSource(video) &&
                 !state.userPauseIntent && video.currentTime > 0 && video.currentTime < 4 && video.readyState < 3 &&
                 owner.getState?.() === 'Playing') {
@@ -4360,21 +4408,22 @@
                 document.querySelector('[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"]')) return;
             // canplay can fire after just one short part. Leave Twitch free to
             // start on its own. Only a verified live pre-roll bypasses this floor.
+            const src = (thin || recheck) && openingMediaSource(video);
             if (recheck) {
                 const pending = click.refill?.get(video);
-                if (!pending || pending.src !== video.currentSrc || pending.worker !== core.worker) return;
+                if (!pending || pending.src !== src || pending.worker !== core.worker) return;
             }
             if (thin) {
-                if (!video.currentSrc || !core.worker) return;
+                if (!src || !core.worker) return;
                 click.refill ??= new WeakMap();
                 const old = click.refill.get(video);
-                if (old?.src === video.currentSrc && old.worker === core.worker) return;
-                const pending = {src:video.currentSrc, worker:core.worker};
+                if (old?.src === src && old.worker === core.worker) return;
+                const pending = {src, worker:core.worker};
                 click.refill.set(video, pending);
                 // One short burst between regular checks. Never wait here or take over native playback.
                 let left = 12;
                 const check = () => {
-                    if (click.refill?.get(video) !== pending || video.currentSrc !== pending.src) return;
+                    if (click.refill?.get(video) !== pending || openingMediaSource(video) !== pending.src) return;
                     if (startReadyLive(video, click, true) && --left > 0) setTimeout(check, 100);
                 };
                 setTimeout(check, 100);

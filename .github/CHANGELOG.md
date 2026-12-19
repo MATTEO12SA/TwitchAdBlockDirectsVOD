@@ -2,6 +2,8 @@
 
 ## 40.0.22 — En préparation
 
+Quand toutes les pistes commencent par une pub, le script vérifie plus longtemps si le direct revient en 360p sur la page. Il surveille aussi les pauses involontaires après le premier positionnement du lecteur, sans relancer une chaîne quittée.
+
 Si un premier segment HD arrive seul après une pub, le script cherche la suite pendant les temps libres, sans faire attendre les autres sources. Il garde le flux qui fonctionne jusqu’à confirmation du retour en HD. Un élément publicitaire réutilisé par Twitch pour la vidéo peut aussi retrouver sa visibilité.
 
 Quand vous changez de chaîne, le script écarte les réponses tardives de la chaîne quittée. La console distingue mieux une reprise de la vidéo d’une simple fluctuation du compteur d’images.

@@ -2310,6 +2310,46 @@ test('pre-roll: one numbered mobile segment after the ad needs a follow-up, incl
     }
 });
 
+test('pre-roll: after five rounds the same AVC page may resume before mobile',async()=>{
+    for(const mode of ['now','later','blocked','retired','changed','denied','inactive','archive','new-break']) {
+        const {scope,stream,lane,small,ad,timers,poll}=fastOpening();
+        const hd=stream.Urls[media];
+        hd.Url=media;
+        stream.ResolutionList.push(hd);
+        scope.StreamInfosByUrl[small]=stream;
+        scope.tableBreakStarted(stream,'"PREROLL"',scope.Date.now());
+        const start=scope.Date.now()-17000;
+        Object.assign(stream,{AdBreakStartedAt:start,OpeningArchiveAllowed:false});
+        Object.assign(lane,{coldStart:true,openingAds:true,breakActive:true,mainSeenAt:scope.Date.now(),roundFoundNothing:true,
+            backupRounds:5,mobileAd:true,pageChecks:0,latePageChecks:0});
+        let count=0;
+        const fetch=async url=>{
+            if(url!==small||++count===1)return new Response(ad);
+            if(mode==='retired')stream.Retired=true;
+            if(mode==='changed')scope.StreamInfosByUrl[small]={};
+            if(mode==='inactive')scope.PreferLowQualityBackup=false;
+            if(mode==='archive')stream.ArchiveServed=true;
+            if(mode==='new-break')stream.AdBreakStartedAt=scope.Date.now();
+            if(mode==='denied')return new Response(null,{status:403});
+            if(mode==='blocked'||(mode==='later'&&count===2))return new Response(ad);
+            return new Response(playlist(101,2));
+        };
+        scope.tablePollBackup(stream,lane,fetch);
+        await new Promise(setImmediate);
+        assert.equal(count,1);
+        for(let i=0;i<26&&timers.size&&lane.top===null&&!stream.Retired;i++){
+            lane.mainSeenAt=scope.Date.now();
+            await poll(Math.min(...timers.values()));
+            if(count>=3)break;
+        }
+        const ok=['now','later'].includes(mode);
+        assert.equal(lane.top,ok?102:null,mode);
+        assert.equal(count,['later','blocked'].includes(mode)?3:2,mode);
+        if(ok)assert.equal(lane.backup?.url,small);
+        stream.Retired=true;
+    }
+});
+
 test('pre-roll: one numbered mobile HD segment gets an idle follow-up without blocking another source',async()=>{
     for (const mode of ['follow','second','frozen','site','gap','retired','replaced','pending','error','other','expired']){
         const {scope,stream,lane,ad,poll,timers}=fastOpening();
@@ -3464,11 +3504,13 @@ function openingRefill(opening){
     return {...h,monitor,calls,wait,pause,refill,timeout:()=>timer?.()};
 }
 test('pre-roll: an initial waiting at zero must not disarm a verified refill after a short empty opening',()=>{
+    for(const initial of ['Ended','Buffering','seeking'])
     for(const delay of [3244,6999,7000,16000])for(const mode of ['empty','immediate','manual','archive','other video']){
         const h=openingRefill({delay,waited:mode!=='immediate',delayed:mode==='archive'});
-        h.owner.getState=()=>'Ended';
-        Object.assign(h.video,{currentTime:delay===3244?0:.033,paused:false,readyState:1});
+        h.owner.getState=()=>initial==='seeking'?'Playing':initial;
+        Object.assign(h.video,{currentTime:delay===3244?0:.033,paused:false,readyState:1,seeking:initial==='seeking'});
         h.emit('waiting');
+        h.video.seeking=false;
         h.emit('canplay');
         h.owner.getState=()=>'Playing';
         h.wait();
@@ -4906,8 +4948,13 @@ test('ordinary opening: a short first range is not enough, even with more data b
 });
 
 test('ordinary opening: check a growing first range early, with one bounded timer and no extra player search while thin',()=>{
+    for (const source of ['blob','handle','media-old'])
     for (const mode of ['filled','native','source','worker','input','repeat','empty','stale','late']){
         const {scope,plays,v,ready,click,core}=readyPlayer();
+        scope.MediaSourceHandle=class {};
+        scope.MediaSource=class {};
+        if(source==='handle'){v.srcObject=new scope.MediaSourceHandle();v.currentSrc='';}
+        if(source==='media-old')v.srcObject=new scope.MediaSource();
         let end=0.28, scans=0;
         const timers=[], get=scope.getPlayerAndState;
         scope.getPlayerAndState=()=>{scans++;return get();};
@@ -4930,7 +4977,10 @@ test('ordinary opening: check a growing first range early, with one bounded time
         }
         end=1.1;
         if(mode==='native')v.paused=false;
-        if(mode==='source')v.currentSrc='blob:replacement';
+        if(mode==='source'){
+            if(source==='blob')v.currentSrc='blob:replacement';
+            else v.srcObject=new scope.MediaSourceHandle();
+        }
         if(mode==='worker')core.worker={};
         if(mode==='input')scope.playerBufferState.userPausedByInput=true;
         if(mode==='stale')scope.playerBufferState.openingClick={path:click.path,at:scope.Date.now()};
