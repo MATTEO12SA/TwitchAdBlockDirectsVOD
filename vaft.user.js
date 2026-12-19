@@ -3621,7 +3621,9 @@
                 lane.rows.get(lane.mainEdge)?.main && parsed.items.some(item => item.hint && item.n === null) &&
                 parsed.items.every(item => item.hint || item.n === parsed.firstLive.n + item.index);
             if (!announced) await lane.openingWait;
-            if (streamInfo.Retired || !lane.breakActive || generation !== lane.generation || tableOpeningObsolete(streamInfo, lane)) {
+            // A cancelled poll must not replay the previous channel's last live window.
+            if (streamInfo.Retired) return tableWaitingPlaylist(lane);
+            if (!lane.breakActive || generation !== lane.generation || tableOpeningObsolete(streamInfo, lane)) {
                 return lane.lastText || tableWaitingPlaylist(lane);
             }
         }
@@ -4201,12 +4203,14 @@
                 // while discarding almost all of them. Check the same media load.
                 let quality;
                 try { quality = video.getVideoPlaybackQuality?.(); } catch {}
-                const shown = quality?.totalVideoFrames - quality?.droppedVideoFrames;
-                const measured = Number.isFinite(shown) && shown >= 0;
-                const delta = shown - previous?.shown;
+                const raw = quality?.totalVideoFrames - quality?.droppedVideoFrames;
+                const measured = Number.isFinite(raw) && raw >= 0;
                 const src = openingMediaSource(video);
                 const reset = (previous && src !== previous.src) || (measured &&
                     (quality.droppedVideoFrames < previous?.lost || quality.totalVideoFrames < previous?.total));
+                // A late drop can turn 6 into 5. Returning to 6 is not new progress.
+                const shown = measured && !reset && Number.isFinite(previous?.shown) ? Math.max(raw, previous.shown) : raw;
+                const delta = shown - previous?.shown;
                 if (!previous || reset || droppedAtStart == null) droppedAtStart = quality?.droppedVideoFrames;
                 let uncovered = false;
                 if (checkPoster && at >= retryPoster && measured && !reset && advance > 0 && quality.droppedVideoFrames - droppedAtStart >= 3 &&
@@ -4215,7 +4219,6 @@
                     checkPoster = !uncovered && !retryPoster;
                     retryPoster = at + 300;
                 }
-                // A late drop can reduce the net count by one without a reset.
                 const stalled = gap <= 350 && Number.isFinite(delta) && at - previous.progress > 350;
                 const continuous = gap > 350 && gap <= 1250 && Math.abs(advance - gap) <= 100 &&
                     f.presentedFrames - previous.frames >= gap / 50 && (!Number.isFinite(delta) || delta >= gap / 50);

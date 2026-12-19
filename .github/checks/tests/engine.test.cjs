@@ -291,10 +291,11 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Let an empty opening accept a late mobile response and carry it once across a verified AVC switch.
 //      Protect the first six seconds of a mobile HD upgrade. Keep watching for a refill after a short empty opening.
 //      When only prefetch advertises a mid-roll, release the initial numbered live window without waiting on backups.
+//      Discard cancelled channel responses and count only new net frame highs within the same media load.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '2254a1232f2e97aed331c9440483fbb818d5b60412b6f837caeac0a4bc72d4c2');
+        '929e34685cf6d86b4f60db98cba9576983f577f896f34cffc9c6493d19aa0e2a');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

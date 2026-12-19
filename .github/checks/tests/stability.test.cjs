@@ -2149,6 +2149,24 @@ test('pre-roll: a pending mobile 360p outlives an empty search, never an HD win 
     }
 });
 
+test('an outstanding mid-roll poll cannot replay an old channel after navigation',async()=>{
+    const {scope,stream,lane}=fastOpening();
+    const signal=adTag.replace('CLASS=', 'X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL",CLASS=');
+    const list=playlist(50)+signal+'#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/ad-next.ts\n';
+    scope.openBackupSession=()=>new Promise(()=>{});
+    const first=await thisTurn(scope.processPlaylist(media,list,scope.fetch));
+    assert.match(first,/52\.ts/);
+    const waiting=lane.openingWait;
+    assert.ok(waiting);
+    const second=scope.processPlaylist(media,list+commercial,scope.fetch);
+    assert.equal(lane.openingWait,waiting);
+    scope.retireStream(stream);
+    const cancelled=await thisTurn(second);
+    assert.match(cancelled,/^#EXTM3U/);
+    assert.doesNotMatch(cancelled,/https?:|#EXTINF|PREFETCH|stitched-ad/);
+    assert.equal(lane.openingWait,null);
+});
+
 test('a mid-roll announcement must not hold the first complete live window behind the backup request',async()=>{
     for (const mode of ['live','single','preroll','gap','ad','no sequence','no hint','ended']) {
         const {scope,stream,lane}=fastOpening();
@@ -3123,6 +3141,24 @@ function openingPoster(){
     return {scope,click,video,owner,info,poster,root,style,listeners,logs,start,step,
         reveal:()=>scope.revealOpeningLive(video,owner,click),emit:type=>listeners.get(type)?.({type})};
 }
+test('opening: a rebound to the same net frame count cannot confirm motion',()=>{
+    for (const peak of [6,10]){
+        const h=openingPoster();
+        h.root.querySelector=()=>null;
+        h.start(false);
+        let last=0, step=0;
+        const report=net=>{
+            h.step(6-(net-last),++step/10);
+            last=net;
+        };
+        // A frame dropped late can lower the net count even with increasing raw counters.
+        for (const n of [peak-5,peak,peak,peak-1,peak,peak-1,peak,peak]) report(n);
+        assert.deepEqual(h.logs,[]);
+        for (let i=1;i<=8;i++) report(peak+i*5);
+        assert.equal(h.logs.length,1);
+        assert.match(h.logs[0],/16900 ms après/);
+    }
+});
 test('pre-roll: only a moving live source with new drops can uncover the empty offline poster',()=>{
     for(const mode of ['live','delayed','no drops','still','replaced','no click']){
         const h=openingPoster();

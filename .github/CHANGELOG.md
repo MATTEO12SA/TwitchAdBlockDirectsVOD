@@ -2,6 +2,8 @@
 
 ## 40.0.22 — En préparation
 
+Quand vous changez de chaîne, le script écarte les réponses tardives de la chaîne quittée. La console distingue mieux une reprise de la vidéo d’une simple fluctuation du compteur d’images.
+
 Quand Twitch annonce une pub alors que la vidéo du direct est déjà disponible, le lecteur peut afficher les premiers segments sans attendre la réponse des autres sources. Si la HD repart en pub juste après une montée en qualité, le script réessaie la piste mobile qui fonctionnait.
 
 Une réponse mobile tardive pouvait être oubliée pendant le démarrage. Le script peut désormais l’utiliser tant que le lecteur de la même chaîne attend toujours la vidéo. Il surveille aussi les pauses involontaires juste après le premier segment, même si la recherche a duré moins de sept secondes.
