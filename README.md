@@ -26,8 +26,8 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Démarrage du direct**. Le script cherche plus tôt une vidéo disponible. Après une pub, il peut dégager l’affiche « hors ligne » restée devant le direct et reprendre une lecture interrompue après les premières secondes. Ta préférence de qualité est conservée.
-- **Quand toutes les sources sont en pub**, le script surveille aussi le retour du direct en 360p. Si Twitch propose un enregistrement public récent de la même émission, il peut le lire en léger différé, puis revenir au direct. Sans vidéo disponible, le démarrage peut encore prendre du temps.
+- **Après une pub**, le script peut retirer l’affiche « hors ligne » qui cachait le direct et relancer une image figée au démarrage. Il conserve ta préférence de qualité.
+- **Quand toutes les sources sont en pub**, le script cherche aussi le direct en 360p ou un léger différé de la même émission. Il revient au direct dès que possible. Si Twitch ne fournit aucune vidéo de l’émission, l’attente peut encore durer toute la pub.
 
 Violentmonkey peut demander de nouvelles autorisations. Le script utilise `unsafeWindow` pour accéder au lecteur et `GM_xmlhttpRequest` pour demander le flux mobile à `gql.twitch.tv` et `ttvnw.net`, sans les cookies du compte. Le diagnostic reste local. Tape `TAB40` dans le filtre de la console pour le voir.
 

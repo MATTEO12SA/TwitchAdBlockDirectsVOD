@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 40.0.21 — 18 décembre 2026
+## 40.0.21 — 19 décembre 2026
 
 Après une publicité au lancement, l’affiche « hors ligne » de la chaîne pouvait rester devant le direct déjà en lecture. Le script rend cette affiche transparente sans recharger le lecteur. Si Twitch arrête la vidéo après les premières secondes faute de données, le script peut aussi demander une reprise à leur retour. Une pause volontaire reste prioritaire.
 
