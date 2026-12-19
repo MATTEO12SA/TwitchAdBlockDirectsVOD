@@ -5195,6 +5195,24 @@ test('a cold enhanced player can use the page HD rendition after an empty round 
     }
 });
 
+function archiveFixtureRequest(value) {
+    // The live fixtures also pass relative source names such as "mobile_feed".
+    const url=new URL(value,'https://fixture.invalid');
+    if(url.origin==='https://usher.ttvnw.net' && url.pathname==='/vod/91.m3u8')return 'master';
+    if(url.origin==='https://test.cloudfront.net')return 'media';
+    return null;
+}
+
+test('only the archive fixture origins select the mock VOD responses',()=>{
+    assert.equal(archiveFixtureRequest('https://usher.ttvnw.net/vod/91.m3u8?x=1'),'master');
+    assert.equal(archiveFixtureRequest('https://test.cloudfront.net/720/list.m3u8'),'media');
+    for(const input of ['mobile_feed','https://fixture.invalid/vod/91.m3u8',
+        'https://test.cloudfront.net.invalid/list.m3u8','https://fixture.invalid/?next=test.cloudfront.net',
+        'http://test.cloudfront.net/720/list.m3u8','https://usher.ttvnw.net/vod/92.m3u8']){
+        assert.equal(archiveFixtureRequest(input),null,input);
+    }
+});
+
 test('when every live source advertises, the enhanced player reloads once, reads AVC and returns to live',async()=>{
     for(const mode of ['video','denied','different','offline','mobile','late-mobile','retired']){
         const {scope,stream,lane,get,queries,fetched}=archiveFixture(mode);
@@ -5212,7 +5230,7 @@ test('when every live source advertises, the enhanced player reloads once, reads
             return info.BackupEncodingsM3U8Cache[type]='#EXTM3U\n'+variant('1280x720',60,type);
         };
         const fetch=async u=>{
-            if(u.includes('/vod/')||u.includes('cloudfront.net')){
+            if(archiveFixtureRequest(u)){
                 if(mode==='retired')scope.retireStream(stream);
                 if(mode==='late-mobile')stream.OpeningVideoSent=true;
                 if(mode==='offline')return new Response('',{status:404});
@@ -5271,7 +5289,7 @@ function archiveFixture(change='') {
     const get=async u=>{
         fetched.push(u);
         const host=change==='redirect'?'other.invalid':'test.cloudfront.net';
-        return new Response(u.includes('/vod/')?'#EXTM3U\n'+variant('1920x1080',60,'https://test.cloudfront.net/large.m3u8')+
+        return new Response(archiveFixtureRequest(u)==='master'?'#EXTM3U\n'+variant('1920x1080',60,'https://test.cloudfront.net/large.m3u8')+
             (change==='dual'?variant('640x360',30,'https://test.cloudfront.net/360/list.m3u8'):'')+
             variant('1280x720',60,'https://'+host+'/720/list.m3u8'):
             (change==='late'&&fetched.length===2?'#EXTM3U\n':'#EXTM3U\n#EXTINF:10,\n0.ts\n#EXTINF:10,\n1.ts\n'));
