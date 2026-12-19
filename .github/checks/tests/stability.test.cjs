@@ -2388,6 +2388,66 @@ test('pre-roll: after five rounds the same AVC page may resume before mobile',as
     }
 });
 
+test('pre-roll: the announced AVC return can fill one idle slot without moving the next poll',async()=>{
+    for(const mode of ['video','still-ad','short','timeout','undated','retired','denied','changed','after-four','long','expired','absent','stale','too-late']){
+        const {scope,stream,lane,small,ad,timers,poll}=fastOpening();
+        const hd=stream.Urls[media], now=scope.Date.now();
+        hd.Url=media;
+        stream.ResolutionList.push(hd);
+        scope.StreamInfosByUrl[small]=stream;
+        scope.tableBreakStarted(stream,'"PREROLL"',now);
+        const tail=['after-four','long','expired','absent','stale','too-late'].includes(mode);
+        const start=now-(mode==='long'?37500:mode==='expired'?60500:tail?29500:13000);
+        const short=mode==='short'||mode==='timeout';
+        const end=now+(tail?500:short?3500:1500);
+        const dated=ad.replace(adTag,adTag.trim()+',START-DATE="'+new Date(start).toISOString()+'",DURATION='+(end-start)/1000+'\n');
+        Object.assign(stream,{AdBreakStartedAt:start,OpeningArchiveAllowed:false});
+        Object.assign(lane,{coldStart:true,openingAds:true,breakActive:true,mainSeenAt:now,roundFoundNothing:true,
+            backupRounds:tail?9:5,mobileAd:true,pageChecks:0,latePageChecks:0});
+        if(tail){
+            lane.backupWaitUntil=now+4000;
+            lane.avcPage={variant:stream.Urls[small],url:small,generation:lane.generation,opening:start,
+                checked:now-1500,attempts:4,end:mode==='stale'?now-3000:end};
+            if(mode==='too-late')scope.advance(3300);
+        }
+        const checks=[];
+        if(mode==='timeout'){
+            const read=scope.tableReadBackup;
+            scope.tableReadBackup=(owner,fetch,url,ms)=>{
+                if(url===small&&scope.Date.now()===end){
+                    checks.push(scope.Date.now()-now);
+                    assert.equal(ms,450);
+                    return Promise.resolve({status:504,timedOut:true});
+                }
+                return read(owner,fetch,url,ms);
+            };
+        }
+        scope.tablePollBackup(stream,lane,async url=>{
+            if(url!==small)return new Response(ad);
+            checks.push(scope.Date.now()-now);
+            if(!tail&&checks.length===1)return new Response(mode==='undated'?ad:dated);
+            if(mode==='retired')stream.Retired=true;
+            if(mode==='changed')stream.Urls[small]={...stream.Urls[small]};
+            if(mode==='denied')return new Response(null,{status:429});
+            if(mode==='absent'||(mode==='still-ad'&&checks.length===2))return new Response(dated);
+            return new Response(playlist(101,2));
+        });
+        await new Promise(setImmediate);
+        for(let i=0;i<15&&timers.size&&lane.top===null&&!stream.Retired&&scope.Date.now()-now<4500;i++){
+            lane.mainSeenAt=scope.Date.now();
+            await poll(Math.min(...timers.values()));
+        }
+        const expected=tail?(['stale','too-late','expired'].includes(mode)?[]:[500]):
+            mode==='undated'?[0,4000]:mode==='still-ad'?[0,1500,4000]:
+            mode==='short'?[0,3500]:mode==='timeout'?[0,3500,4000]:[0,1500];
+        assert.deepEqual(checks,expected,mode);
+        const ok=['video','still-ad','short','timeout','undated','after-four','long'].includes(mode);
+        assert.equal(lane.top,ok?102:null,mode);
+        if(ok)assert.equal(lane.backup?.url,small);
+        stream.Retired=true;
+    }
+});
+
 test('pre-roll: one numbered mobile HD segment gets an idle follow-up without blocking another source',async()=>{
     for (const mode of ['follow','second','frozen','site','gap','retired','replaced','pending','error','other','expired']){
         const {scope,stream,lane,ad,poll,timers}=fastOpening();
@@ -2539,6 +2599,42 @@ test('pre-roll: keep a working mobile source if the first HD upgrade stops deliv
         if(['ad','ahead','temporary','frozen','ok','tail','second ad'].includes(mode))assert.ok(lane.servedTo>=105,mode);
         if(mode==='ok')assert.equal(lane.backup.url,'hd');
         assert.equal(reads.length>0,['ad','ahead','temporary','frozen','low ad','late replace','tail','second ad'].includes(mode),mode);
+        stream.Retired=true;
+    }
+});
+
+test('pre-roll: only the active quality polls the same page 360p after Auto switches',async()=>{
+    for(const mode of ['same','behind','other','unserved','inactive']){
+        const {scope,stream,lane,small,ad,reads,poll}=fastOpening();
+        const next='https://fixture.invalid/high.m3u8';
+        stream.Urls[media].Resolution='1280x720';
+        stream.ResolutionList.push(stream.Urls[next]={Url:next,Resolution:'1920x1080',FrameRate:60,Codecs:'avc1.4d'});
+        scope.StreamInfosByUrl[small]=scope.StreamInfosByUrl[next]=stream;
+        const fetch=async url=>{
+            reads.push(url);
+            return new Response(url===small?playlist(100,6):ad);
+        };
+        assert.match(await thisTurn(scope.processPlaylist(media,ad,fetch)),/105\.ts/);
+        assert.equal(lane.backup?.playerType,'page-360');
+        scope.advance(200);
+        assert.match(await thisTurn(scope.processPlaylist(next,ad,fetch)),/105\.ts/);
+        const active=stream.TableLanes[next];
+        assert.equal(active.backup?.url,small);
+        if(mode==='behind')active.backup.lastLive--;
+        if(mode==='other')active.backup.url='elsewhere';
+        if(mode==='unserved')active.servedTo=null;
+        if(mode==='inactive')active.backupPolling=false;
+        reads.length=0;
+        await poll(1000);
+        assert.equal(reads.filter(r=>r===small).length,mode==='same'?0:1,mode);
+        if(mode==='same'){
+            assert.equal(lane.backupPolling,false);
+            await poll(1000);
+            assert.equal(reads.filter(r=>r===small).length,1);
+            assert.match(await thisTurn(scope.processPlaylist(media,ad,fetch)),/105\.ts/);
+            await new Promise(setImmediate);
+            assert.equal(lane.backupPolling,true);
+        }
         stream.Retired=true;
     }
 });
@@ -6302,6 +6398,69 @@ test('archive HTTP denials stop at once, stale or temporary failures keep their 
         assert.equal(messages[0].archive,[401,403].includes(status)?'access':'network',level+' '+status);
         assert.doesNotMatch(JSON.stringify(messages),/private|https|token|signature|m3u8/i);
         assert.equal(scope.openingArchiveWindow(stream,lane,scope.Date.now()),null);
+    }
+});
+
+test('Mawkzy: a backup listing only old video before its ads cannot win a cold opening',async()=>{
+    for(const mode of ['old','new-tail','warm','other-codec']){
+        const {scope,stream,lane,ad}=fastOpening();
+        const now=scope.Date.now();
+        scope.tableBreakStarted(stream,'"PREROLL"',now-12000);
+        stream.IsUsingModifiedM3U8=mode==='other-codec';
+        Object.assign(lane,{coldStart:mode!=='warm',breakActive:true,mainSeenAt:now,backupRounds:6,
+            backup:{url:'source',resolution:'1280x720',playerType:'site',lastLive:null,advancedAt:now}});
+        scope.tableOpenBackup=async()=>false;
+        let requests=0;
+        const old=playlist(13692,1)+adTag+commercial.repeat(12);
+        const tail='#EXT-X-TWITCH-LIVE-SEQUENCE:13705\n#EXTINF:2,live\nhttps://fixture.invalid/13705.ts\n';
+        scope.tablePollBackup(stream,lane,async url=>{
+            requests++;
+            return new Response(url==='source'?old+(mode==='new-tail'?tail:''):ad);
+        });
+        await new Promise(setImmediate);
+        assert.equal(requests,1);
+        assert.equal(lane.top,mode==='new-tail'?13705:mode==='warm'?13692:null,mode);
+        assert.ok(stream.BackupSessionAdSince.site,mode);
+        stream.Retired=true;
+    }
+});
+
+test('Mawkzy: old live segments appearing after an empty pre-roll cannot confirm a start',async()=>{
+    for(const mode of ['old','midroll-label','new-tail','backup','already-playing']){
+        const {scope,stream,lane,ad}=fastOpening();
+        scope.tablePollBackup=()=>{};
+        const read=text=>scope.processPlaylist(media,text,()=>assert.fail('unexpected fetch'));
+        if(mode==='already-playing'){
+            await read(playlist(13562,2));
+        }else{
+            assert.doesNotMatch(await read(ad),/\.ts|Amazon/);
+            assert.equal(lane.coldStart,true);
+        }
+        scope.advance(30000);
+        const tag=mode==='midroll-label'?adTag.trim()+',X-TV-TWITCH-AD-ROLL-TYPE="MIDROLL"\n':adTag;
+        const old=playlist(13563,2)+tag+commercial.repeat(15);
+        const tail='#EXT-X-TWITCH-LIVE-SEQUENCE:13580\n#EXTINF:2,live\nhttps://fixture.invalid/13580.ts\n';
+        const text=await read(mode==='new-tail'?old+tail:old);
+        const ready=()=>scope.messages.filter(m=>m.key==='OpeningVideoReady').length;
+        if(mode==='already-playing'){
+            assert.equal(lane.top,13564);
+            assert.equal(lane.coldStart,false);
+            continue;
+        }
+        if(mode==='new-tail'){
+            assert.match(text,/13580\.ts/);
+            assert.equal(ready(),1);
+            continue;
+        }
+        assert.equal(lane.mainEdge,13579,mode);
+        assert.equal(lane.top,null,mode);
+        assert.doesNotMatch(text,/\.ts|Amazon/);
+        assert.equal(ready(),0);
+        if(mode==='backup')scope.tableAbsorb(lane,scope.tableParse(playlist(13578,2)),'backup');
+        const live=await read(mode==='backup'?old:old+tail);
+        assert.match(live,mode==='backup'?/13579\.ts/:/13580\.ts/);
+        assert.doesNotMatch(live,/1356[34]\.ts|ad\.ts|Amazon/);
+        assert.equal(ready(),1);
     }
 });
 

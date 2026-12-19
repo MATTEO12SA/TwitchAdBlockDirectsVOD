@@ -2,23 +2,10 @@
 
 ## 40.0.22 — En préparation
 
-Quand le lecteur passe en AVC au démarrage, le script évite de redemander une piste reçue depuis moins d’une seconde si la liste des flux est identique. Il laisse aussi le direct visible quand Twitch replace le lecteur dans un ancien cadre publicitaire.
-
-Quand toutes les pistes commencent par une pub, le script vérifie plus longtemps si le direct revient en 360p sur la page. Il surveille aussi les pauses involontaires après le premier positionnement du lecteur, sans relancer une chaîne quittée.
-
-Si un premier segment HD arrive seul après une pub, le script cherche la suite pendant les temps libres, sans faire attendre les autres sources. Il garde le flux qui fonctionne jusqu’à confirmation du retour en HD. Un élément publicitaire réutilisé par Twitch pour la vidéo peut aussi retrouver sa visibilité.
-
-Quand vous changez de chaîne, le script écarte les réponses tardives de la chaîne quittée. La console distingue mieux une reprise de la vidéo d’une simple fluctuation du compteur d’images.
-
-Quand Twitch annonce une pub alors que la vidéo du direct est déjà disponible, le lecteur peut afficher les premiers segments sans attendre la réponse des autres sources. Si la HD repart en pub juste après une montée en qualité, le script réessaie la piste mobile qui fonctionnait.
-
-Une réponse mobile tardive pouvait être oubliée pendant le démarrage. Le script peut désormais l’utiliser tant que le lecteur de la même chaîne attend toujours la vidéo. Il surveille aussi les pauses involontaires juste après le premier segment, même si la recherche a duré moins de sept secondes.
-
-Au lancement d’un direct, le script peut récupérer le flux mobile 360p même si sa première réponse contenait une pub ou si elle arrive juste après les autres. Si Twitch demande ensuite une qualité supérieure encore en pub, le script vérifie la disponibilité du secours pour garder la lecture en cours. Quand la fin annoncée d’une longue pub approche, il peut demander plus tôt la prochaine liste du direct.
-
-Après un changement de décodeur, la détection d’une image figée prend en compte les sources vidéo gérées par un worker et le retour tardif du direct. La reprise reste limitée à une tentative et respecte les pauses volontaires.
-
-Pendant un différé temporaire, un ancien morceau du direct datant d’avant la pub pouvait interrompre la vidéo. Le script attend désormais un retour plus récent avant de quitter le différé.
+- **Démarrage du direct.** Le lecteur peut démarrer sur le premier segment disponible. Si toutes les pistes commencent par une pub, le script vérifie aussi le 360p quand sa propre coupure doit se terminer. La lecture peut commencer en qualité réduite, puis remonter en HD.
+- **Continuité de lecture.** Au démarrage et après un léger différé, le script écarte les anciennes images qui précèdent encore la pub dans la liste du direct. Si le premier segment HD arrive seul, il cherche la suite. Il conserve le secours qui fonctionne quand la HD repart en pub.
+- **Écrans noirs et pauses.** Le script préserve le lecteur que Twitch replace dans un ancien cadre publicitaire. Il peut relancer une fois la lecture après une pause involontaire au démarrage et respecte les pauses manuelles.
+- **Changements de chaîne et de qualité.** Le script ignore les réponses tardives de la chaîne quittée et évite une demande en double lors d’un passage en AVC. La console distingue mieux une reprise réelle des variations du compteur d’images.
 
 ## 40.0.21 — 19 décembre 2026
 

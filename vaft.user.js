@@ -2224,7 +2224,7 @@
                 if (playerType === 'page-360' && lane.backupRounds === 5 && parsed.hasAdSegment &&
                     videoCodecFamily(want.Codecs) === 'avc' && videoCodecFamily(streamInfo.Urls[variant.url]?.Codecs) === 'avc')
                     lane.avcPage = {variant:streamInfo.Urls[variant.url], url:variant.url, generation:lane.generation,
-                        opening, checked:Date.now(), attempts:0};
+                        opening, checked:Date.now(), attempts:0, end:parsed.adEndsAt};
                 if (playerType === 'page-360' && parsed.hasAdSegment && Number.isFinite(parsed.adEndsAt) &&
                     ['hevc','av1'].includes(videoCodecFamily(want.Codecs)) && streamInfo.ModifiedM3U8 && !streamInfo.IsUsingModifiedM3U8 &&
                     videoCodecFamily(streamInfo.Urls[variant.url]?.Codecs) === 'avc') {
@@ -2876,14 +2876,19 @@
                             waiting() && lane.mobileLowAd;
                         // The mobile check goes first. Never borrow time from its next poll.
                         const small = lane.avcPage;
-                        if (small && !low && !idleMobile && slot >= 500 && lane.roundFoundNothing && lane.mobileAd &&
-                            lane.backupRounds > 5 && elapsed >= 13000 && elapsed < 30000 &&
-                            small.attempts < 4 && (small.attempts === 3 ? elapsed >= 28000 && now - small.checked >= 2000 :
-                                now - small.checked >= 4000) && waiting()) {
+                        // The first live segment can arrive between polls or after all four.
+                        // Check once near the advertised end without moving any regular poll.
+                        const nextSmall = small && small.attempts < 4 && elapsed < 30000 ?
+                            (small.attempts === 3 ? Math.max(started + 28000, small.checked + 2000) : small.checked + 4000) : Infinity;
+                        const afterEnd = small && !small.endChecked && small.checked < small.end && now >= small.end &&
+                            now - small.end <= 2500 && now - small.checked >= 1000 && nextSmall - now >= 500;
+                        if ((now >= nextSmall || afterEnd) && !low && !idleMobile && slot >= 500 && lane.roundFoundNothing &&
+                            lane.mobileAd && lane.backupRounds > 5 && elapsed >= 13000 && elapsed < BackupSessionMaxAdAgeMs && waiting()) {
                             const variant = small.variant;
                             const nextMobile = lane.mobileLowAd ?
                                 Math.min((lane.mobileLowAd.checked || started) + 5500, started + 30000) : Infinity;
-                            const windowMs = slot >= 1000 && now + 500 < nextMobile ? 1000 : 500;
+                            const room = afterEnd ? Math.min(slot, nextSmall - now) : slot;
+                            const windowMs = room >= 1000 && now + 500 < nextMobile ? 1000 : 500;
                             const valid = () => waiting() && lane.avcPage === small && variant && PreferLowQualityBackup &&
                                 !streamInfo.IsMidroll && streamInfo.IsShowingAd && generation === small.generation &&
                                 streamInfo.AdBreakStartedAt === small.opening && streamInfo.Urls[small.url] === variant &&
@@ -2892,11 +2897,14 @@
                                 StreamInfosByUrl[variant.Url] === streamInfo && StreamInfosByUrl[lane.url] === streamInfo &&
                                 StreamInfos[streamInfo.ChannelName] === streamInfo && Date.now() >= now && Date.now() - now < windowMs;
                             if (valid()) {
-                                small.attempts++;
-                                small.checked = now;
+                                if (afterEnd) small.endChecked = true;
+                                else {
+                                    small.attempts++;
+                                    small.checked = now;
+                                }
                                 const read = tableReadBackup(streamInfo, realFetch, variant.Url, windowMs - 50);
                                 const result = await read.catch(() => null);
-                                if (valid()) {
+                                if (valid() && !(afterEnd && result?.timedOut)) {
                                     const p = result?.status === 200 && tableParse(result.body);
                                     if (p?.ok && !p.ended && !p.unnumberedLive && p.lastLive &&
                                         (!tableBackupHasAd(p) || p.liveAfterAds > 0) && (!p.sessionNumbers || tableAlignByDate(lane, p, true))) {
@@ -2909,6 +2917,7 @@
                                         continue;
                                     }
                                     if (!p?.ok || p.ended || p.unnumberedLive || !p.hasAdSegment) lane.avcPage = null;
+                                    else small.end = p.adEndsAt;
                                 }
                                 const rest = windowMs - (Date.now() - now);
                                 if (rest > 0) await sleep(rest);
@@ -3088,7 +3097,8 @@
                 }
                 // Auto can move to a higher rendition while both are using the
                 // same 360p. A new request on the old lane restarts its poll.
-                if (backup.playerType === 'mobile_feed' && backup.resolution?.endsWith('x360') && !backup.firstRead &&
+                if ((backup.playerType === 'mobile_feed' || backup.playerType === 'page-360') &&
+                    backup.resolution?.endsWith('x360') && !backup.firstRead &&
                     backup.lastLive !== null && lane.servedTo !== null && lane.breakActive &&
                     Object.values(streamInfo.TableLanes).some(other => other.mainSeenAt > lane.mainSeenAt &&
                         other.breakActive && other.backupPolling && other.servedTo !== null &&
@@ -3126,7 +3136,10 @@
                 const ad = simulatedAd || (parsed && tableBackupHasAd(parsed));
                 const last = parsed?.lastLive?.n;
                 const valid = aligned && !parsed.ended && !parsed.unnumberedLive;
-                const usable = valid && last != null;
+                // A backup may also expose an old prefix while all current
+                // segments are ads. Do not let it end the opening search.
+                const usable = valid && last != null && !(lane.coldStart && lane.servedTo === null &&
+                    !streamInfo.OpeningVideoSent && parsed.hasAdSegment && !parsed.liveAfterAds);
                 // MATTEO12SA 39.7.0: a valid answer, even an ad alone with no live number, ends a run of read failures
                 // (Astra's review and patch).
                 if (usable || (valid && ad)) lane.readFailures?.delete(backup.playerType);
@@ -3591,7 +3604,12 @@
                 if (!lane.blanks.has(item.n) && (lane.low === null || item.n >= lane.low)) lane.blanks.set(item.n, item);
             }
         } else {
-            tableAbsorb(lane, parsed, 'main');
+            // After an empty pre-roll, Twitch can put old live segments back
+            // before the ads. Keep their numbering, not a false first picture.
+            const oldPrefix = lane.coldStart && lane.breakActive && !streamInfo.OpeningVideoSent &&
+                lane.top === null && lane.servedTo === null && lane.rawServedTo === null && !lane.lastText &&
+                parsed.hasAdSegment && parsed.lastLive && !parsed.liveAfterAds && !parsed.ended;
+            if (!oldPrefix) tableAbsorb(lane, parsed, 'main');
             tableAbsorbBlanks(lane, parsed, now);
         }
         if (parsed.ended) lane.mainEnded = parsed.lastLive ? parsed.lastLive.n : lane.top;
