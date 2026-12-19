@@ -2149,6 +2149,75 @@ test('pre-roll: a pending mobile 360p outlives an empty search, never an HD win 
     }
 });
 
+test('a mid-roll announcement must not hold the first complete live window behind the backup request',async()=>{
+    for (const mode of ['live','single','preroll','gap','ad','no sequence','no hint','ended']) {
+        const {scope,stream,lane}=fastOpening();
+        const signal=adTag.replace('CLASS=', 'X-TV-TWITCH-AD-ROLL-TYPE="'+(mode==='preroll'?'PREROLL':'MIDROLL')+'",CLASS=');
+        const prefetch='#EXT-X-TWITCH-PREFETCH:https://fixture.invalid/ad-next.ts\n';
+        let list=playlist(50,mode==='single'?1:3)+signal+(mode==='no hint'?'':prefetch);
+        if(mode==='ended')list+='#EXT-X-ENDLIST\n';
+        if(mode==='ad')list+=commercial;
+        if(mode==='no sequence')list=list.replace('#EXT-X-TWITCH-LIVE-SEQUENCE:50\n','');
+        if(mode==='gap')list=list.replace('#EXTINF:2,live\nhttps://fixture.invalid/51.ts',
+            '#EXT-X-TWITCH-LIVE-SEQUENCE:55\n#EXTINF:2,live\nhttps://fixture.invalid/55.ts');
+        let text;
+        scope.openBackupSession=()=>new Promise(()=>{});
+        scope.processPlaylist(media,list,async()=>new Response('')).then(body=>{text=body;});
+        await new Promise(setImmediate);
+        if(mode==='live'){
+            assert.match(text||'',/52\.ts/);
+            assert.ok(lane.openingWait);
+            assert.doesNotMatch(text,/ad-next\.ts|stitched-ad/);
+        }else if(lane.openingWait)assert.equal(text,undefined,mode);
+        stream.Retired=true;
+        lane.finishOpening?.();
+    }
+});
+
+test('pre-roll: after an empty race a late low response can still deliver video or keep the next retry',async()=>{
+    for (const mode of ['video','ad','changed','old round','other break','retired','denied','ended','disabled','archive','hd','prefix']) {
+        const {scope,stream,lane,ad,poll,reads,timers}=fastOpening();
+        stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('1920x1080',60,'hd')+variant('640x360',30,'low');
+        stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+        let release;
+        const fetch=async url=>{
+            reads.push(url);
+            if(url!=='low')return new Response(url==='site'&&mode==='hd'?playlist(120):ad);
+            if(!release)return new Promise(r=>{release=r;});
+            return new Response(playlist(110));
+        };
+        const request=scope.processPlaylist(media,ad,fetch);
+        await new Promise(setImmediate);
+        if(mode!=='hd')await poll(200);
+        const first=await thisTurn(request);
+        assert.doesNotMatch(first,/ad\.ts|102\.ts/);
+        if(mode==='changed')stream.BackupEncodingsM3U8Cache.mobile_feed='replacement';
+        if(mode==='old round')lane.openingReads=new Map();
+        if(mode==='other break')stream.AdBreakStartedAt++;
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='disabled')scope.PreferLowQualityBackup=false;
+        if(mode==='archive')stream.ArchiveServed=true;
+        scope.advance(36);
+        release(mode==='denied'?new Response(null,{status:403}):new Response(mode==='ad'?ad:
+            mode==='ended'?playlist(100)+'#EXT-X-ENDLIST\n':mode==='prefix'?playlist(90)+adTag+commercial:playlist(100)));
+        await new Promise(setImmediate);
+        if(mode==='hd')assert.match(first,/122\.ts/);
+        else if(mode!=='retired')await poll(500);
+        assert.equal(lane.backup?.url==='low',mode==='video',mode);
+        if(mode==='video'){
+            assert.match(await thisTurn(scope.processPlaylist(media,ad,fetch)),/102\.ts/);
+            assert.ok(scope.messages.some(m=>m.key==='OpeningVideoReady'&&m.waited));
+        }
+        if(mode==='ad'){
+            for(let i=0;i<6&&!lane.backup;i++)await poll(timers.values().next().value);
+            assert.equal(lane.backup?.url,'low');
+        }
+        if(!['ad','video','prefix'].includes(mode))assert.ok(!lane.mobileLowAd,mode);
+        assert.equal(reads.filter(r=>r==='low').length,mode==='ad'?2:1,mode);
+        stream.Retired=true;
+    }
+});
+
 test('pre-roll: only an advertised mobile low list gets bounded retries during an all-ad opening',async()=>{
     for(const mode of ['video','ads','denied','replaced','ended','off','hd']){
         const {scope,stream,lane,ad,reads,poll,opens}=fastOpening();
@@ -2223,6 +2292,52 @@ test('pre-roll: one numbered mobile segment after the ad needs a follow-up, incl
     }
 });
 
+test('pre-roll: keep a working mobile source if the first HD upgrade stops delivering',async()=>{
+    for(const mode of ['ad','ahead','temporary','frozen','ok','retired','denied','replaced','late replace','off','low ad','tail','second ad']){
+        const {scope,stream,lane,ad,poll,reads,timers}=fastOpening();
+        stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('1920x1080',60,'hd')+variant('640x360',30,'low');
+        const start=stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+        const fetch=async url=>{
+            const ms=scope.Date.now()-start,n=100+Math.floor(ms/2000);
+            if(url==='low'){
+                if(ms>=3000){
+                    reads.push(url);
+                    if(mode==='low ad')return new Response(ad);
+                    if(mode==='late replace'){
+                        stream.BackupEncodingsM3U8Cache.mobile_feed='another';
+                        return new Response(playlist(150));
+                    }
+                }
+                return new Response(playlist(n));
+            }
+            if(url==='hd'&&ms>=2000){
+                if(ms===2000||mode==='ok')return new Response(playlist(n+Number(mode==='ahead')));
+                if(mode==='second ad'&&ms<5000)return new Response(playlist(n));
+                if(mode==='tail')return new Response(ad+'#EXT-X-TWITCH-LIVE-SEQUENCE:104\n#EXTINF:2,live\nhttps://fixture.invalid/104.ts\n');
+                if(mode==='frozen')return new Response(playlist(101));
+                if(mode==='temporary'||mode==='denied')return new Response(null,{status:mode==='denied'?403:504});
+                if(mode==='retired')stream.Retired=true;
+                if(mode==='off')scope.PreferLowQualityBackup=false;
+                if(mode==='replaced')stream.BackupEncodingsM3U8Cache.mobile_feed='another';
+            }
+            return new Response(ad);
+        };
+        const visit=async()=>assert.doesNotMatch(await thisTurn(scope.processPlaylist(media,ad,fetch)),/ad\.ts|Amazon|152\.ts/);
+        await visit();
+        for(let i=1;i<=6;i++){
+            while(scope.Date.now()-start<i*1000&&!stream.Retired)await poll(timers.values().next().value);
+            if(stream.Retired)break;
+            await visit();
+            if(i===2)assert.equal(lane.backup.url,'hd');
+            if(i===3&&!['ok','ad','ahead','temporary','frozen','tail','second ad'].includes(mode))break;
+        }
+        if(['ad','ahead','temporary','frozen','ok','tail','second ad'].includes(mode))assert.ok(lane.servedTo>=105,mode);
+        if(mode==='ok')assert.equal(lane.backup.url,'hd');
+        assert.equal(reads.length>0,['ad','ahead','temporary','frozen','low ad','late replace','tail','second ad'].includes(mode),mode);
+        stream.Retired=true;
+    }
+});
+
 test('pre-roll: Auto can request 1080p while the only moving stream is still the mobile 360p',async()=>{
     for (const mode of ['follow','hd','no-video','off']){
         const {scope,stream,lane,ad,reads,poll}=fastOpening();
@@ -2263,6 +2378,43 @@ test('pre-roll: Auto can request 1080p while the only moving stream is still the
         }
         if(mode==='hd')assert.equal(stream.TableLanes[next].backup.url,'hd');
         assert.equal(scope.messages.filter(m=>m.key==='OpeningVideoReady').length,1);
+        stream.Retired=true;
+    }
+});
+
+test('pre-roll: reuse the low proof once across the AVC reload only on the same fresh session and URL',async()=>{
+    for(const mode of ['small','hd','expired','master','url','break','off','clean HD','retired']){
+        const {scope,stream,lane,ad,small,reads}=fastOpening();
+        stream.Urls[media]={Codecs:'hev1.1.6.L150.B0',Resolution:'2560x1440',FrameRate:60};
+        stream.ModifiedM3U8='avc-master';
+        const master='#EXTM3U\n'+variant('1920x1080',60,'hd')+variant('640x360',30,'low');
+        stream.BackupEncodingsM3U8Cache.mobile_feed=master;
+        stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+        const fetch=async url=>{
+            reads.push(url);
+            if(url==='low'&&reads.filter(r=>r==='low').length===1)return new Response(playlist(100));
+            if(url==='hd'&&mode==='clean HD'&&stream.IsUsingModifiedM3U8)return new Response(playlist(120));
+            return new Response(ad);
+        };
+        assert.doesNotMatch(await thisTurn(scope.processPlaylist(media,ad,fetch)),/\.ts/);
+        assert.equal(lane.rows.size,0);
+        assert.ok(stream.IsUsingModifiedM3U8);
+        scope.advance(mode==='expired'?1200:100);
+        if(mode==='master')stream.BackupEncodingsM3U8Cache.mobile_feed=master+'#changed\n';
+        if(mode==='url')stream.BackupEncodingsM3U8Cache.mobile_feed=master.replace('\nlow\n','\nnew\n');
+        if(mode==='break')stream.AdBreakStartedAt++;
+        if(mode==='off')scope.PreferLowQualityBackup=false;
+        if(mode==='retired')stream.Retired=true;
+        const target=['hd','clean HD'].includes(mode)?'https://fixture.invalid/HD.m3u8':small;
+        if(target!==small)stream.ResolutionList.push(stream.Urls[target]={Url:target,Resolution:'1920x1080',Codecs:'avc1.4d',FrameRate:60});
+        scope.StreamInfosByUrl[target]=stream;
+        const text=await thisTurn(scope.processPlaylist(target,ad,fetch));
+        if(['small','hd'].includes(mode)){
+            assert.match(text,/102\.ts/,mode);
+            assert.equal(reads.filter(r=>r==='low').length,1,mode);
+            assert.equal(stream.OpeningLowAvc,null);
+        }else assert.doesNotMatch(text,/102\.ts/,mode);
+        if(mode==='clean HD')assert.match(text,/122\.ts/);
         stream.Retired=true;
     }
 });
@@ -2341,6 +2493,43 @@ test('pre-roll: an isolated low return in the second half of a 30 s ad needs fre
     }
 });
 
+test('pre-roll: the fourth idle mobile attempt can finish alongside a busy page, never after another source or visit',async()=>{
+    for (const mode of ['video','page','off','retired','new master','old generation','ad','archive','denied']) {
+        const {scope,stream,lane,ad,small,reads}=fastOpening();
+        const now=scope.Date.now();
+        const master='#EXTM3U\n'+variant('1920x1080',60,'hd')+variant('640x360',30,'low');
+        stream.Urls[media]={Codecs:'hev1.1.6.L150.B0',Resolution:'2560x1440',FrameRate:60};
+        Object.assign(stream,{IsShowingAd:true,ModifiedM3U8:'avc-master',AdBreakStartedAt:now-30300});
+        stream.BackupEncodingsM3U8Cache.mobile_feed=master;
+        Object.assign(lane,{coldStart:true,breakActive:true,mainSeenAt:now,backupRounds:10,roundFoundNothing:true,
+            backupWaitUntil:now+1500,pageChecks:0,pageReturn:{url:small,end:now-300,checked:now-700},
+            mobileLowAd:{master,variant:{url:'low',resolution:'640x360'},attempts:3,switchAvc:true,checked:now-4000,generation:lane.generation}});
+        let release;
+        scope.fetchPlaylistWithin=async(f,url,ms)=>{
+            reads.push(url);
+            if(url==='low'){
+                assert.equal(ms,1200);
+                return new Promise(r=>{release=r;});
+            }
+            return {status:200,body:mode==='page'?playlist(100):ad};
+        };
+        scope.tablePollBackup(stream,lane,()=>{throw Error('unexpected network request');});
+        await new Promise(setImmediate);
+        assert.deepEqual(reads,['low',small],mode);
+        if(mode==='off')scope.PreferLowQualityBackup=false;
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='new master')stream.BackupEncodingsM3U8Cache.mobile_feed='replacement';
+        if(mode==='old generation')lane.generation++;
+        if(mode==='archive')stream.ArchiveServed=true;
+        release({status:mode==='denied'?403:200,body:mode==='ad'?ad:playlist(100)});
+        await new Promise(setImmediate);
+        assert.equal(scope.messages.filter(m=>m.kind==='codec-avc').length,Number(mode==='video'||mode==='page'),mode);
+        assert.equal(!!stream.OpeningLowAvc,mode==='video',mode);
+        assert.equal(lane.rows.size,0);
+        stream.Retired=true;
+    }
+});
+
 test('pre-roll: a final mobile check fits between AVC page reads at 30 s and yields to the next deadline',async()=>{
     for (const mode of ['video','timeout','earlier','too-short','changed','stale']){
         const {scope,stream,lane,ad,reads,timers,small}=fastOpening();
@@ -2369,6 +2558,34 @@ test('pre-roll: a final mobile check fits between AVC page reads at 30 s and yie
         assert.equal(lane.rows.size,0);
         stream.Retired=true;
     }
+});
+
+test('a stalled HD upgrade cannot hold the first moving 360p for the normal four second timeout',async()=>{
+    const {scope,stream,lane,ad,poll}=fastOpening();
+    stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('1920x1080',60,'hd')+variant('640x360',30,'low');
+    const start=stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+    let restoredAt,expired=false;
+    const fetch=async (url,{signal}={})=>{
+        const ms=scope.Date.now()-start;
+        if(url==='low'){
+            if(ms>=3000)restoredAt=ms;
+            return new Response(playlist(100+Math.floor(ms/2000)));
+        }
+        if(url==='hd'&&ms>=3000)return new Promise((_,reject)=>signal.addEventListener('abort',()=>{
+            expired=true;
+            reject(new Error('timeout'));
+        },{once:true}));
+        return new Response(url==='hd'&&ms>=2000?playlist(101):ad);
+    };
+    await thisTurn(scope.processPlaylist(media,ad,fetch));
+    for(let i=0;i<3;i++)await poll(1000);
+    assert.equal(lane.backup.url,'hd');
+    await poll(1500);
+    assert.ok(expired);
+    assert.equal(restoredAt,4500);
+    assert.equal(lane.backup.url,'low');
+    assert.match(await thisTurn(scope.processPlaylist(media,ad,fetch)),/104\.ts/);
+    stream.Retired=true;
 });
 
 test('pre-roll: wake once at the announced end of a long empty break, without claiming video',async()=>{
@@ -3000,7 +3217,7 @@ test('pre-roll: preserve the visible video across short automatic pauses, never 
         assert.equal(h.listeners.size,0);
     }
 });
-function openingRefill(){
+function openingRefill(opening){
     const h=openingPoster(),{scope,owner,click,video,emit}=h,worker=owner.core.worker;
     const calls=[];
     const monitor={video,paused:true,play:()=>{calls.push('sink');}};
@@ -3011,7 +3228,8 @@ function openingRefill(){
     scope.setTimeout=fn=>{timer=fn;return 8;};
     scope.clearTimeout=()=>{timer=null;};
     scope.advance(30000);
-    scope.watchOpeningRefill(video,owner,click,worker);
+    if(opening)scope.observeOpeningVideo(worker,{channel:'test',started:click.at+50,selected:click.at+50+opening.delay,...opening});
+    else scope.watchOpeningRefill(video,owner,click,worker);
     const wait=()=>{
         video.readyState=2;
         video.currentTime=1.959;
@@ -3032,6 +3250,24 @@ function openingRefill(){
     };
     return {...h,monitor,calls,wait,pause,refill,timeout:()=>timer?.()};
 }
+test('pre-roll: an initial waiting at zero must not disarm a verified refill after a short empty opening',()=>{
+    for(const delay of [3244,6999,7000,16000])for(const mode of ['empty','immediate','manual','archive','other video']){
+        const h=openingRefill({delay,waited:mode!=='immediate',delayed:mode==='archive'});
+        h.owner.getState=()=>'Ended';
+        Object.assign(h.video,{currentTime:delay===3244?0:.033,paused:false,readyState:1});
+        h.emit('waiting');
+        h.emit('canplay');
+        h.owner.getState=()=>'Playing';
+        h.wait();
+        h.pause();
+        assert.deepEqual(h.calls,[]);
+        if(mode==='manual')h.scope.playerBufferState.lastUserInputAt=h.scope.Date.now();
+        if(mode==='other video')h.video.currentSrc='blob:new';
+        h.refill();
+        assert.deepEqual(h.calls,mode==='empty'||(mode==='immediate'&&delay>=7000)?['player','sink']:[],mode+' '+delay);
+    }
+});
+
 test('pre-roll: recover once when IVS ends the playing live at an empty buffer then refills',()=>{
     const h=openingRefill();
     h.emit('canplay');

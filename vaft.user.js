@@ -2127,6 +2127,7 @@
     // Race only during an empty pre-roll. The caller owns the choice and the polling loop.
     async function tableRaceOpening(streamInfo, lane, realFetch, {want, types, active, preferHigher}) {
         const reads = lane.openingReads = new Map();
+        const opening = streamInfo.AdBreakStartedAt;
         const regularCount = types.length - (PreferLowQualityBackup ? 1 : 0);
         let finished = false, cursor = 0, pending = 0;
         const deadlines = new Set();
@@ -2163,7 +2164,17 @@
             const repeat = purpose !== 'primary', switchAvc = purpose === 'avc';
             if (master) (streamInfo.TableSpent ??= new Set()).add(playerType);
             const requested = Date.now();
-            const read = tableReadBackup(streamInfo, realFetch, variant.url, ms)
+            // After a codec switch, still give the new HD request priority. If
+            // it carries an ad, reuse the low response that justified the switch.
+            const carried = playerType === 'mobile_feed' && PreferLowQualityBackup &&
+                variant.resolution.endsWith('x360') && (purpose === 'low' || purpose === 'primary') && streamInfo.OpeningLowAvc;
+            if (carried) streamInfo.OpeningLowAvc = null;
+            const reuse = carried && streamInfo.IsUsingModifiedM3U8 && !streamInfo.OpeningVideoSent &&
+                !streamInfo.ArchiveServed && !streamInfo.IsMidroll && carried.master === master &&
+                carried.url === variant.url && carried.opening === opening &&
+                requested >= carried.at && requested - carried.at < 1200 && aligned(carried.parsed);
+            const read = reuse ? Promise.resolve({status:200, parsed:carried.parsed}) :
+                tableReadBackup(streamInfo, realFetch, variant.url, ms)
                 .then(r => {
                     const first = decode(r);
                     // Mobile can leave its ad between the speculative read and Twitch's reply.
@@ -2180,13 +2191,24 @@
             // with a pending promise when all the other candidates finish.
             if (master && !repeat) reads.set(playerType, {master, variant, read, want});
             const {parsed} = await read;
-            if (!current() || !parsed?.ok || parsed.ended || parsed.unnumberedLive ||
+            if (!parsed?.ok || parsed.ended || parsed.unnumberedLive ||
                 (master && streamInfo.BackupEncodingsM3U8Cache[playerType] !== master)) return null;
+            // Timing out the race must not lose the only rendition leaving its ad.
+            // The poller owns delivery. A replacement round discards this map.
+            const low = (purpose === 'low' || purpose === 'low-avc') &&
+                {master, variant, switchAvc:purpose === 'low-avc', generation:lane.generation, ms:Date.now()-requested};
+            if (finished && !winner && low && lane.openingReads === reads && active() &&
+                PreferLowQualityBackup && !streamInfo.IsMidroll && streamInfo.AdBreakStartedAt === opening &&
+                !streamInfo.ArchiveServed && !streamInfo.OpeningVideoSent && !tableOpeningObsolete(streamInfo, lane) &&
+                lane.top === null && lane.servedTo === null && lane.rawServedTo === null) {
+                if (liveEdge(parsed) && aligned(parsed)) reads.set('late-low', {...low, read, parsed, opening, at:Date.now()});
+                else if (parsed.hasAdSegment && !parsed.liveAfterAds) lane.mobileLowAd = {...low, missed:true};
+            }
+            if (!current()) return null;
             // MATTEO12SA 40.0.21: old live segments before an ad cannot start
             // the player. Keep looking until a rendition has video after it.
             if (!liveEdge(parsed)) {
-                if ((purpose === 'low' || purpose === 'low-avc') && parsed.hasAdSegment)
-                    lane.mobileLowAd = {master, variant, switchAvc:purpose === 'low-avc', generation:lane.generation};
+                if (low && parsed.hasAdSegment) lane.mobileLowAd = low;
                 if (playerType === 'page-360' && parsed.hasAdSegment && Number.isFinite(parsed.adEndsAt) &&
                     ['hevc','av1'].includes(videoCodecFamily(want.Codecs)) && streamInfo.ModifiedM3U8 && !streamInfo.IsUsingModifiedM3U8 &&
                     videoCodecFamily(streamInfo.Urls[variant.url]?.Codecs) === 'avc') {
@@ -2209,7 +2231,8 @@
                 return null;
             }
             if (!aligned(parsed)) return null;
-            return {playerType, master, variant, index:types.indexOf(playerType), read};
+            const transfer = low?.switchAvc && {master, url:variant.url, parsed, at:Date.now()};
+            return {playerType, master, variant, index:types.indexOf(playerType), read, transfer};
         };
         const started = Date.now();
         const firstMobile = !lane.backupRounds && lane.coldStart && streamInfo.ResolutionList.length;
@@ -2219,6 +2242,7 @@
         if (firstMobile) lane.mobileLowAd = null;
         const retryLow = PreferLowQualityBackup && !streamInfo.ArchiveServed && lane.mobileLowAd?.generation === lane.generation &&
             lane.roundFoundNothing && lane.backupRounds > 0 && lane.backupRounds <= 5;
+        const checkWhileIdle = retryLow && lane.mobileLowAd.missed;
         const mobile = (firstMobile || retryLow) && new Promise(resolve => { foundMobile = resolve; });
         // Move the verified mobile answer to the new decoder once. Only the
         // new lane may align its numbers or send its bytes to the player.
@@ -2259,7 +2283,7 @@
                 if (!match || !current() || lane.top !== null || lane.servedTo !== null ||
                     (switchAvc && streamInfo.OpeningVideoSent) || streamInfo.ArchiveServed ||
                     streamInfo.BackupEncodingsM3U8Cache.mobile_feed !== master) return null;
-                const answer = switchAvc ? {switchAvc:true, playerType:'mobile_feed', master} : {...match, lowMobile:true};
+                const answer = switchAvc ? {switchAvc:true, playerType:'mobile_feed', master, transfer:match.transfer} : {...match, lowMobile:true};
                 (switchAvc ? offerAvc : foundMobile)(answer);
                 return answer;
             }).catch(() => null);
@@ -2402,7 +2426,7 @@
         if (!winner) winner = await ordinary;
         // A null result from both searches says nothing about an in-flight low
         // playlist. A successful search never waits for it.
-        if (!winner && lowRead && current() && lane.top === null && lane.servedTo === null)
+        if (!winner && lowRead && !checkWhileIdle && current() && lane.top === null && lane.servedTo === null)
             winner = await within(lowRead, 200, null);
         finished = true;
         for (const expire of deadlines) expire();
@@ -2477,7 +2501,7 @@
                                 return saved.match;
                             }).catch(() => null);
                         }
-                        tableMoveToAvc(streamInfo, lane, 'first live AVC', true);
+                        tableMoveToAvc(streamInfo, lane, 'first live AVC', true, winner.transfer);
                     }
                     return false;
                 }
@@ -2533,7 +2557,7 @@
     // A player in HEVC or AV1 cannot play the blank video (AVC): the page's master is turned to AVC and the player
     // reloaded onto it, as 38.5.0 did at every break of such a stream (scamorza/TwitchAdBlock and ryanbr saw Twitch's
     // Error #3000/#4000 otherwise). True while the player still has to move: nothing blank is given meanwhile.
-    function tableMoveToAvc(streamInfo, lane, why, liveAvc = false) {
+    function tableMoveToAvc(streamInfo, lane, why, liveAvc = false, low = null) {
         const want = streamInfo.Urls[lane.url];
         const family = want ? videoCodecFamily(want.Codecs) : 'unknown';
         if (family !== 'hevc' && family !== 'av1') return false;
@@ -2554,6 +2578,10 @@
             const opening = liveAvc && lane.coldStart && lane.servedTo === null && !streamInfo.IsMidroll &&
                 !streamInfo.ArchiveServed && !streamInfo.OpeningVideoSent ?
                 {channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt} : null;
+            if (opening && low && !low.parsed.hasAdSegment && !low.parsed.hasAds && !low.parsed.sessionNumbers) {
+                const saved = streamInfo.OpeningLowAvc = {...low, opening:opening.started};
+                setTimeout(() => { if (streamInfo.OpeningLowAvc === saved) streamInfo.OpeningLowAvc = null; }, 1200);
+            }
             postMessage({ key: 'ReloadPlayer', kind: 'codec-avc', opening });
         }
         return true;
@@ -2676,7 +2704,12 @@
             lane.backup = { playerType, url: choice.url, resolution: choice.resolution, index: types.indexOf(playerType),
                 lastLive: parsed.lastLive.n, advancedAt: Date.now() };
             lane.backupFirst = parsed.firstLive.n;
-            lane.backupTried.delete(low.playerType);
+            // A single HD snapshot can be followed by another ad. Keep one
+            // route back to the working rendition, never its media bytes.
+            if (playerType === 'mobile_feed' && low.playerType === playerType && low.fastOpening && lowHeight === 360 &&
+                PreferLowQualityBackup && tablePickVariant(master, {...want, Resolution:low.resolution})?.url === low.url)
+                lane.backup.previousLow = {low, master, at:Date.now()};
+            else lane.backupTried.delete(low.playerType);
             delete streamInfo.BackupSessionAdSince[playerType];
             streamInfo.ActiveBackupPlayerType = playerType;
             vaftLog('Secours de meilleure qualité disponible (' + height(choice.resolution) + 'p, ' + playerType + ')', 'ok');
@@ -2701,12 +2734,14 @@
         const waiting = () => current() && lane.breakActive && lane.coldStart && lane.top === null &&
             lane.servedTo === null && lane.rawServedTo === null && !streamInfo.OpeningVideoSent &&
             !streamInfo.ArchiveServed && !streamInfo.IsUsingModifiedM3U8 && !tableOpeningObsolete(streamInfo, lane);
-        const switchOnAvcVideo = (p, reason) => {
+        const switchOnAvcVideo = (p, reason, low) => {
             return p.ok && !p.ended && !p.unnumberedLive && p.lastLive && (!tableBackupHasAd(p) || p.liveAfterAds > 0) &&
                 (!p.sessionNumbers || tableAlignByDate(lane, p, true)) &&
-                tableMoveToAvc(streamInfo, lane, reason, true);
+                tableMoveToAvc(streamInfo, lane, reason, true, low);
         };
         const switchOnPageVideo = body => switchOnAvcVideo(tableParse(body), 'page live after pre-roll');
+        const switchOnMobileVideo = (parsed, master, url, at) =>
+            switchOnAvcVideo(parsed, 'mobile live after pre-roll', {parsed, master, url, at});
         const tailCurrent = backup => lane.breakActive && !streamInfo.ArchiveServed &&
             backup.tailMaster === streamInfo.BackupEncodingsM3U8Cache.mobile_feed && !tableOpeningObsolete(streamInfo, lane);
         lane.backupPolling = true;
@@ -2715,6 +2750,30 @@
         try {
             while (current()) {
                 if (!lane.backup) {
+                    const late = lane.openingReads?.get('late-low');
+                    if (late && lane.roundFoundNothing && !lane.backupTried.size) {
+                        lane.openingReads.delete('late-low');
+                        const age = Date.now() - late.at;
+                        if (age >= 0 && age < 1200 && generation === late.generation && lane.breakActive &&
+                            lane.top === null && lane.servedTo === null && lane.rawServedTo === null &&
+                            late.master === streamInfo.BackupEncodingsM3U8Cache.mobile_feed && PreferLowQualityBackup &&
+                            !streamInfo.OpeningVideoSent && !streamInfo.ArchiveServed && streamInfo.AdBreakStartedAt === late.opening &&
+                            !tableOpeningObsolete(streamInfo, lane)) {
+                            if (late.switchAvc) {
+                                if (waiting() && switchOnMobileVideo(late.parsed, late.master, late.variant.url, late.at)) {
+                                    lane.finishOpening?.();
+                                    break;
+                                }
+                            } else {
+                                lane.backup = {playerType:'mobile_feed', url:late.variant.url, resolution:late.variant.resolution,
+                                    index:0, lastLive:null, fastOpening:true, openedLow:true, firstRead:late.read, advancedAt:Date.now()};
+                                lane.backupFirst = null;
+                                lane.backupTried.add('mobile_feed');
+                                lane.backupWaitUntil = 0;
+                                continue;
+                            }
+                        }
+                    }
                     const remaining = lane.backupWaitUntil - Date.now();
                     if (remaining > 0) {
                         // The ad end date is only an estimate. Keep the main and mobile polls
@@ -2739,6 +2798,21 @@
                             const gap = late && lane.latePageChecks && !last ? 1500 : 500;
                             const offset = early ? -1200 : late ? 6600 : extra ? 6250 : lane.pageChecks * 800;
                             untilPage = Math.max(page.checked + gap, page.end + offset, last ? started + 17000 : 0) - now;
+                        }
+                        // The last mobile read can otherwise be starved by consecutive
+                        // page checks. Race it once, without moving any page deadline.
+                        const finalLow = lane.mobileLowAd;
+                        if (finalLow?.attempts && finalLow.switchAvc && finalLow.generation === generation &&
+                            !idleMobile && lane.backupRounds > 5 && now - started >= 30000 && now - started <= 32000 &&
+                            finalLow.master === streamInfo.BackupEncodingsM3U8Cache.mobile_feed && PreferLowQualityBackup && waiting()) {
+                            lane.mobileLowAd = null;
+                            const url = finalLow.variant.url;
+                            fetchPlaylistWithin(realFetch, url, 1200).then(r => {
+                                if (r?.status !== 200 || !waiting() || streamInfo.AdBreakStartedAt !== started ||
+                                    finalLow.master !== streamInfo.BackupEncodingsM3U8Cache.mobile_feed || !PreferLowQualityBackup) return;
+                                if (switchOnMobileVideo(tableParse(r.body), finalLow.master, url, Date.now()))
+                                    lane.finishOpening?.();
+                            }).catch(() => {});
                         }
                         if (untilPage <= 0 && remaining >= (early ? 700 : late ? 550 : 350)) {
                             if (early) lane.earlyPageChecked = true;
@@ -2773,18 +2847,26 @@
                             if (low) lane.mobileLowAd = null;
                             const eligible = () => current() && lane.breakActive && lane.top === null &&
                                 lane.servedTo === null && !tableOpeningObsolete(streamInfo, lane) &&
-                                (!low || (waiting() && streamInfo.AdBreakStartedAt === started)) &&
+                                (!low || (PreferLowQualityBackup && waiting() && streamInfo.AdBreakStartedAt === started)) &&
                                 master === streamInfo.BackupEncodingsM3U8Cache.mobile_feed;
                             if (!eligible()) continue;
-                            const read = fetchPlaylistWithin(realFetch, backup.url, Math.min(750, low ? slot - 50 : remaining));
+                            const slow = low?.ms >= 700;
+                            const attempts = (low?.attempts || 0) + 1;
+                            const read = fetchPlaylistWithin(realFetch, backup.url, Math.min(slow ? 1200 : 750, low ? slot - 50 : remaining));
                             const response = await read.catch(() => null);
-                            if (!eligible() || response?.status !== 200) continue;
+                            if (!eligible()) continue;
+                            if (response?.status !== 200) {
+                                // A short slot expiring does not prove that the rendition is gone.
+                                if (slow && response?.timedOut && slot < 1250 && elapsed < 30000 && attempts < 4)
+                                    lane.mobileLowAd = {...low, checked:now, attempts};
+                                continue;
+                            }
                             const parsed = tableParse(response.body);
                             if (low && parsed.ok && !parsed.ended && !parsed.unnumberedLive) {
-                                if (parsed.hasAdSegment && !parsed.liveAfterAds && now - started <= 25500)
-                                    lane.mobileLowAd = {...low, checked:now};
+                                if (parsed.hasAdSegment && !parsed.liveAfterAds && elapsed < 30000 && attempts < 4)
+                                    lane.mobileLowAd = {...low, checked:now, attempts};
                                 if (low.switchAvc) {
-                                    if (switchOnAvcVideo(parsed, 'mobile live after pre-roll')) {
+                                    if (switchOnMobileVideo(parsed, master, backup.url, Date.now())) {
                                         lane.finishOpening?.();
                                         break;
                                     }
@@ -2923,7 +3005,8 @@
                         other.backup?.url === backup.url && other.backup.lastLive >= backup.lastLive)) break;
                 let parsed = null, transient = false;
                 try {
-                    const response = await (backup.firstRead || tableReadBackup(streamInfo, realFetch, backup.url, 4000));
+                    const probation = backup.previousLow && Date.now() - backup.previousLow.at <= 4500;
+                    const response = await (backup.firstRead || tableReadBackup(streamInfo, realFetch, backup.url, probation ? 1500 : 4000));
                     backup.firstRead = null;
                     if (response.status === 200) parsed = response.parsed ?? tableParse(response.body);
                     // MATTEO12SA 39.7.0: no answer in time or a server error: maybe a passing fault, not a dead session.
@@ -2934,6 +3017,14 @@
                 }
                 if (!current()) break;
                 if (lane.backup !== backup) continue;// quality improved during this read
+                if (backup.restoreMaster) {
+                    if (!lane.breakActive || !PreferLowQualityBackup || tableOpeningObsolete(streamInfo, lane) ||
+                        backup.restoreMaster !== streamInfo.BackupEncodingsM3U8Cache.mobile_feed) {
+                        lane.backup = null;
+                        continue;
+                    }
+                    delete backup.restoreMaster;
+                }
                 if (backup.tailMaster && !tailCurrent(backup)) {
                     lane.backup = null;
                     continue;
@@ -2949,6 +3040,19 @@
                 // MATTEO12SA 39.7.0: a valid answer, even an ad alone with no live number, ends a run of read failures
                 // (Astra's review and patch).
                 if (usable || (valid && ad)) lane.readFailures?.delete(backup.playerType);
+                if (backup.previousLow) {
+                    const {low, master, at} = backup.previousLow;
+                    const age = Date.now() - at;
+                    if (!lane.breakActive || !PreferLowQualityBackup || streamInfo.ArchiveServed || age < 0 || age > 6000 ||
+                        master !== streamInfo.BackupEncodingsM3U8Cache.mobile_feed || tableOpeningObsolete(streamInfo, lane)) {
+                        delete backup.previousLow;
+                    } else if (transient || (valid && ad) || (usable && Date.now() - backup.advancedAt >= 3000 &&
+                        last <= backup.lastLive && (lane.mainEdge === null || last < lane.mainEdge))) {
+                        lane.backup = {...low, advancedAt:Date.now(), lastLive:backup.lastLive, restoreMaster:master};
+                        lane.backupTried.add(low.playerType);
+                        continue;
+                    }
+                }
                 if (usable && !simulatedAd) tableAbsorb(lane, parsed, 'backup', 'backup ' + backup.playerType + ' ' + backup.url);
                 if (ad && valid) {
                     if (!usable && backup.playerType === 'mobile_feed' && lane.coldStart && !streamInfo.IsMidroll &&
@@ -3507,7 +3611,16 @@
                     lane.finishOpening = finish;
                 });
             }
-            await lane.openingWait;
+            // At a mid-roll announcement only the prefetch may be advertising.
+            // Serve the contiguous live window now. Keep the shared deadline for
+            // the next request, which may already contain the actual ad.
+            const announced = streamInfo.IsMidroll && !simulated && !streamInfo.ArchiveServed &&
+                !lane.lastText && lane.servedTo === null && lane.rawServedTo === null &&
+                parsed.hasAds && !parsed.hasAdSegment && !parsed.ended && !parsed.unnumberedLive &&
+                !parsed.sessionNumbers && parsed.liveAfterAds >= 2 && parsed.lastLive.n === lane.mainEdge &&
+                lane.rows.get(lane.mainEdge)?.main && parsed.items.some(item => item.hint && item.n === null) &&
+                parsed.items.every(item => item.hint || item.n === parsed.firstLive.n + item.index);
+            if (!announced) await lane.openingWait;
             if (streamInfo.Retired || !lane.breakActive || generation !== lane.generation || tableOpeningObsolete(streamInfo, lane)) {
                 return lane.lastText || tableWaitingPlaylist(lane);
             }
@@ -3525,6 +3638,7 @@
                 // At a cold start no safe previous window exists. Keep polling, without ad URLs or ad init data.
                 const archive = cold() && openingArchiveWindow(streamInfo, lane, t);
                 text = archive || tableWaitingPlaylist(lane);
+                if (!archive && inBreak && cold()) streamInfo.WaitedOpening = streamInfo.AdBreakStartedAt;
                 if (!archive && inBreak && !waitForCodec) tableLogBlank(streamInfo);
             } else if ((parsed.hasAdSegment || inBreak) && !waitForCodec) {
                 const raw = tableStripped(lane, textStr, parsed);
@@ -3556,7 +3670,8 @@
                 }
                 postMessage({key:'OpeningVideoReady', channel:streamInfo.ChannelName, started:streamInfo.AdBreakStartedAt,
                     codec:videoCodecFamily(streamInfo.Urls[lane.url]?.Codecs), height:Number(lane.backup?.resolution?.split('x')[1]) || 0,
-                    selected:t, ads, native:parsed.segments - ads, backup:out.used.backup});
+                    selected:t, ads, native:parsed.segments - ads, backup:out.used.backup,
+                    waited:streamInfo.WaitedOpening === streamInfo.AdBreakStartedAt});
             }
         }
         if (out.used.newBackup > 0) {
@@ -3969,6 +4084,10 @@
             for (const name of events) video.removeEventListener(name, handle);
         };
         const handle = e => {
+            // IVS can report Ended and waiting before the first picture.
+            // Only a later Playing → waiting → pause sequence can arm a restart.
+            if (!waiting && e.type === 'waiting' && video.currentTime < 0.1 && eligible() &&
+                !video.paused && owner.getState?.() === 'Ended') return;
             if (e.type === 'waiting' && !waiting && eligible() && !video.paused && openingMediaSource(video) &&
                 !state.userPauseIntent && video.currentTime > 0 && video.currentTime < 4 && video.readyState < 3 &&
                 owner.getState?.() === 'Playing') {
@@ -4038,7 +4157,8 @@
             playerBufferState.openingClick === click;
         let id, first, previous, warning, droppedAtStart, stopped = false;
         let checkPoster = timed && !data.delayed;
-        if (checkPoster && data.selected - data.started >= 7000 && video.addEventListener) watchOpeningRefill(video, owner, click, worker);
+        if (checkPoster && (data.waited || data.selected - data.started >= 7000) && video.addEventListener)
+            watchOpeningRefill(video, owner, click, worker);
         let retryPoster = 0;
         const warn = (allowGrace, sample = null) => {
             if (!stopped && current() && !(playerBufferState.userPausedByInput && playerBufferState.lastUserInputAt >= start)) {

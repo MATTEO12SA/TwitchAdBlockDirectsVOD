@@ -2,6 +2,10 @@
 
 ## 40.0.22 — En préparation
 
+Quand Twitch annonce une pub alors que la vidéo du direct est déjà disponible, le lecteur peut afficher les premiers segments sans attendre la réponse des autres sources. Si la HD repart en pub juste après une montée en qualité, le script réessaie la piste mobile qui fonctionnait.
+
+Une réponse mobile tardive pouvait être oubliée pendant le démarrage. Le script peut désormais l’utiliser tant que le lecteur de la même chaîne attend toujours la vidéo. Il surveille aussi les pauses involontaires juste après le premier segment, même si la recherche a duré moins de sept secondes.
+
 Au lancement d’un direct, le script peut récupérer le flux mobile 360p même si sa première réponse contenait une pub ou si elle arrive juste après les autres. Si Twitch demande ensuite une qualité supérieure encore en pub, le script vérifie la disponibilité du secours pour garder la lecture en cours. Quand la fin annoncée d’une longue pub approche, il peut demander plus tôt la prochaine liste du direct.
 
 Après un changement de décodeur, la détection d’une image figée prend en compte les sources vidéo gérées par un worker et le retour tardif du direct. La reprise reste limitée à une tentative et respecte les pauses volontaires.
