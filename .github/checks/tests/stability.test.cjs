@@ -71,6 +71,44 @@ test('AVC fallback lists the actual video once, keeps audio and restores the ori
     }
 });
 
+test('only a fresh AVC opening on the same master skips a second check of the enhanced playlist',async()=>{
+    for(const mode of ['same','time','changed','expired','clock','mid','archive','inactive','history','ended','older-reload','sent','retired']){
+        const {scope,ad}=fastOpening();
+        const top='https://fixture.invalid/high.m3u8';
+        const header='#EXTM3U\n#EXT-X-SESSION-DATA:DATA-ID="SERVER-TIME",VALUE="1"\n';
+        const avc=variant('1920x1080',60,media);
+        let body=header+variant('2560x1440',60,top).replace('avc1.4d','hev1.1.6.L150.B0')+avc;
+        const reads=[];
+        scope.StreamInfos=Object.create(null);
+        scope.tablePollBackup=()=>{};
+        scope.fetch=async url=>{
+            if(url===master)return new Response(body);
+            reads.push(url);
+            return new Response(ad);
+        };
+        scope.hookWorkerFetch();
+        const read=url=>scope.fetch(url).then(r=>r.text());
+        await read(master);
+        await read(top);
+        const stream=scope.StreamInfos.test,lane=stream.TableLanes[top];
+        scope.tableMoveToAvc(stream,lane,'first live AVC',true);
+        if(mode==='time')body=body.replace('VALUE="1"','VALUE="2"');
+        if(mode==='changed')body=body.replace('version=1','version=2');
+        if(mode==='mid')stream.IsMidroll=true;
+        if(mode==='archive')stream.ArchiveServed=true;
+        if(mode==='inactive')lane.breakActive=false;
+        if(mode==='history')lane.coldStart=false;
+        if(mode==='ended')stream.IsShowingAd=false;
+        if(mode==='sent')stream.OpeningVideoSent=true;
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='older-reload')stream.LastPlayerReload=lane.mainSeenAt-1;
+        scope.advance(mode==='expired'?1000:mode==='clock'?-1:210);
+        const result=await read(master);
+        assert.deepEqual(reads,mode==='same'||mode==='time'?[top]:[top,top],mode);
+        assert.equal(result,(mode==='time'?header.replace('VALUE="1"','VALUE="2"'):header)+avc,mode);
+    }
+});
+
 function openingHints(size = 14) {
     const {scope,stream,lane}=engine(),now=scope.Date.now(),n=39+size;
     Object.assign(lane,{coldStart:true,breakActive:true,backup:{playerType:'mobile_feed'},offset:1,mainK:1,discSeq:0});
@@ -3319,6 +3357,48 @@ test('a recycled display-ad wrapper regains its own layout without overwriting n
     wrapper.dataset.testSelector='content';
     display='grid';priority='';tick();
     assert.deepEqual([display,priority,wrapper.dataset.tasHidden],['grid','',undefined]);
+});
+
+test('a display-ad wrapper cannot hide the attached live player when Twitch keeps the ad marker',()=>{
+    for(const mode of ['initial','recycled','handle','media','changed','hidden','sibling','detached',
+        'vod','notLive','unknown','noCore','amazon','foreign','empty']){
+        const h=openingPoster(),s=h.scope;
+        s.MediaSource=class {};
+        s.MediaSourceHandle=class {};
+        s.cachedPlayerRootDiv={isConnected:true};
+        s.playerForMonitoringBuffering=h.info;
+        s.playerBufferState.isLive=mode!=='notLive';
+        s.loggedSdaHide=false;
+        if(mode==='vod')h.info.state.props.content.type='vod';
+        if(mode==='unknown')delete h.info.state.props.content;
+        if(mode==='noCore')h.owner.core=null;
+        if(mode==='detached')h.video.isConnected=false;
+        if(mode==='empty')h.video.currentSrc='';
+        if(mode==='amazon'||mode==='handle')h.video.currentSrc='https://m.media-amazon.com/fixture.mp4';
+        if(mode==='handle')h.video.srcObject=new s.MediaSourceHandle();
+        if(mode==='media')h.video.srcObject=new s.MediaSource();
+        if(mode==='foreign')h.video.srcObject={};
+        let inside=mode==='initial',display=mode==='hidden'?'none':'inline-block',priority='important';
+        const box={dataset:{testSelector:'sda-wrapper'},contains:v=>inside&&v===h.video,style:{
+            getPropertyValue:()=>display,getPropertyPriority:()=>priority,
+            setProperty(k,value,rank){assert.equal(k,'display');display=value;priority=rank;},
+            removeProperty(k){assert.equal(k,'display');display='';priority='';}
+        }};
+        s.document.querySelectorAll=()=>[box];
+        s.document.getElementsByTagName=()=>[];
+        const tick=()=>{s.hideTwitchAdOverlays();return [display,priority,box.dataset.tasHidden];};
+        const ad=['none','important','1'],original=['inline-block','important',undefined];
+        const untouched=['none','important',undefined];
+        assert.deepEqual(tick(),inside?original:mode==='hidden'?untouched:ad,mode);
+        inside=mode!=='sibling';
+        if(mode==='changed'){display='grid';priority='';}
+        const expected=['initial','recycled','handle','media'].includes(mode)?original:
+            mode==='changed'?['grid','',undefined]:mode==='hidden'?untouched:ad;
+        assert.deepEqual(tick(),expected,mode);
+        assert.deepEqual(tick(),expected,mode);
+        inside=false;
+        assert.deepEqual(tick(),mode==='hidden'?untouched:ad,mode);
+    }
 });
 
 test('a recycled player using MediaSource ignores the old advertising URL and respects manual mute',()=>{

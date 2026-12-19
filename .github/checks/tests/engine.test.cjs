@@ -294,10 +294,11 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Discard cancelled channel responses and count only new net frame highs within the same media load.
 //      Follow a single mobile HD segment during idle time and restore reused player elements.
 //      Recheck the page's AVC fallback and keep refill detection armed through the initial seek.
+//      Avoid a duplicate variant check on a fresh AVC switch and protect the live video inside reused ad wrappers.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'f2855d78b948dce7ffc8aa4e1e3eede367cb395b59d1b6706e6bcb72eb06216f');
+        'dcfbf0e1995f4be39e96b424eecb95e0f4182142de32f00e9d809bff446777d2');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

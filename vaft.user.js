@@ -892,7 +892,17 @@
                                 // is kept (dropped, in the middle of a break, the break was forgotten). Only a real answer other
                                 // than 200 or an explicit network failure makes us switch to the new master.
                                 let keptMasterCheck;
-                                if (cachedVariantUrl) {
+                                // During an opening AVC switch the old rendition can stall for 8 s.
+                                // Its response just triggered this reload. Reuse that evidence only
+                                // for the same master (including signed URLs) and before any video.
+                                const recent = streamInfo?.TableLanes?.[cachedVariantUrl];
+                                const age = recent && Date.now() - recent.mainSeenAt;
+                                const sameOpening = recent?.coldStart && recent.breakActive && age >= 0 && age < 1000 &&
+                                    generation === vodGeneration && streamInfo.LastPlayerReload >= recent.mainSeenAt &&
+                                    streamInfo.IsUsingModifiedM3U8 && streamInfo.ModifiedM3U8 && streamInfo.IsShowingAd &&
+                                    !streamInfo.IsMidroll && !streamInfo.Retired && !streamInfo.ArchiveServed && !streamInfo.OpeningVideoSent &&
+                                    replaceServerTimeInM3u8(streamInfo.EncodingsM3U8, serverTime) === encodingsM3u8;
+                                if (cachedVariantUrl && !sameOpening) {
                                     try {
                                         keptMasterCheck = await fetchPlaylistWithin(realFetch, cachedVariantUrl);
                                     } catch {
@@ -5176,11 +5186,17 @@
     function hideTwitchAdOverlays() {
         if (!cachedPlayerRootDiv || !cachedPlayerRootDiv.isConnected) return;
         // React can reuse a display-ad wrapper for content. Restore only our own style.
+        const owner = playerForMonitoringBuffering?.player;
+        const primaryVideo = owner?.core ? owner.getHTMLVideoElement?.() : null;
         const sdaElements = document.querySelectorAll('[data-test-selector="sda-wrapper"],[data-tas-hidden="1"]');
+        // A live player can move inside a recycled wrapper before React removes its ad marker.
+        const liveSource = sdaElements.length && primaryVideo?.isConnected && playerBufferState.isLive &&
+            playerForMonitoringBuffering.state?.props?.content?.type === 'live' && openingMediaSource(primaryVideo);
+        const livePlayer = typeof liveSource === 'string' ? liveSource.startsWith('blob:') : !!liveSource;
         for (const box of sdaElements) {
             const hidden = box.style.getPropertyValue('display') === 'none' && box.style.getPropertyPriority('display') === 'important';
             const saved = hideTwitchAdOverlays.savedDisplay ||= new WeakMap();
-            if (box.dataset.testSelector !== 'sda-wrapper') {
+            if (box.dataset.testSelector !== 'sda-wrapper' || (livePlayer && box.contains(primaryVideo))) {
                 const old = saved.get(box);
                 if (!old) continue;
                 if (hidden) {
@@ -5207,8 +5223,6 @@
         // Match only the Amazon ad-CDN host. A live MediaSource can use a blob:
         // URL or be attached directly to the player. Never hide the player itself.
         // Muted + paused as well as hidden — a display:none <video> still plays audio (TTV-AB v12.0.7).
-        const owner = playerForMonitoringBuffering?.player;
-        const primaryVideo = owner?.core ? owner.getHTMLVideoElement?.() : null;
         const allVideos = document.getElementsByTagName('video');
         for (let i = 0; i < allVideos.length; i++) {
             const vid = allVideos[i];
