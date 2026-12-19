@@ -2310,6 +2310,115 @@ test('pre-roll: one numbered mobile segment after the ad needs a follow-up, incl
     }
 });
 
+test('pre-roll: one numbered mobile HD segment gets an idle follow-up without blocking another source',async()=>{
+    for (const mode of ['follow','second','frozen','site','gap','retired','replaced','pending','error','other','expired']){
+        const {scope,stream,lane,ad,poll,timers}=fastOpening();
+        stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('1920x1080',60,'hd')+variant('640x360',30,'low');
+        const start=stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+        let probes=0, release;
+        const fetch=async url=>{
+            if(url!=='hd')return new Response(mode==='site'&&url==='site'?playlist(101,2):ad);
+            probes++;
+            if((mode==='pending'||mode==='expired')&&probes===2)await new Promise(r=>{release=r;});
+            if(mode==='frozen'||probes<=(mode==='second'?2:1))
+                return new Response(ad+'#EXT-X-TWITCH-LIVE-SEQUENCE:101\n#EXTINF:2,live\nhttps://fixture.invalid/101.ts\n');
+            if(mode==='error')return new Response(null,{status:504});
+            return new Response(playlist(mode==='gap'?103:101,2));
+        };
+        const text=await thisTurn(scope.processPlaylist(media,ad,fetch));
+        assert.doesNotMatch(text,/ad\.ts|Amazon/);
+        await new Promise(setImmediate);
+        if(mode==='site'){
+            assert.equal(lane.top,102,mode);
+            assert.equal(probes,1);
+            assert.equal(scope.Date.now(),start);
+            stream.Retired=true;
+            continue;
+        }
+        assert.equal(lane.top,101,mode);
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='replaced')stream.BackupEncodingsM3U8Cache.mobile_feed='other';
+        if(mode==='other')stream.TableLanes.other={mainSeenAt:start+1,servedTo:101};
+        for(let i=0;i<4&&timers.size&&!release&&scope.Date.now()-start<2000&&lane.top===101;i++){
+            await poll(timers.values().next().value);
+        }
+        if(mode==='pending'||mode==='expired'){
+            if(mode==='expired')scope.advance(2780);
+            else stream.BackupEncodingsM3U8Cache.mobile_feed='other';
+            release();
+            await new Promise(setImmediate);
+        }
+        if(['follow','second'].includes(mode)){
+            assert.equal(lane.top,102,mode);
+            const next=await thisTurn(scope.processPlaylist(media,ad,fetch));
+            assert.match(next,/102\.ts/);
+            assert.doesNotMatch(next,/ad\.ts|Amazon/);
+        }else{
+            assert.equal(lane.top,101,mode);
+            assert.equal(probes,mode==='frozen'?3:['pending','gap','error','expired'].includes(mode)?2:1,mode);
+        }
+        stream.Retired=true;
+    }
+});
+
+test('mobile HD: retry one failed upgrade without moving the next regular quality check',async()=>{
+    for (const mode of ['return','same','still ad','disabled','retired','replaced','late','timeout','revoked']){
+        const {scope,stream,lane,ad,poll}=fastOpening();
+        stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('1920x1080',60,'hd')+variant('640x360',30,'low');
+        const start=stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+        const elapsed=()=>scope.Date.now()-start;
+        const checks=[];
+        let release;
+        const fetch=async url=>{
+            const ms=elapsed(),n=100+Math.floor(ms/2000);
+            if(url==='low')return new Response(playlist(n).replaceAll('fixture.invalid','low.invalid'));
+            if(url==='hd'){
+                checks.push(ms);
+                if(mode==='timeout'&&ms===3000)return new Response(null,{status:504});
+                if(['late','revoked'].includes(mode)&&ms===10000)await new Promise(r=>{release=r;});
+                if(ms===2000||(ms>=9500&&mode!=='still ad'))
+                    return new Response(playlist(n+Number(ms===10000&&mode!=='same')).replaceAll('fixture.invalid','hd.invalid'));
+            }
+            return new Response(ad);
+        };
+        let body,scheduled;
+        for(let i=0;i<=12;i++){
+            if(i===10){
+                scheduled=stream.NextQualityCheck;
+                if(mode==='disabled')scope.PreferLowQualityBackup=false;
+                if(mode==='retired')scope.retireStream(stream);
+                if(mode==='replaced')stream.BackupEncodingsM3U8Cache.mobile_feed='replacement';
+            }
+            if(i)await poll(1000);
+            if(i===10){
+                assert.equal(stream.NextQualityCheck,scheduled);
+                const retry=['return','same','still ad','late','revoked'].includes(mode);
+                assert.equal(checks.includes(10000),retry,mode);
+                if(mode==='late'||mode==='revoked'){
+                    if(mode==='revoked')scope.PreferLowQualityBackup=false;
+                    else stream.BackupEncodingsM3U8Cache.mobile_feed='replacement';
+                    release();await new Promise(setImmediate);
+                }
+                if(retry){
+                    assert.equal(lane.backup?.url,'low',mode);
+                    assert.equal(lane.top,mode==='return'?108:107,mode);
+                }
+                if(!['return','still ad','same'].includes(mode))break;
+            }
+            body=await thisTurn(scope.processPlaylist(media,ad,fetch));
+            await new Promise(setImmediate);
+            assert.doesNotMatch(body,/ad\.ts|Amazon/);
+            assert.ok(lane.servedTo>=102+Math.floor(elapsed()/2000),mode);
+        }
+        if(mode==='return')assert.match(body,/hd\.invalid\/108\.ts/);
+        if(mode==='still ad'||mode==='same'){
+            assert.match(body,/low\.invalid\/108\.ts/);
+            assert.ok(checks.includes(12000));
+        }
+        stream.Retired=true;
+    }
+});
+
 test('pre-roll: keep a working mobile source if the first HD upgrade stops delivering',async()=>{
     for(const mode of ['ad','ahead','temporary','frozen','ok','retired','denied','replaced','late replace','off','low ad','tail','second ad']){
         const {scope,stream,lane,ad,poll,reads,timers}=fastOpening();
@@ -3141,6 +3250,74 @@ function openingPoster(){
     return {scope,click,video,owner,info,poster,root,style,listeners,logs,start,step,
         reveal:()=>scope.revealOpeningLive(video,owner,click),emit:type=>listeners.get(type)?.({type})};
 }
+test('a recycled display-ad wrapper regains its own layout without overwriting new Twitch styles',()=>{
+    const h=openingPoster(),s=h.scope;
+    let display='flex',priority='important',writes=0;
+    const wrapper={dataset:{testSelector:'sda-wrapper'},style:{
+        getPropertyValue:()=>display,getPropertyPriority:()=>priority,
+        setProperty(k,value,rank){assert.equal(k,'display');writes++;display=value;priority=rank;},
+        removeProperty(k){assert.equal(k,'display');display='';priority='';}
+    }};
+    s.cachedPlayerRootDiv={isConnected:true};
+    s.playerForMonitoringBuffering={player:h.owner};
+    s.loggedSdaHide=false;
+    s.document.getElementsByTagName=()=>[];
+    s.document.querySelectorAll=selector=>
+        (wrapper.dataset.testSelector==='sda-wrapper'&&selector.includes('sda-wrapper'))||
+        (wrapper.dataset.tasHidden&&selector.includes('data-tas-hidden'))?[wrapper]:[];
+    const tick=()=>s.hideTwitchAdOverlays();
+    tick();tick();
+    assert.deepEqual([display,priority,writes],['none','important',1]);
+    delete wrapper.dataset.testSelector;
+    tick();
+    assert.deepEqual([display,priority,wrapper.dataset.tasHidden],['flex','important',undefined]);
+    wrapper.dataset.testSelector='sda-wrapper';
+    display='';priority='';tick();
+    assert.equal(display,'none');
+    display='block';priority='';tick();
+    assert.equal(display,'none');
+    wrapper.dataset.testSelector='content';
+    display='grid';priority='';tick();
+    assert.deepEqual([display,priority,wrapper.dataset.tasHidden],['grid','',undefined]);
+});
+
+test('a recycled player using MediaSource ignores the old advertising URL and respects manual mute',()=>{
+    for(const mode of ['ad','foreign','handle','media','blob','secondary','layout']){
+        const h=openingPoster(),s=h.scope;
+        const video={dataset:{},isConnected:true,paused:false,muted:false,currentSrc:'',
+            style:{setProperty(k,v,p){this[k]=v;this.priority=p;},removeProperty(k){delete this[k];},
+                getPropertyValue(k){return this[k];},getPropertyPriority(){return this.priority;}},
+            pause(){this.paused=true;},getAttribute:()=> 'https://m.media-amazon.com/fixture.mp4'};
+        s.MediaSourceHandle=class {};
+        s.MediaSource=class {};
+        s.playerForMonitoringBuffering={player:h.owner};
+        s.cachedPlayerRootDiv={isConnected:true};
+        s.playerBufferState.isLive=true;
+        s.playerBufferState.userMuteIntent=true;
+        s.document.location={href:'https://fixture.invalid/'};
+        s.document.getElementsByTagName=()=>[video];
+        s.document.querySelectorAll=()=>[];
+        s.hideTwitchAdOverlays();
+        assert.ok(video.dataset.tasAdHidden&&video.paused&&video.muted);
+        assert.equal(video.style.display,'none');
+        if(mode==='secondary')video.srcObject=new s.MediaSource();
+        else if(mode!=='ad'){
+            h.owner.getHTMLVideoElement=()=>video;
+            video.paused=false;
+            if(mode==='layout'){video.srcObject=new s.MediaSource();video.style.setProperty('display','grid','important');}
+            else if(mode==='blob')video.currentSrc='blob:fixture';
+            else video.srcObject=mode==='handle'?new s.MediaSourceHandle():mode==='media'?new s.MediaSource():{};
+        }
+        s.hideTwitchAdOverlays();
+        const hidden=mode==='ad'||mode==='foreign'||mode==='secondary';
+        assert.equal(!!video.dataset.tasAdHidden,hidden,mode);
+        if(mode==='layout')assert.equal(video.style.display,'grid');
+        assert.equal(video.style.display==='none',hidden,mode);
+        assert.equal(video.muted,true,mode);
+        assert.equal(video.paused,mode==='ad'||mode==='secondary',mode);
+    }
+});
+
 test('opening: a rebound to the same net frame count cannot confirm motion',()=>{
     for (const peak of [6,10]){
         const h=openingPoster();

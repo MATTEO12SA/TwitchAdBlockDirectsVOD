@@ -2649,8 +2649,14 @@
     async function tableCheckQuality(streamInfo, lane, low, realFetch) {
         const now = Date.now();
         const want = streamInfo.Urls[lane.url];
+        // After a short-lived HD upgrade the normal rotation can leave mobile
+        // unchecked for eight seconds. Use one free slot before its next turn.
+        const left = (streamInfo.NextQualityCheck || 0) - now;
+        const retry = low.retryHD && !lane.hdRetryDone && PreferLowQualityBackup &&
+            lane.qualityTurn === 2 && left >= 900 && left <= 2200 &&
+            low.retryHD === streamInfo.BackupEncodingsM3U8Cache.mobile_feed;
         if (!FullQualityFirst || !want || low.resolution === want.Resolution ||
-            !lane.breakActive || streamInfo.QualityCheck || now < (streamInfo.NextQualityCheck || 0)) return;
+            !lane.breakActive || streamInfo.QualityCheck || (left > 0 && !retry)) return;
         const height = resolution => Number(String(resolution).split('x')[1]);
         const lowHeight = height(low.resolution);
         if (!(height(want.Resolution) > lowHeight)) return;
@@ -2663,7 +2669,7 @@
         const early = low.openedLow && now < low.checkAfter;
         if (early && (streamInfo.EarlyQualityChecked || low.checkAfter - now < 300)) return;
         if (early) streamInfo.EarlyQualityChecked = true;
-        streamInfo.NextQualityCheck = early ? low.checkAfter : now + 4000;
+        if (!retry) streamInfo.NextQualityCheck = early ? low.checkAfter : now + 4000;
         streamInfo.QualityCheck = true;
         try {
             // 39.2.3: rotate only playable upgrades. On a priority turn stop at the first one.
@@ -2682,11 +2688,15 @@
             if (!candidates.length) return;
             const index = candidates.length > 1 ? 1 + Math.floor(turn / 2) % (candidates.length - 1) : 0;
             const { playerType, master, choice } = candidates[index];
+            if (retry && playerType !== 'mobile_feed') return;
             (streamInfo.TableSpent || (streamInfo.TableSpent = new Set())).add(playerType);
-            if (!early) lane.qualityTurn = turn + 1;
-            const timeout = early ? Math.max(1, low.checkAfter - Date.now() - 100) : 2500;
+            if (retry) lane.hdRetryDone = true;
+            else if (!early) lane.qualityTurn = turn + 1;
+            const timeout = retry ? Math.min(1200, left - 150) :
+                early ? Math.max(1, low.checkAfter - Date.now() - 100) : 2500;
             const response = await fetchPlaylistWithin(realFetch, choice.url, timeout);
-            if (response.status !== 200 || !current()) return;
+            if (response.status !== 200 || !current() ||
+                (retry && (!PreferLowQualityBackup || streamInfo.ArchiveServed || tableOpeningObsolete(streamInfo, lane)))) return;
             const parsed = tableParse(response.body);
             if (!current() || streamInfo.BackupEncodingsM3U8Cache[playerType] !== master ||
                 !parsed.ok || parsed.ended || parsed.unnumberedLive || !tableAlignByDate(lane, parsed) || !parsed.lastLive || tableBackupHasAd(parsed) ||
@@ -2699,8 +2709,17 @@
                 if (item.n !== through + 1) return;
                 through = item.n;
             }
+            // An early snapshot may be followed by a denial or a frozen list.
+            // Use one complete successor, never an HD hint. Keep polling the
+            // working source until the scheduled confirmation.
+            const tag = 'backup ' + playerType + ' ' + choice.url;
+            if (retry) {
+                if (lane.top !== low.lastLive || through !== low.lastLive + 1) return;
+                tableAbsorb(lane, {items:parsed.items.filter(item => !item.hint && item.n === through)}, 'backup', tag);
+                return;
+            }
             // Keep all previously listed numbers and hints. New ones carry the new source tag.
-            tableAbsorb(lane, parsed, 'backup', 'backup ' + playerType + ' ' + choice.url);
+            tableAbsorb(lane, parsed, 'backup', tag);
             lane.backup = { playerType, url: choice.url, resolution: choice.resolution, index: types.indexOf(playerType),
                 lastLive: parsed.lastLive.n, advancedAt: Date.now() };
             lane.backupFirst = parsed.firstLive.n;
@@ -2830,7 +2849,7 @@
                         // On subsequent empty rounds use one idle slot for the
                         // existing mobile playlist only. Never postpone the next
                         // full round or treat a failed extra read as a lost session.
-                        const untilMobile = idleMobile ? roundStarted + 1000 - Date.now() : Infinity;
+                        const untilMobile = idleMobile ? (idleMobile.at ?? roundStarted + 1000) - now : Infinity;
                         // Longer breaks outlive the opening race. Use at most four idle
                         // slots for the same mobile 360p, without delaying a scheduled read.
                         const slot = Math.min(untilPage, remaining), elapsed = now - started;
@@ -2843,10 +2862,15 @@
                             const master = low ? low.master : idleMobile.master;
                             const backup = low ? {playerType:'mobile_feed', url:low.variant.url, resolution:low.variant.resolution,
                                 index:0, lastLive:null, fastOpening:true, openedLow:true} : idleMobile.backup;
+                            const tail = idleMobile?.after != null ? idleMobile : null;
                             idleMobile = null;
                             if (low) lane.mobileLowAd = null;
-                            const eligible = () => current() && lane.breakActive && lane.top === null &&
-                                lane.servedTo === null && !tableOpeningObsolete(streamInfo, lane) &&
+                            const eligible = () => current() && lane.breakActive && !tableOpeningObsolete(streamInfo, lane) &&
+                                (tail ? lane.top === tail.after && !streamInfo.ArchiveServed && !streamInfo.IsMidroll &&
+                                    streamInfo.AdBreakStartedAt === tail.opening && Date.now() <= tail.until &&
+                                    !Object.values(streamInfo.TableLanes).some(other => other !== lane &&
+                                        other.mainSeenAt > lane.mainSeenAt && other.servedTo !== null)
+                                    : lane.top === null && lane.servedTo === null) &&
                                 (!low || (PreferLowQualityBackup && waiting() && streamInfo.AdBreakStartedAt === started)) &&
                                 master === streamInfo.BackupEncodingsM3U8Cache.mobile_feed;
                             if (!eligible()) continue;
@@ -2862,6 +2886,15 @@
                                 continue;
                             }
                             const parsed = tableParse(response.body);
+                            if (tail) {
+                                if (!parsed.ok || parsed.ended || parsed.unnumberedLive || parsed.sessionNumbers) continue;
+                                if (!tail.repeated && parsed.hasAdSegment && parsed.liveAfterAds === 1 &&
+                                    parsed.lastLive?.n === tail.after)
+                                    idleMobile = {...tail, repeated:true, at:Date.now() + 1000};
+                                const next = tail.after + 1;
+                                if ((parsed.firstLiveAfterAds || parsed.firstLive)?.n > next ||
+                                    !parsed.items.some(item => !item.hint && item.n === next)) continue;
+                            }
                             if (low && parsed.ok && !parsed.ended && !parsed.unnumberedLive) {
                                 if (parsed.hasAdSegment && !parsed.liveAfterAds && elapsed < 30000 && attempts < 4)
                                     lane.mobileLowAd = {...low, checked:now, attempts};
@@ -3048,7 +3081,8 @@
                         delete backup.previousLow;
                     } else if (transient || (valid && ad) || (usable && Date.now() - backup.advancedAt >= 3000 &&
                         last <= backup.lastLive && (lane.mainEdge === null || last < lane.mainEdge))) {
-                        lane.backup = {...low, advancedAt:Date.now(), lastLive:backup.lastLive, restoreMaster:master};
+                        lane.backup = {...low, advancedAt:Date.now(), lastLive:backup.lastLive, restoreMaster:master,
+                            retryHD:valid && ad && !simulatedAd && parsed.hasAdSegment && master};
                         lane.backupTried.add(low.playerType);
                         continue;
                     }
@@ -3062,6 +3096,17 @@
                         idleMobile = {backup, master:streamInfo.BackupEncodingsM3U8Cache.mobile_feed};
                     }
                     if (usable && !simulatedAd && (lane.servedTo === null || last > lane.servedTo)) lane.finishOpening?.();
+                    // Mobile HD can resume one number at a time. Look for its successor
+                    // only during idle slots so another source can win immediately.
+                    if (usable && !simulatedAd && parsed.hasAdSegment && parsed.liveAfterAds === 1 &&
+                        backup.playerType === 'mobile_feed' && Number(backup.resolution.split('x')[1]) > 360 &&
+                        backup.lastLive === null && lane.coldStart && lane.servedTo === null && lane.top === last &&
+                        !streamInfo.OpeningVideoSent && !parsed.sessionNumbers && !streamInfo.IsMidroll &&
+                        !streamInfo.ArchiveServed && streamInfo.BackupEncodingsM3U8Cache.mobile_feed) {
+                        const now = Date.now();
+                        idleMobile = {backup, master:streamInfo.BackupEncodingsM3U8Cache.mobile_feed, after:last,
+                            opening:streamInfo.AdBreakStartedAt, at:now + 1000, until:now + 3700};
+                    }
                     // The first numbered segment can precede the second by two polls. Keep the
                     // same session for that interval without declaring the mixed list clean.
                     if (usable && !simulatedAd && parsed.hasAdSegment && parsed.liveAfterAds === 1 &&
@@ -3527,6 +3572,7 @@
             lane.mobileAd = false;
             lane.openingReads = null;
             lane.qualityTurn = 0;
+            lane.hdRetryDone = false;
             lane.roundFoundNothing = false;
             lane.backupAdEndsAt?.clear();
             lane.readFailures?.clear();
@@ -5080,25 +5126,37 @@
     // Hide Twitch's ad break / Turbo promo / stream display ad overlays when we're already blocking ads
     function hideTwitchAdOverlays() {
         if (!cachedPlayerRootDiv || !cachedPlayerRootDiv.isConnected) return;
-        // Hide stream display ad (SDA) wrapper
-        const sdaElements = document.querySelectorAll('[data-test-selector="sda-wrapper"]');
-        for (let i = 0; i < sdaElements.length; i++) {
-            if (!sdaElements[i].dataset.tasHidden) {
-                sdaElements[i].dataset.tasHidden = '1';
-                sdaElements[i].style.setProperty('display', 'none', 'important');
-                if (!loggedSdaHide) {
-                    loggedSdaHide = true;
-                    vaftLog('[AD DEBUG] Hidden Twitch stream display ad');
+        // React can reuse a display-ad wrapper for content. Restore only our own style.
+        const sdaElements = document.querySelectorAll('[data-test-selector="sda-wrapper"],[data-tas-hidden="1"]');
+        for (const box of sdaElements) {
+            const hidden = box.style.getPropertyValue('display') === 'none' && box.style.getPropertyPriority('display') === 'important';
+            const saved = hideTwitchAdOverlays.savedDisplay ||= new WeakMap();
+            if (box.dataset.testSelector !== 'sda-wrapper') {
+                const old = saved.get(box);
+                if (!old) continue;
+                if (hidden) {
+                    if (old.value) box.style.setProperty('display', old.value, old.priority);
+                    else box.style.removeProperty('display');
                 }
+                saved.delete(box);
+                delete box.dataset.tasHidden;
+                continue;
+            }
+            if (hidden) continue;
+            saved.set(box, {value:box.style.getPropertyValue('display'), priority:box.style.getPropertyPriority('display')});
+            box.dataset.tasHidden = '1';
+            box.style.setProperty('display', 'none', 'important');
+            if (!loggedSdaHide) {
+                loggedSdaHide = true;
+                vaftLog('[AD DEBUG] Hidden Twitch stream display ad');
             }
         }
         // Separate video-ad guard (mirrors GosuDRM/TTV-AB v12.0.1-12.0.8 — issue #249): since
         // July 2026 Twitch renders standalone <video> ad elements beside the player and in chat
         // — a second "player" with a Play-ad button. They are delivered outside the m3u8, so
         // neither segment stripping nor backup-swapping touches them.
-        // Matched ONLY on the Amazon ad-CDN host. That is the safety property: the live stream is
-        // fed by MediaSource and always carries a blob: URL, so the primary player can never match
-        // this test. The player-owned element is skipped as a second, independent guard.
+        // Match only the Amazon ad-CDN host. A live MediaSource can use a blob:
+        // URL or be attached directly to the player. Never hide the player itself.
         // Muted + paused as well as hidden — a display:none <video> still plays audio (TTV-AB v12.0.7).
         const owner = playerForMonitoringBuffering?.player;
         const primaryVideo = owner?.core ? owner.getHTMLVideoElement?.() : null;
@@ -5107,7 +5165,9 @@
             const vid = allVideos[i];
             let adHost = '';
             try {
-                const vidSrc = vid.currentSrc || vid.getAttribute('src') || '';
+                // A recycled video can keep its old ad URL while MediaSource owns playback.
+                const vidSrc = vid === primaryVideo && vid.srcObject && openingMediaSource(vid) === vid.srcObject ? '' :
+                    vid.currentSrc || vid.getAttribute('src') || '';
                 if (vidSrc && !vidSrc.startsWith('blob:')) {
                     const host = new URL(vidSrc, document.location.href).hostname.toLowerCase();
                     if (host === 'media-amazon.com' || host.endsWith('.media-amazon.com')) {
@@ -5132,7 +5192,8 @@
                 // Deliberately not gated on the primary check, so an element promoted to primary is
                 // still restored. Mirrors TTV-AB v12.0.2 ("safely restores videos that Twitch reuses").
                 delete vid.dataset.tasAdHidden;
-                vid.style.removeProperty('display');
+                if (vid.style.getPropertyValue('display') === 'none' && vid.style.getPropertyPriority('display') === 'important')
+                    vid.style.removeProperty('display');
                 // MATTEO12SA: stamped only when it is the player's own video, the only one trackUserInput reads: a stamp
                 // for another element would hide a mute by the user in the next second. A player the user muted stays muted.
                 try {
