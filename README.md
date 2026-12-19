@@ -2,7 +2,7 @@
 
 Ce script pour Violentmonkey filtre les pubs sur Twitch. **En direct**, il cherche une autre diffusion de la même chaîne pour remplacer la pub, puis revient au direct habituel. **En rediffusion (VOD)**, il bloque les demandes de pub qu’il reconnaît au début et en cours de vidéo. Si Twitch incruste la pub dans la vidéo, il retire aussi ces morceaux de pub.
 
-**Version 40.0.21** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
+**Version 40.0.22** · pour [Violentmonkey](https://violentmonkey.github.io/get-it/) · [licence MIT](LICENSE)
 
 **[➜ Installer le script](https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js)** · [Nouveautés](#nouveautés) · [Signaler un problème](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues)
 
@@ -26,8 +26,8 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Après une pub**, le script peut retirer l’affiche « hors ligne » qui cachait le direct et relancer une image figée au démarrage. Il conserve ta préférence de qualité.
-- **Quand toutes les sources sont en pub**, le script cherche aussi le direct en 360p ou un léger différé de la même émission. Il revient au direct dès que possible. Si Twitch ne fournit aucune vidéo de l’émission, l’attente peut encore durer toute la pub.
+- **Démarrage pendant une pub.** Si le direct revient en 360p avant la HD, le script peut le lancer dans cette qualité, puis remonter en HD. Si aucune source ni aucun léger différé de la même émission ne sont disponibles, l’attente peut encore durer toute la pub.
+- **Premières secondes.** Quand Twitch essaie de monter en qualité, le script vérifie à nouveau le secours en cours pour éviter que la vidéo se fige. Il conserve ton réglage de qualité.
 
 Violentmonkey peut demander de nouvelles autorisations. Le script utilise `unsafeWindow` pour accéder au lecteur et `GM_xmlhttpRequest` pour demander le flux mobile à `gql.twitch.tv` et `ttvnw.net`, sans les cookies du compte. Le diagnostic reste local. Tape `TAB40` dans le filtre de la console pour le voir.
 
@@ -79,7 +79,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.21 chargé` | La version 40.0.21 est active. |
+| `Twitch Ad Block 40.0.22 chargé` | La version 40.0.22 est active. |
 | `Secours mobile via GM_xmlhttpRequest` | Violentmonkey a reçu la liste vidéo mobile. Celle-ci peut encore contenir une pub. |
 | `Différé temporaire` | Le lecteur a reçu une vidéo récente de la même émission. |
 | `Retour au direct … flux disponible` | Le direct est disponible. La lecture peut mettre un instant à le rejoindre. |

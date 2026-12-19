@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 40.0.22 — En préparation
+
+Au lancement d’un direct, le script peut récupérer le flux mobile 360p même si sa première réponse contenait une pub ou si elle arrive juste après les autres. Si Twitch demande ensuite une qualité supérieure encore en pub, le script vérifie la disponibilité du secours pour garder la lecture en cours. Quand la fin annoncée d’une longue pub approche, il peut demander plus tôt la prochaine liste du direct.
+
+Après un changement de décodeur, la détection d’une image figée prend en compte les sources vidéo gérées par un worker et le retour tardif du direct. La reprise reste limitée à une tentative et respecte les pauses volontaires.
+
 ## 40.0.21 — 19 décembre 2026
 
 Après une publicité au lancement, l’affiche « hors ligne » de la chaîne pouvait rester devant le direct déjà en lecture. Le script rend cette affiche transparente sans recharger le lecteur. Si Twitch arrête la vidéo après les premières secondes faute de données, le script peut aussi demander une reprise à leur retour. Une pause volontaire reste prioritaire.

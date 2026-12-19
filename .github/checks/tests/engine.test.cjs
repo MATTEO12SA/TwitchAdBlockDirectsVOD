@@ -280,10 +280,16 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Check for late freezes through 1.5 s. Overlap a higher AVC list only for the same unused 360p or 720p mobile answer.
 //      Uncover a stale offline poster only above the confirmed playing live. Track worker-backed media by handle.
 //      Recover once if IVS ends the first segment on underflow and pauses despite the same source refilling.
+//  55. 40.0.22: keep an outstanding mobile 360p check alive briefly after an empty search.
+//      Recheck the same ad-bearing 360p during empty rounds and in bounded idle slots on longer breaks.
+//      Keep it available across Auto changes and retire its duplicate poll once the new lane catches up.
+//      Shorten the main wait once near an announced return. Still require real video before playback.
+//      Follow a single numbered 360p segment after an ad for up to two polls in the same mobile session.
+//      Recognize a worker's media handle and a recent live selection after a long pre-roll for decoder recovery.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'd2a1bd75e3a89de1e3a52e42b06d2109c127faaadfa4aff37e8983a6b04d9cad');
+        '170c0a62423656015aad49fd350eabef0e258cf0fc66753beb64f095ea13394b');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
