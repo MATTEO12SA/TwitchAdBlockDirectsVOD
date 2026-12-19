@@ -5726,6 +5726,84 @@ test('archive HTTP denials stop at once, stale or temporary failures keep their 
     }
 });
 
+test('Kaokor: the archive must not hand over to a pre-ad prefix or a stale backup followed by blanks',async()=>{
+    for (const mode of ['page','backup','stale','expired','recent','return','clean','normal']){
+        const {scope,stream,lane,get}=archiveFixture();
+        const now=scope.Date.now();
+        if(mode!=='normal'){
+            scope.prepareOpeningArchive(stream,lane,get);
+            await new Promise(setImmediate);
+            assert.match(scope.openingArchiveWindow(stream,lane,now),/720\/1\.ts/);
+        }
+        const mixed=playlist(9840,1)+adTag+commercial.repeat(14);
+        const page=scope.tableParse(mixed);
+        scope.tableAbsorbBlanks(lane,page,now);
+        assert.equal(lane.mainEdge,9854);
+        const source=mode==='page'||mode==='return'?'main':'backup';
+        if(mode==='expired')lane.archive.expiry=now;
+        const body=mode==='stale'||mode==='expired'?playlist(9838):mode==='recent'?playlist(9851):
+            mode==='clean'?playlist(9852):mode==='return'?mixed+
+            '#EXT-X-TWITCH-LIVE-SEQUENCE:9855\n#EXTINF:2,live\nhttps://fixture.invalid/9855.ts\n':mixed;
+        const parsed=scope.tableParse(body);
+        scope.tableAbsorb(lane,parsed,source,source);
+        const result=scope.tableServe(stream,lane,now,true);
+        if(mode==='normal'){
+            assert.match(result.text,/9840\.ts/);
+        }else if(['page','backup','stale'].includes(mode)){
+            assert.equal(lane.top,null,mode);
+            assert.equal(result,null,mode);
+            assert.match(scope.openingArchiveWindow(stream,lane,now),/720\/1\.ts/);
+            scope.tableAbsorb(lane,scope.tableParse(playlist(9853)),'main');
+            const next=scope.tableServe(stream,lane,now,true);
+            assert.equal(next.lo,9855);
+            assert.equal(sequenceOf(next.text),1);
+            assert.equal(next.used.blank,0);
+            assert.doesNotMatch(next.text,/ad\.ts|9840\.ts|cloudfront/);
+        }else{
+            assert.equal(result.lo,mode==='expired'?9840:mode==='recent'?9853:mode==='clean'?9854:9855,mode);
+            assert.equal(result.used.blank,0);
+            assert.equal(sequenceOf(result.text),1);
+        }
+    }
+});
+
+test('Kaokor: the backup must reach the playable range before the player leaves the archive',async()=>{
+    for (const mode of ['ahead','mixed','overlap','limit']){
+        const {scope,stream,lane,get}=archiveFixture();
+        const now=scope.Date.now();
+        if(mode==='limit')stream.AdBreakStartedAt=now-64500;
+        scope.prepareOpeningArchive(stream,lane,get);
+        await new Promise(setImmediate);
+        const archive=scope.openingArchiveWindow(stream,lane,now);
+        assert.match(archive,/720\/1\.ts/);
+        const page=playlist(9840,1)+adTag+commercial.repeat(14);
+        const read=()=>thisTurn(scope.serveLiveTable(lane.url,page,get,stream,scope.tableParse(page)));
+        lane.backupPolling=lane.backupDelivered=true;
+        assert.equal(await read(),archive,mode);
+        assert.equal(lane.mainEdge,9854);
+        if(mode==='limit')scope.advance(600);
+        const mixed=page+playlist(9855,2).replace(/^.*\n.*\n/,'');
+        const body=mode==='mixed'?mixed:mode==='overlap'?playlist(9853,4):mode==='limit'?playlist(9838):playlist(9855);
+        lane.backupPolling=false;
+        lane.backup={playerType:'mobile_feed',resolution:'1280x720',lastLive:null,advancedAt:now,
+            url:'https://fixture.invalid/backup.m3u8',firstRead:Promise.resolve({status:200,body})};
+        scope.tablePollBackup(stream,lane,get);
+        await new Promise(setImmediate);
+        const next=await read();
+        const ready=mode==='limit'||mode==='overlap';
+        assert.equal(scope.messages.filter(m=>m.key==='ArchiveReturn').length,Number(ready),mode);
+        if(ready){
+            assert.match(next,mode==='limit'?/9840\.ts/:/9854\.ts/,mode);
+            assert.equal(sequenceOf(next),1);
+        }else{
+            assert.equal(next,archive,mode);
+            assert.equal(lane.top,null,mode);
+        }
+        assert.doesNotMatch(next,/Amazon|ad\.ts|9855\.ts/);
+        stream.Retired=true;
+    }
+});
+
 test('one public archive serves current video and hands the next number to the live edge',async()=>{
     for(const change of ['','late']){
         const {scope,stream,lane,queries,fetched,timers,get}=archiveFixture(change);

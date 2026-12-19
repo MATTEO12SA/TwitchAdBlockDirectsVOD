@@ -6,6 +6,8 @@ Au lancement d’un direct, le script peut récupérer le flux mobile 360p même
 
 Après un changement de décodeur, la détection d’une image figée prend en compte les sources vidéo gérées par un worker et le retour tardif du direct. La reprise reste limitée à une tentative et respecte les pauses volontaires.
 
+Pendant un différé temporaire, un ancien morceau du direct datant d’avant la pub pouvait interrompre la vidéo. Le script attend désormais un retour plus récent avant de quitter le différé.
+
 ## 40.0.21 — 19 décembre 2026
 
 Après une publicité au lancement, l’affiche « hors ligne » de la chaîne pouvait rester devant le direct déjà en lecture. Le script rend cette affiche transparente sans recharger le lecteur. Si Twitch arrête la vidéo après les premières secondes faute de données, le script peut aussi demander une reprise à leur retour. Une pause volontaire reste prioritaire.

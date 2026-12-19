@@ -1508,8 +1508,21 @@
     // player gets the first live segments one poll sooner after an ad no backup could replace.
     // tag: the stream the segments come from (one backup session and quality), for the cuts between streams.
     function tableAbsorb(lane, parsed, source, tag = source) {
+        // After an archive, tableServe can only use a segment up to mainEdge.
+        // An older pre-ad prefix must never win while the real tail is out of range.
+        let items = parsed.items;
+        if (lane.archiveLast != null && lane.servedTo === null && lane.top === null) {
+            const first = parsed.hasAdSegment ? parsed.firstLiveAfterAds : parsed.firstLive;
+            if (!first) return 0;
+            if (source === 'backup' && lane.mainEdge !== null) {
+                if (first.n > lane.mainEdge) return 0;
+                if (parsed.lastLive.n < lane.mainEdge - 1 && lane.archive &&
+                    Date.now() < Math.min(lane.archive.expiry, lane.archive.until)) return 0;
+            }
+            if (parsed.hasAdSegment) items = items.slice(items.indexOf(first));
+        }
         let added = 0;
-        for (const item of parsed.items) {
+        for (const item of items) {
             if (item.n === null || (lane.low !== null && item.n < lane.low) || (item.hint && tableInBreak(parsed) && !item.confirmed)) continue;
             item.tag = tag;
             const map = item.hint ? lane.hints : lane.rows;
