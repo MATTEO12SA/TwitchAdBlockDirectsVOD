@@ -852,7 +852,8 @@
                         const primary = read();
                         const done = primary.then(processAfter).catch(reject);
                         const stream = StreamInfosByUrl[url];
-                        if (stream?.MobilePrepared && !stream.FirstListStarted && stream.Urls[url] && MobileManager) {
+                        if (stream?.MobilePrepared && stream.Urls[url] && MobileManager &&
+                            (!stream.FirstListStarted || (stream.OpeningVideoSent && serveLiveTable.unreadAvc))) {
                             stream.FirstListStarted = true;
                             prepareFirstMobile(stream, url, primary, done);
                         }
@@ -1989,6 +1990,22 @@
     // MATTEO12SA 40.0.16: overlap a slow first playlist with ONE mobile playlist.
     // No segments or session creation here. A clean page never waits for this.
     function prepareFirstMobile(stream, url, primary, done) {
+        // Auto can discard 360p without reading any media and ask for HD immediately.
+        // Only overlap the exact AVC rendition requested on this confirmed pre-roll.
+        const proof = stream.OpeningVideoSent && serveLiveTable.unreadAvc;
+        if (proof) {
+            const want = stream.Urls[url], age = Date.now() - proof.at;
+            if (proof.hd !== undefined || stream.FirstMobile || age < 0 || age >= 1000 || !stream.IsShowingAd ||
+                stream.IsMidroll || stream.ArchiveServed || stream.Retired || stream.IsUsingModifiedM3U8 ||
+                proof.started !== stream.AdBreakStartedAt || proof.master !== stream.BackupEncodingsM3U8Cache.mobile_feed ||
+                stream.TableLanes[proof.lane.url] !== proof.lane || !proof.lane.breakActive || proof.lane.backup !== proof.backup ||
+                !proof.backup.resolution?.endsWith('x360') || videoCodecFamily(want.Codecs) !== 'avc' ||
+                !(Number(want.Resolution?.split('x')[1]) >= 720) || SimulatedAdsDepth) return;
+            const hd = tablePickVariant(proof.master, want);
+            if (hd?.resolution !== want.Resolution || ManagedMedia.get(hd.url) !== stream.ChannelName) return;
+            start(proof.master, hd);
+            return;
+        }
         let pending = true;
         const timer = setTimeout(async () => {
             let master = stream.BackupEncodingsM3U8Cache.mobile_feed;
@@ -2010,7 +2027,14 @@
                 if (!PreferLowQualityBackup && Number(variant?.resolution.split('x')[1]) <= 360) return;
             }
             if (!variant || ManagedMedia.get(variant.url) !== stream.ChannelName) return;
-            const probe = stream.FirstMobile = {master, url:variant.url, at:Date.now()};
+            start(master, variant);
+        }, 120);
+        const stop = () => { pending = false; clearTimeout(timer); };
+        primary.then(stop, stop);
+        function start(master, variant) {
+            const probe = {master, url:variant.url, at:Date.now()};
+            if (proof) proof.hd = probe;
+            else stream.FirstMobile = probe;
             (stream.TableSpent ??= new Set()).add('mobile_feed');
             probe.pending = workerRequest({mobile:stream.ChannelName, variant:variant.url, ms:4000, early:true}, 4000)
                 .then(async r => {
@@ -2023,19 +2047,17 @@
                     probe.failed = true;
                     return {status:503, body:'', early:true};
                 });
-        }, 120);
-        const stop = () => { pending = false; clearTimeout(timer); };
-        primary.then(stop, stop);
-        done.then(() => {
-            const probe = stream.FirstMobile;
-            if (!probe) return;
-            stream.FirstMobile = null;
-            // Discard the spent session on a clean start, never while Twitch is still answering.
-            if (!stream.IsShowingAd && stream.BackupEncodingsM3U8Cache.mobile_feed === probe.master) {
-                stream.BackupEncodingsM3U8Cache.mobile_feed = null;
-                stream.TableSpent.delete('mobile_feed');
-            }
-        });
+            done.then(() => {
+                if (proof) { proof.hd = null; return; }
+                if (stream.FirstMobile !== probe) return;
+                stream.FirstMobile = null;
+                // Discard the spent session on a clean start, never while Twitch is still answering.
+                if (!stream.IsShowingAd && stream.BackupEncodingsM3U8Cache.mobile_feed === master) {
+                    stream.BackupEncodingsM3U8Cache.mobile_feed = null;
+                    stream.TableSpent.delete('mobile_feed');
+                }
+            });
+        }
     }
     // Twitch may map two player qualities to the very same fallback.
     // Share only the pending bytes, never the per-quality timeline or a completed answer.
@@ -2183,8 +2205,16 @@
                 !streamInfo.ArchiveServed && !streamInfo.IsMidroll && carried.master === master &&
                 carried.url === variant.url && carried.opening === opening &&
                 requested >= carried.at && requested - carried.at < 1200 && aligned(carried.parsed);
-            const read = reuse ? Promise.resolve({status:200, parsed:carried.parsed}) :
-                tableReadBackup(streamInfo, realFetch, variant.url, ms)
+            const proof = !repeat && firstMobile && playerType === 'mobile_feed' && serveLiveTable.unreadAvc;
+            const hd = proof?.hd;
+            const sameOpening = () => proof === serveLiveTable.unreadAvc && proof.started === streamInfo.AdBreakStartedAt &&
+                streamInfo.TableLanes[proof.lane.url] === proof.lane && proof.lane.backup === proof.backup &&
+                proof.lane.breakActive && !streamInfo.ArchiveServed && !streamInfo.IsUsingModifiedM3U8 &&
+                Date.now() >= hd.at && Date.now() - hd.at < 800 && Date.now() - proof.at < 1000;
+            const early = hd && !hd.failed && hd.url === variant.url && hd.master === master && sameOpening();
+            if (early) proof.hd = null;
+            let read = reuse ? Promise.resolve({status:200, parsed:carried.parsed}) :
+                (early && hd.received ? hd.pending : tableReadBackup(streamInfo, realFetch, variant.url, ms))
                 .then(r => {
                     const first = decode(r);
                     // Mobile can leave its ad between the speculative read and Twitch's reply.
@@ -2197,6 +2227,16 @@
                     return tableReadBackup(streamInfo, realFetch, variant.url, left).then(decode);
                 })
                 .catch(() => ({status:0}));
+            // A pending speculative read may stall or still contain ads. Never
+            // postpone the regular read. Only a verified live edge can beat it.
+            if (early && !hd.received) {
+                const normal = read;
+                read = Promise.race([normal, hd.pending.then(r => {
+                    if (!current() || !sameOpening()) return normal;
+                    const first = decode(r);
+                    return liveEdge(first.parsed) && aligned(first.parsed) ? first : normal;
+                }).catch(() => normal)]);
+            }
             // A speculative second look must not replace the first result
             // with a pending promise when all the other candidates finish.
             if (master && !repeat) reads.set(playerType, {master, variant, read, want});
@@ -3868,7 +3908,7 @@
                 const ads = parsed.items.filter(item => !item.hint && !item.live).length;
                 const master = streamInfo.BackupEncodingsM3U8Cache.mobile_feed;
                 if (master && out.used.backup && !out.used.main && lane.backup?.playerType === 'mobile_feed' &&
-                    !streamInfo.IsUsingModifiedM3U8 && streamInfo.ModifiedM3U8 &&
+                    !streamInfo.IsUsingModifiedM3U8 && (streamInfo.ModifiedM3U8 || lane.backup.resolution?.endsWith('x360')) &&
                     videoCodecFamily(streamInfo.Urls[lane.url]?.Codecs) === 'avc' &&
                     tablePickVariant(master, streamInfo.Urls[lane.url])?.url === lane.backup.url) {
                     const proof = serveLiveTable.unreadAvc = {at:t, started:streamInfo.AdBreakStartedAt, master, lane, backup:lane.backup};

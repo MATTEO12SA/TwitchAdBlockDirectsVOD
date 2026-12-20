@@ -1876,6 +1876,72 @@ test('a decoder switch transfers the clean mobile HD list once, only to the same
     }
 });
 
+// An Auto start on Edge can ask for HD 1 ms after a clean 360p opening,
+// before reading a single segment. Replay both orders of the two replies.
+test('Auto requests HD before reading 360p: overlap the two lists once and keep live validation',async()=>{
+    for(const mode of ['ready','pending','pending-ad','stuck','native','early-ad','failed','expired','media','late-media','stale','disabled',
+        'modified','different-break','archive','replaced','master','unmanaged','not-exact','same-height','midroll','retired']){
+        const {scope,stream,ad,small}=fastOpening();
+        const hd='https://fixture.ttvnw.net/hd.m3u8',calls=[];
+        scope.StreamInfosByUrl[small]=stream;
+        stream.ResolutionList.push(stream.Urls[media]);
+        Object.assign(stream,{MobilePrepared:true,FirstListStarted:true,MayShowAds:true});
+        stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('640x360',30,'low')+
+            variant(mode==='not-exact'?'1280x720':'1920x1080',60,hd);
+        stream.BackupSessionStartedAt.mobile_feed=scope.Date.now();
+        scope.ManagedMedia.set(hd,mode==='unmanaged'?'other':'test');
+        scope.MobileManager=mode!=='disabled';
+        let primary,mobile,ordinary;
+        const fetch=scope.fetch=async url=>{
+            if(url===media)return new Promise(r=>{primary=text=>r(new Response(text));});
+            return new Response(url==='low'?playlist(100):ad);
+        };
+        scope.workerRequest=({variant,early})=>{
+            calls.push([variant,!!early]);
+            if(early)return new Promise(r=>{mobile=body=>r(new Response(body));});
+            if(mode.startsWith('pending'))return new Promise(r=>{ordinary=()=>r(new Response(playlist(110)));});
+            return Promise.resolve(new Response(playlist(110)));
+        };
+        scope.hookWorkerFetch();
+        assert.match(await settledOpening(scope.processPlaylist(small,ad,fetch),mode),/102\.ts/);
+        scope.advance(mode==='expired'?1000:1);
+        if(mode==='media')await scope.fetch('https://fixture.invalid/102.ts');
+        if(mode==='modified')stream.IsUsingModifiedM3U8=true;
+        if(mode==='different-break')stream.AdBreakStartedAt++;
+        if(mode==='archive')stream.ArchiveServed=true;
+        if(mode==='replaced')stream.TableLanes[small].backup={...stream.TableLanes[small].backup};
+        if(mode==='master')stream.BackupEncodingsM3U8Cache.mobile_feed+='#changed\n';
+        if(mode==='same-height')stream.Urls[media].Resolution='640x360';
+        if(mode==='midroll')stream.IsMidroll=true;
+        if(mode==='retired')stream.Retired=true;
+        const request=scope.fetch(media).then(r=>r.text());
+        const eligible=['ready','pending','pending-ad','stuck','native','early-ad','failed','stale','late-media'].includes(mode);
+        assert.deepEqual(calls,eligible?[[hd,true]]:[],mode);
+        if(!eligible){primary(playlist(120));await request;continue;}
+        if(mode==='late-media')await scope.fetch('https://fixture.invalid/102.ts');
+        if(!mode.startsWith('pending')&&mode!=='native'&&mode!=='stuck')mobile(mode==='early-ad'?ad:mode==='failed'?'invalid':playlist(100));
+        await new Promise(setImmediate);
+        scope.advance(mode==='stale'?800:182);
+        primary(mode==='native'?playlist(120):ad);
+        await new Promise(setImmediate);
+        if(mode.startsWith('pending')){
+            assert.equal(typeof ordinary,'function','the HD read must not wait on a pending early reply');
+            mobile(mode==='pending-ad'?ad:playlist(100));
+            await new Promise(setImmediate);
+            if(mode==='pending-ad')ordinary();
+        }
+        const text=await settledOpening(request,mode);
+        const retry=['early-ad','failed','stale','late-media','pending-ad','stuck'].includes(mode);
+        assert.equal(calls.length,retry||mode==='pending'?2:1,mode);
+        if(calls.length===2)assert.deepEqual(calls[1],[hd,false],mode);
+        assert.doesNotMatch(text,/ad\.ts|Amazon/,mode);
+        assert.match(text,mode==='native'?/122\.ts/:retry?/112\.ts/:/102\.ts/,mode);
+        assert.ok(!stream.FirstMobile,mode);
+        if(mode==='pending')ordinary();
+        if(mode==='native')mobile(playlist(100));
+    }
+});
+
 test('Auto drops a clean AVC opening for HEVC before fetching media: only a recent unused answer can shorten the search',async()=>{
     for(const mode of ['hd','low','av1','media','late-media','late-native','expired','expired-during','new-master','other-break','archive','newer','native','has-hevc','same-time','replaced']){
         const {scope,stream,ad,small,poll,timers}=fastOpening();
