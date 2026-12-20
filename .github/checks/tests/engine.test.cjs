@@ -302,10 +302,11 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Let an in-flight AVC playlist finish after releasing a short slot to the scheduled HD poll.
 //      End an idle wait on verified pre-roll video and keep active playlist reads in control.
 //      Let a recent live selection assist the original player at zero after a long pre-roll.
+//      Check the same mobile stream before ad end when the fourth scheduled read would be too late.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '13640eb00f93ca226bc5c822af7360c5a1da4e569dd15262a23f3fdc8278cadb');
+        '99d05abf88ed7311a527a8d2498dd3d39d62964a8d4128bd2469a890b112d454');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

@@ -2921,6 +2921,24 @@
                             }
                         }
                         const end = lane.openingAds?.adEndsAt;
+                        // Three mobile polls can leave the entire last segment unchecked.
+                        // Only try that same 360p once if the next poll misses the end
+                        // and the latest response time fits with 250 ms to spare.
+                        const recent = lane.mobileLowAd;
+                        if (!low && !idleMobile && recent?.attempts === 3 && !recent.switchAvc &&
+                            recent.generation === generation && lane.mobileApproach !== generation &&
+                            recent.checked + 5500 >= end && end - now <= 2200 && end - now > 950 &&
+                            now - recent.repliedAt >= 600 && now - lane.mainSeenAt < 2000 &&
+                            elapsed >= 13000 && elapsed < 30000 && lane.roundFoundNothing && lane.mobileAd &&
+                            lane.backupRounds > 5 && waiting()) {
+                            const cost = recent.repliedAt - recent.checked;
+                            if (cost >= 0 && cost + 250 < Math.min(started + 30000, end) - now) {
+                                lane.mobileApproach = generation;
+                                const backup = openingLow('mobile_feed', recent.variant.url, recent.variant.resolution);
+                                checkReturn(backup, () => recent.master && lane.mobileLowAd === recent &&
+                                    recent.master === streamInfo.BackupEncodingsM3U8Cache.mobile_feed, now, started);
+                            }
+                        }
                         if (end > started && now >= end && now - end <= 2500 && now - lane.mainSeenAt < 2000 &&
                             elapsed >= 13000 && elapsed < BackupSessionMaxAdAgeMs && !idleMobile &&
                             lane.roundFoundNothing && lane.mobileAd && lane.backupRounds > 5 && waiting()) {
@@ -3029,7 +3047,7 @@
                             }
                             if (low && parsed.ok && !parsed.ended && !parsed.unnumberedLive) {
                                 if (parsed.hasAdSegment && !parsed.liveAfterAds && elapsed < 30000 && attempts < 4)
-                                    lane.mobileLowAd = {...low, checked:now, attempts};
+                                    lane.mobileLowAd = {...low, checked:now, attempts, repliedAt:Date.now()};
                                 else if (parsed.hasAdSegment && !parsed.liveAfterAds) lastLow = {...low, checked:now};
                                 if (low.switchAvc) {
                                     if (switchOnMobileVideo(parsed, master, backup.url, Date.now())) {
