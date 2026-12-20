@@ -1,0 +1,50 @@
+name: Problème de lecture ou de publicité
+description: Signaler une pub visible, un écran noir, une baisse de qualité ou un gel.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de vérifier la [version publiée](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/releases/latest) et les [signalements ouverts](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues).
+        **Ce formulaire est public.** Ne joins aucun cookie, jeton, identifiant de session ni lien de lecture signé.
+  - type: dropdown
+    id: lecture
+    attributes:
+      label: À quel moment le problème apparaît-il ?
+      options:
+        - Au démarrage du direct
+        - En cours de direct
+        - Au retour du direct après une pub
+        - Sur une rediffusion (VOD)
+        - À la pause ou dans un encart
+        - Pendant l’installation ou la mise à jour
+        - Autre
+    validations:
+      required: true
+  - type: textarea
+    id: incident
+    attributes:
+      label: Qu’as-tu fait et qu’as-tu vu ?
+      description: Précise si le son continuait, si la qualité a changé et combien de temps l’attente a duré.
+      placeholder: Après un clic sur une chaîne suivie, l’image est restée figée environ 5 secondes. Le son continuait.
+    validations:
+      required: true
+  - type: input
+    id: contexte
+    attributes:
+      label: Chaîne ou numéro de VOD, date et heure approximative
+      description: Le nom public ou le numéro suffit. Tu peux préciser le fuseau horaire.
+  - type: input
+    id: environnement
+    attributes:
+      label: Version du script, navigateur et gestionnaire de scripts
+      description: La version figure dans le tableau de bord de Violentmonkey.
+      placeholder: 40.0.x, Edge, Violentmonkey
+    validations:
+      required: true
+  - type: textarea
+    id: console
+    attributes:
+      label: Lignes TAB40 utiles
+      description: Dans la console du navigateur, filtre avec TAB40. Copie uniquement les lignes liées au problème, après avoir retiré toute information privée.
+      render: text
