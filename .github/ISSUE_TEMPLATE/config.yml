@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Signaler une faille en privé
+    url: https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/security/advisories/new
+    about: Utilise le canal privé pour éviter de publier des informations sensibles.
+  - name: Aide à l’installation
+    url: https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD#installation
+    about: Installer le script, le mettre à jour ou ouvrir le fichier avec Violentmonkey.
