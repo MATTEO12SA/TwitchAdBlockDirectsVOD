@@ -135,7 +135,7 @@ Projet indépendant fondé sur le script vaft de [pixeltris/TwitchAdSolutions](h
 - Le refus des pubs fixes reprend l’approche de [scamorza/TwitchAdBlock](https://github.com/scamorza/TwitchAdBlock) et [0rpi/twitch-adblock-userscript](https://github.com/0rpi/twitch-adblock-userscript) (licence MIT).
 - Les flux de secours demandés comme un autre spectateur et la table des numéros du direct s’inspirent du travail de scamorza.
 
-Chaque reprise est signalée dans le [journal des versions](.github/CHANGELOG.md). [Crédits d'origine](https://github.com/cleanlock/VideoAdBlockForTwitch#credits) · [Licence MIT](LICENSE)
+Chaque reprise est signalée dans le [journal des versions](.github/CHANGELOG.md). [Crédits d’origine de VideoAdBlockForTwitch](https://github.com/muleyo/VideoAdBlockForTwitch/blob/145921a822e830da62d39e36e8aafb8ef22c7be6/README.md#credits) · [Licence MIT](LICENSE)
 
 Tu peux utiliser, modifier et redistribuer le script en conservant [la licence MIT et les mentions de copyright](LICENSE). L’en-tête du script indique les crédits et le lien vers la licence. Si tu redistribues le fichier, joins aussi le fichier `LICENSE`.
 
