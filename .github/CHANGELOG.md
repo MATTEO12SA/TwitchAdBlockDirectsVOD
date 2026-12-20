@@ -2,6 +2,7 @@
 
 ## 40.0.22 — En préparation
 
+- **Démarrage sans pub.** Quand le lecteur reste en pause au tout début et que sa réserve augmente lentement, le script vérifie un peu plus longtemps si la vidéo est prête. Il garde la même réserve minimale pour limiter les interruptions.
 - **Démarrage du direct.** Si toutes les pistes commencent par une pub, le script peut vérifier le 360p pendant la recherche de la HD, juste avant la fin annoncée. Dès que la vidéo est disponible et vérifiée, le lecteur peut commencer en qualité réduite, puis remonter en HD.
 - **Continuité de lecture.** Au démarrage et après un léger différé, le script écarte les anciennes images qui précèdent encore la pub dans la liste du direct. Si le premier segment HD arrive seul, il cherche la suite. Il conserve le secours qui fonctionne quand la HD repart en pub.
 - **Écrans noirs et pauses.** Si Twitch indique encore que le direct est terminé après une longue pub, le script peut relancer le lecteur. Quand le premier fragment est très court, le script vérifie plus tôt si le lecteur a reçu assez de vidéo pour démarrer. Il respecte les pauses manuelles.

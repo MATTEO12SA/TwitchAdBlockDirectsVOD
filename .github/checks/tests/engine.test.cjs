@@ -307,10 +307,11 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Overlap the exact mobile HD list when Auto discards an unread 360p start on the same live pre-roll.
 //      Recheck an exhausted page rendition before the main deadline if its own ad clock expired much earlier.
 //      Let a due page check overlap one full round and recheck a confirmed live refill at 50 ms if it has grown to 500 ms.
+//      Extend short checks once for a growing ordinary stream while keeping its 900 ms minimum.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '02a61ce7a81bc5bd08946a5ed08e59f2cb70f0751c9482a5354139f3309702e8');
+        'e36dbf63ce2db3b6bb543ce1ff7eb714da720aa4c135e54bd2348c4f222a8447');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

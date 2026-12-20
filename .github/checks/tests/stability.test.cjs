@@ -5840,6 +5840,47 @@ test('ordinary opening: check a growing first range early, with one bounded time
     }
 });
 
+test('ordinary opening: a growing first range can bridge one slow monitor interval without lowering the floor',()=>{
+    for (const mode of ['filled','static','little','gap','stalled','busy','pause','input','native','worker','replaced','changed']){
+        const {scope,plays,v,core,click,ready}=readyPlayer();
+        const timers=[];
+        let length=.255, scans=0;
+        const original=scope.getPlayerAndState;
+        scope.getPlayerAndState=()=>{scans++;return original();};
+        scope.setTimeout=(fn,ms)=>{assert.equal(ms,100);timers.push(fn);};
+        v.buffered={length:2,start:i=>i?1.5:0,end:i=>i?2:length};
+        ready();ready();
+        const first=scans;
+        const tick=()=>{assert.equal(timers.length,1,mode);scope.advance(100);timers.shift()();};
+        for(let i=1;i<=12;i++){
+            if(i===4&&mode!=='static'&&mode!=='gap')length=mode==='little'?.31:.488;
+            if(i===9&&mode==='gap')v.buffered.end=i=>i?5:length;
+            if(i===10&&mode==='busy')scope.advance(501);
+            tick();
+        }
+        assert.deepEqual(plays,[],mode);
+        assert.equal(scans,first,mode);
+        if(['static','little','gap','busy'].includes(mode)){
+            assert.equal(timers.length,0,mode);
+            continue;
+        }
+        length=.899;
+        for(let i=0;i<4;i++)tick();
+        assert.equal(scans,first,mode);
+        assert.deepEqual(plays,[],mode);
+        if(mode!=='stalled')length=.901;
+        if(mode==='native')v.paused=false;
+        if(mode==='pause')scope.playerBufferState.userPausedByInput=true;
+        if(mode==='input')scope.playerBufferState.lastUserInputAt=click.at+1500;
+        if(mode==='worker')core.worker={};
+        if(mode==='replaced')scope.playerBufferState.openingClick={path:click.path,at:click.at+1000};
+        if(mode==='changed')v.currentSrc='blob:another';
+        tick();
+        assert.equal(timers.length,0,mode);
+        assert.deepEqual(plays,mode==='filled'?['monitor']:[],mode);
+    }
+});
+
 test('the regular player tick can help the original video once, and drops a pending start after native playback or timeout',()=>{
     for (const mode of ['filled','native','expired']){
         const {scope,plays,v,ready,click}=readyPlayer();

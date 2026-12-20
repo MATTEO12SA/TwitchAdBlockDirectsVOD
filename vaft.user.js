@@ -4634,10 +4634,21 @@
                 click.refill.set(video, pending);
                 // One short burst between regular checks. Never wait here or take over native playback.
                 let left = 12;
+                let extended = false;
                 const check = () => {
                     if (click.refill?.get(video) !== pending || openingMediaSource(video) !== pending.src) return;
                     pending.after = 0;
-                    if (startReadyLive(video, click, true) && --left > 0) setTimeout(check, 100);
+                    if (!startReadyLive(video, click, true)) return;
+                    // A growing ordinary stream can cross 900 ms just after the
+                    // last tick. Bridge that gap once without lowering the floor.
+                    if (left === 1 && !extended && !late && !click.liveSources && Date.now() - now < 1700) {
+                        const ranges = video.buffered;
+                        if (ranges.length && ranges.end(0) - ranges.start(0) >= available + 0.1) {
+                            left += 5;
+                            extended = true;
+                        }
+                    }
+                    if (--left > 0) setTimeout(check, 100);
                 };
                 setTimeout(check, 100);
                 // A short part can fill up without another canplay event. Leave
