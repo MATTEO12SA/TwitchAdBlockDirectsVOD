@@ -51,6 +51,9 @@ test('public instructions point to the current script, version and support chann
     assert.ok(installs.length && installs.every(url => url === metadata('downloadURL')));
     assert.ok(links.includes(metadata('homepageURL') + '/releases/latest'));
     assert.ok(links.includes(metadata('supportURL') + '/new/choose'));
+    for (const [, key] of readme.matchAll(/localStorage\.(?:setItem|removeItem)\(\s*'([^']+)'/g)) {
+        assert.ok(source.includes("localStorage.getItem('" + key + "')"), key);
+    }
     for (const file of ['README.md', '.github/CONTRIBUTING.md', '.github/CODE_OF_CONDUCT.md', '.github/SECURITY.md']) {
         for (const [, target] of read(file).matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
             if (!target.startsWith('https://')) {
