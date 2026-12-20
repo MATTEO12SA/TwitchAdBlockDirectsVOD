@@ -58,18 +58,80 @@ Aucun réglage n’est nécessaire pour commencer.
 <details>
 <summary>Modifier les réglages avancés</summary>
 
-Sur twitch.tv, ouvre la console (**F12**, onglet **Console**), saisis la commande choisie, appuie sur Entrée, puis recharge la page.
+Sur Twitch, ouvre **F12 → Console**. Copie uniquement la commande correspondant au réglage souhaité, appuie sur Entrée et recharge la page. Le navigateur conserve ce choix.
 
-| Ce que tu veux | Ligne à coller |
-|---|---|
-| Désactiver la recherche d’un meilleur secours pendant le 360p | `localStorage.setItem('matteo12sa_fullQualityFirst', 'false')` |
-| Attendre le direct au lieu d’utiliser le différé | `localStorage.setItem('matteo12sa_archiveStart', 'false')` |
-| Demander un rechargement en fin de pub | `localStorage.setItem('matteo12sa_nativeAdEnd', 'false')` |
-| Laisser Twitch baisser la qualité d'un onglet caché | `localStorage.setItem('matteo12sa_backgroundQuality', 'false')` |
-| Laisser passer la pub qui rétrécit le stream | `localStorage.setItem('matteo12sa_blockShrinkAds', 'false')` |
-| Désactiver le refus des pubs fixes et à la pause | `localStorage.setItem('matteo12sa_blockDisplayAds', 'false')` |
+**Ne plus rechercher la HD pendant un secours en 360p**
 
-Pour revenir au réglage normal, même chose avec `localStorage.removeItem('…')` et le nom du réglage, par exemple `localStorage.removeItem('matteo12sa_fullQualityFirst')`. Les autres réglages, un par correction, sont dans le [journal des versions](.github/CHANGELOG.md).
+```js
+localStorage.setItem(
+  'matteo12sa_' +
+  'fullQualityFirst',
+  'false'
+)
+```
+
+**Attendre le direct sans utiliser le différé**
+
+```js
+localStorage.setItem(
+  'matteo12sa_' +
+  'archiveStart',
+  'false'
+)
+```
+
+**Recharger le lecteur à la fin de la pub après un secours**
+
+```js
+localStorage.setItem(
+  'matteo12sa_' +
+  'nativeAdEnd',
+  'false'
+)
+```
+
+**Laisser Twitch réduire la qualité des onglets en arrière-plan**
+
+```js
+localStorage.setItem(
+  'matteo12sa_' +
+  'backgroundQuality',
+  'false'
+)
+```
+
+**Autoriser la pub qui réduit la taille de la vidéo**
+
+```js
+localStorage.setItem(
+  'matteo12sa_' +
+  'blockShrinkAds',
+  'false'
+)
+```
+
+**Autoriser les pubs fixes et les pubs à la pause**
+
+```js
+localStorage.setItem(
+  'matteo12sa_' +
+  'blockDisplayAds',
+  'false'
+)
+```
+
+**Rétablir un réglage**
+
+Utilise `removeItem` avec le nom du réglage, puis recharge Twitch. Par exemple, pour réactiver la recherche de la HD, exécute cette commande.
+
+```js
+localStorage.removeItem(
+  'matteo12sa_' +
+  'fullQualityFirst'
+)
+```
+
+Le [journal des versions](.github/CHANGELOG.md) décrit les autres réglages.
 
 </details>
 
@@ -79,6 +141,8 @@ Pour revenir au réglage normal, même chose avec `localStorage.removeItem('…'
 Sur Twitch, appuie sur **F12**, ouvre **Console** et saisis **`TAB40`** dans le champ de filtre. Le nom du fichier contient aussi MATTEO12SA et peut apparaître dans les erreurs d’autres services.
 
 Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes **Démarrage lent** et **Vidéo en mouvement** avec la version du script. En cas d’écran noir persistant, la première alerte suffit. Le diagnostic reste dans ta console.
+
+**Exemple de démarrage lent.** Si le flux est trouvé à 30 099 ms et que la vidéo avance à 30 444 ms, le lecteur a mis 345 ms à afficher le direct après la recherche. L’essentiel des 30 secondes s’est écoulé avant qu’un flux soit disponible. Si l’image se fige ensuite, précise aussi quand et pendant combien de temps.
 
 | Ligne | Ce que ça veut dire |
 |---|---|
@@ -103,7 +167,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 | `Pub de VOD retirée (…)` | Une pub incrustée dans une rediffusion est retirée de la vidéo. |
 
 > [!WARNING]
-> **`Une pub semble passer sans être bloquée : copie ces lignes pour la signaler`** (en orange) : une pub est peut-être passée, souvent après un changement de Twitch. Copie cette ligne et les suivantes dans un [signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues).
+> Si le message orange **`Une pub semble passer sans être bloquée`** apparaît, vérifie ce que tu as vu à l’écran. Indique-le dans le [formulaire de signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues/new/choose) et joins les lignes utiles après avoir retiré toute information privée.
 
 Ces messages peuvent aussi apparaître dans la console. À eux seuls, ils ne permettent pas de conclure que le script a un problème.
 
@@ -135,7 +199,7 @@ Projet indépendant fondé sur le script vaft de [pixeltris/TwitchAdSolutions](h
 - Le refus des pubs fixes reprend l’approche de [scamorza/TwitchAdBlock](https://github.com/scamorza/TwitchAdBlock) et [0rpi/twitch-adblock-userscript](https://github.com/0rpi/twitch-adblock-userscript) (licence MIT).
 - Les flux de secours demandés comme un autre spectateur et la table des numéros du direct s’inspirent du travail de scamorza.
 
-Chaque reprise est signalée dans le [journal des versions](.github/CHANGELOG.md). [Crédits d'origine](https://github.com/cleanlock/VideoAdBlockForTwitch#credits) · [Licence MIT](LICENSE)
+Chaque reprise est signalée dans le [journal des versions](.github/CHANGELOG.md). [Crédits d’origine de VideoAdBlockForTwitch](https://github.com/muleyo/VideoAdBlockForTwitch/blob/145921a822e830da62d39e36e8aafb8ef22c7be6/README.md#credits) · [Licence MIT](LICENSE)
 
 Tu peux utiliser, modifier et redistribuer le script en conservant [la licence MIT et les mentions de copyright](LICENSE). L’en-tête du script indique les crédits et le lien vers la licence. Si tu redistribues le fichier, joins aussi le fichier `LICENSE`.
 
