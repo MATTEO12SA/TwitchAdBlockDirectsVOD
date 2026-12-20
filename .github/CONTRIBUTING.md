@@ -1,5 +1,7 @@
 # Contribuer à Twitch Ad Block
 
+Consulte les [règles d’échange](CODE_OF_CONDUCT.md) avant de publier une capture ou un extrait de console.
+
 ## Reproduire un problème
 
 Vérifie d’abord les [signalements ouverts](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues). Pour décrire un problème, donne la version, le navigateur, le type de vidéo et les étapes depuis le clic. Si possible, distingue le délai avant la première image du gel qui peut suivre.
@@ -25,3 +27,9 @@ Le [guide des tests](checks/README.md) explique comment lancer les scénarios da
 Décris le changement visible, les tests effectués et les limites connues. Pour le lecteur, précise si l’essai concerne un direct ou une VOD, une publicité réelle ou simulée et la qualité automatique ou manuelle. Si le changement touche les autorisations du script, explique pourquoi.
 
 Les contrôles automatiques utilisent des réponses simulées. Un essai en conditions réelles doit préciser si Twitch a effectivement proposé une publicité.
+
+## Préparer une version
+
+Vérifie que la version du script, celle du [README](../README.md) et la première entrée du [journal](CHANGELOG.md) correspondent. Le lien d’installation doit continuer à viser `main`.
+
+Après la fusion, crée le tag sur le commit validé. Pour la Release, joins le script de ce commit, une archive contenant `vaft.user.js` et `LICENSE`, puis les empreintes SHA-256 des deux téléchargements. Avant de publier, vérifie que le script extrait de l’archive est identique au fichier proposé seul, y compris les fins de ligne.
