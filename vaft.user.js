@@ -2799,15 +2799,18 @@
         // A request sent just before the main ad ends may still contain only ads.
         // Check an exhausted rendition once alongside normal polls. Never interrupt
         // another read or wake the player until the poller has accepted real video.
-        const checkReturn = (backup, same, now, started) => {
+        const checkReturn = (backup, same, now, started, pending) => {
             const valid = () => waiting() && streamInfo.AdBreakStartedAt === started &&
                 streamInfo.IsShowingAd && !streamInfo.IsMidroll && PreferLowQualityBackup &&
                 Date.now() >= now && Date.now() - now < 2200 && same();
             if (!valid()) return;
-            tableReadBackup(streamInfo, realFetch, backup.url, 1100).then(r => {
-                if (returned || r?.status !== 200 || !valid()) return;
-                const parsed = tableParse(r.body);
+            const read = pending || tableReadBackup(streamInfo, realFetch, backup.url, 1100);
+            read.then(r => {
+                if (returned || !valid()) return;
+                const parsed = r?.status === 200 && tableParse(r.body);
                 if (liveOpening(parsed)) returned = {valid, backup, parsed};
+                else if (pending && !r?.timedOut && (!parsed?.ok || parsed.ended || parsed.unnumberedLive || !parsed.hasAdSegment))
+                    lane.avcPage = null;
             }).catch(() => {});
         };
         try {
@@ -2950,10 +2953,19 @@
                                     small.attempts++;
                                     small.checked = now;
                                 }
-                                const read = tableReadBackup(streamInfo, realFetch, variant.Url, windowMs - 50);
-                                const result = await read.catch(() => null);
-                                // A short slot expiring says nothing about the next full slot.
-                                if (valid() && !((afterEnd || windowMs === 500) && result?.timedOut)) {
+                                // Release a short slot on time. A regular page reply can still
+                                // supply the first picture without holding up mobile or HD.
+                                const carry = !afterEnd && windowMs === 500;
+                                const read = tableReadBackup(streamInfo, realFetch, variant.Url, carry ? 950 : windowMs - 50);
+                                const safe = read.catch(() => null);
+                                let timer;
+                                const result = carry ? await Promise.race([safe,
+                                    new Promise(resolve => {timer = setTimeout(resolve, 450);})]) : await safe;
+                                if (timer != null) clearTimeout(timer);
+                                if (carry && result === undefined) {
+                                    const backup = openingLow('page-360', variant.Url, variant.Resolution);
+                                    checkReturn(backup, () => pageCurrent(small) && small.checked === now, now, started, safe);
+                                } else if (valid() && !((afterEnd || windowMs === 500) && result?.timedOut)) {
                                     const p = result?.status === 200 && tableParse(result.body);
                                     if (liveOpening(p)) {
                                         takeRead(openingLow('page-360', variant.Url, variant.Resolution), read);

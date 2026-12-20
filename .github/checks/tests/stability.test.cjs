@@ -2388,6 +2388,52 @@ test('pre-roll: after five rounds the same AVC page may resume before mobile',as
     }
 });
 
+test('pre-roll: a slow AVC response survives its idle slot without moving the HD poll or changing owner',async()=>{
+    for(const mode of ['video','ad','old','denied','replaced','revoked','manual','late','served','error','timeout']){
+        const {scope,stream,lane,small,ad,poll}=fastOpening();
+        const now=scope.Date.now(),start=now-18000;
+        scope.StreamInfosByUrl[small]=stream;
+        scope.tableBreakStarted(stream,'"PREROLL"',now);
+        Object.assign(stream,{AdBreakStartedAt:start,OpeningArchiveAllowed:false});
+        Object.assign(lane,{coldStart:true,openingAds:true,breakActive:true,mainSeenAt:now,roundFoundNothing:true,
+            backupRounds:7,backupWaitUntil:now+500,mobileAd:true,pageChecks:0,latePageChecks:0,
+            avcPage:{variant:stream.Urls[small],url:small,generation:lane.generation,opening:start,
+                checked:now-4000,attempts:1,end:NaN}});
+        const read=scope.tableReadBackup,calls=[];
+        let complete,fail,firstHD;
+        scope.tableReadBackup=(owner,fetch,url,ms)=>{
+            if(url!==small){
+                firstHD??=scope.Date.now()-now;
+                return read(owner,fetch,url,ms);
+            }
+            calls.push([scope.Date.now()-now,ms]);
+            return new Promise((resolve,reject)=>{complete=resolve;fail=reject;});
+        };
+        scope.tablePollBackup(stream,lane,async()=>new Response(ad));
+        await new Promise(setImmediate);
+        await poll(450);
+        await poll(50);
+        assert.equal(firstHD,500,mode);
+        assert.equal(lane.top,null,mode);
+        if(mode==='replaced')stream.Urls[small]={...stream.Urls[small]};
+        if(mode==='revoked')lane.generation++;
+        if(mode==='served')stream.OpeningVideoSent=true;
+        if(mode==='manual')scope.PreferLowQualityBackup=false;
+        if(mode==='late')scope.advance(2300);
+        const old=playlist(98,2)+adTag+commercial;
+        if(mode==='error')fail(new TypeError('network'));
+        else complete({status:mode==='denied'?429:mode==='timeout'?504:200,timedOut:mode==='timeout',
+            body:mode==='old'?old:mode==='ad'?ad:playlist(101,2)});
+        await new Promise(setImmediate);
+        await poll(500);
+        assert.equal(lane.top,mode==='video'?102:null,mode);
+        if(mode==='denied'||mode==='error')assert.equal(lane.avcPage,null,mode);
+        if(mode==='timeout')assert.ok(lane.avcPage,mode);
+        assert.deepEqual(calls,[[0,950]],mode);
+        stream.Retired=true;
+    }
+});
+
 test('pre-roll: a local short slot timeout keeps the next AVC check, a refusal does not',async()=>{
     for(const mode of ['local','http','denied','long','network']){
         const {scope,stream,lane,small,ad,poll,timers}=fastOpening();
@@ -2413,7 +2459,7 @@ test('pre-roll: a local short slot timeout keeps the next AVC check, a refusal d
             lane.mainSeenAt=scope.Date.now();
             await poll(Math.min(...timers.values()));
         }
-        assert.deepEqual(calls[0],[0,mode==='long'?950:450],mode);
+        assert.deepEqual(calls[0],[0,950],mode);
         assert.equal(calls.length,mode==='local'?2:1,mode);
         assert.equal(lane.top,mode==='local'?102:null,mode);
         stream.Retired=true;

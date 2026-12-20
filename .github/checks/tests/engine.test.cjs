@@ -299,10 +299,11 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Retire duplicate page polls and reject pre-ad segments resurfacing on an empty opening.
 //      Check exhausted AVC sources once at the main ad end and preserve the next poll after a short timeout.
 //      Allow one refill tick before assisting a confirmed live start on less than 250 ms of media.
+//      Let an in-flight AVC playlist finish after releasing a short slot to the scheduled HD poll.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '37725a9f7ebb8c9d9d20834e7db0de581be4edf25fe1d1034d04d712631683d9');
+        '656300f7a290301174d72c0ecfc148236399f3284265a7153ddd0862832c588d');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
