@@ -2846,12 +2846,12 @@
         // A request sent just before the main ad ends may still contain only ads.
         // Check an exhausted rendition once alongside normal polls. Never interrupt
         // another read or wake the player until the poller has accepted real video.
-        const checkReturn = (backup, same, now, started, pending) => {
+        const checkReturn = (backup, same, now, started, pending, timeout = 1100) => {
             const valid = () => waiting() && streamInfo.AdBreakStartedAt === started &&
                 streamInfo.IsShowingAd && !streamInfo.IsMidroll && PreferLowQualityBackup &&
                 Date.now() >= now && Date.now() - now < 2200 && same();
             if (!valid()) return;
-            const read = pending || tableReadBackup(streamInfo, realFetch, backup.url, 1100);
+            const read = pending || tableReadBackup(streamInfo, realFetch, backup.url, timeout);
             read.then(r => {
                 if (returned?.valid() || !valid()) return;
                 const parsed = r?.status === 200 && tableParse(r.body);
@@ -3005,6 +3005,16 @@
                             (small.attempts === 3 ? Math.max(started + 28000, small.checked + 2000) : small.checked + 4000) : Infinity;
                         const afterEnd = small && !small.endChecked && small.checked < small.end && now >= small.end &&
                             now - small.end <= 2500 && now - small.checked >= 1000 && nextSmall - now >= 500;
+                        // A page rendition can resume between its fourth check and the main deadline.
+                        if (small && !afterEnd && !low && !idleMobile && small.attempts >= 3 && lane.pageApproach !== generation &&
+                            lane.roundFoundNothing && lane.mobileAd && lane.backupRounds > 5 &&
+                            elapsed >= 13000 && elapsed < 30000 && now - lane.mainSeenAt < 2000 &&
+                            end - now > 0 && end - now <= 1300 && now - small.checked >= 1000 && nextSmall - now >= 650 &&
+                            small.end < now - 2500 && waiting() && pageCurrent(small)) {
+                            lane.pageApproach = generation;
+                            const backup = openingLow('page-360', small.url, small.variant.Resolution);
+                            checkReturn(backup, () => pageCurrent(small), now, started, null, Math.min(1100, nextSmall - now - 50));
+                        }
                         if ((now >= nextSmall || afterEnd) && !low && !idleMobile && slot >= 500 && lane.roundFoundNothing &&
                             lane.mobileAd && lane.backupRounds > 5 && elapsed >= 13000 && elapsed < BackupSessionMaxAdAgeMs && waiting()) {
                             const variant = small.variant;

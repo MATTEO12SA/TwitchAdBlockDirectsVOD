@@ -2597,6 +2597,67 @@ test('pre-roll: the main return can recover an exhausted AVC rendition once with
     }
 });
 
+test('pre-roll: check a stale page deadline once before the main ad ends without delaying regular reads',async()=>{
+    for(const mode of ['video','ad','old','denied','missing','early','last','soon','stale','disabled','retired',
+        'replaced','generation','sent','archive','late','same-date','again','recent','short','short-timeout']){
+        const {scope,stream,lane,small,ad,timers}=fastOpening();
+        const now=scope.Date.now(),start=now-29000;
+        const hd=stream.Urls[media];
+        hd.Url=media;
+        stream.ResolutionList.push(hd);
+        scope.StreamInfosByUrl[small]=stream;
+        scope.tableBreakStarted(stream,'"PREROLL"',now);
+        Object.assign(stream,{AdBreakStartedAt:start,OpeningArchiveAllowed:false});
+        const next=mode==='soon'?500:mode.startsWith('short')?800:0;
+        const end=now+(mode==='early'?1301:1000);
+        const saved={variant:stream.Urls[small],url:small,generation:lane.generation,opening:start,
+            checked:mode==='recent'?now-999:now-2000+next,attempts:next?3:4,
+            end:mode==='same-date'?end:mode==='missing'?NaN:now-6500};
+        Object.assign(lane,{coldStart:true,openingAds:{adEndsAt:end},breakActive:true,
+            mainSeenAt:mode==='stale'?now-2200:now,roundFoundNothing:true,backupRounds:9,
+            backupWaitUntil:now+4000,mobileAd:true,pageChecks:0,latePageChecks:0,avcPage:saved});
+        if(mode==='disabled')scope.PreferLowQualityBackup=false;
+        if(mode==='again')lane.pageApproach=lane.generation;
+        if(mode==='last')saved.attempts=2;
+        const reads=[];
+        let complete;
+        scope.tableReadBackup=(s,fetch,url,ms)=>{
+            reads.push([url,ms]);
+            return new Promise(r=>{complete=r;});
+        };
+        scope.tablePollBackup(stream,lane,scope.fetch);
+        await new Promise(setImmediate);
+        if(['missing','early','last','soon','stale','disabled','same-date','again','recent'].includes(mode)){
+            assert.deepEqual(reads,[],mode);
+            stream.Retired=true;
+            continue;
+        }
+        assert.deepEqual(reads,[[small,next?750:1100]],mode);
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='replaced')stream.Urls[small]={...stream.Urls[small]};
+        if(mode==='generation')lane.generation++;
+        if(mode==='sent')stream.OpeningVideoSent=true;
+        if(mode==='archive')stream.ArchiveServed=true;
+        if(mode==='late')scope.advance(2300);
+        const body=mode==='ad'?ad:mode==='old'?playlist(98,2)+adTag+commercial:playlist(101,2);
+        complete(mode==='short-timeout'?{status:504,timedOut:true}:{status:mode==='denied'?403:200,body});
+        await new Promise(setImmediate);
+        const ok=mode==='video'||mode==='short';
+        assert.equal(lane.top,ok?102:null,mode);
+        if(ok)assert.equal(lane.backup?.url,small);
+        if(mode==='ad'||mode==='denied'||mode==='short-timeout'){
+            assert.equal(lane.avcPage,saved);
+            assert.equal(saved.checked,now-2000+next);
+            const tick=[...timers].find(([,delay])=>delay===500);
+            assert.ok(tick,mode);
+            scope.advance(500);timers.delete(tick[0]);tick[0]();
+            await new Promise(setImmediate);
+            assert.equal(reads.length,1,mode);
+        }
+        stream.Retired=true;
+    }
+});
+
 test('pre-roll: use one spare mobile check if the next regular one would miss the advertised end',async()=>{
     for (const mode of ['video','ad','denied','old','invalid','timeout','session','generation','reload','sent',
         'early','late','regular','fast-next','slow','reply','missing','avc','disabled','abandoned','repeat','archive']){
