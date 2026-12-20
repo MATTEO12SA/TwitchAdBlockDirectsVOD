@@ -4338,6 +4338,22 @@
             playerBufferState.openingWatch = null;
         }
         const video = owner.getHTMLVideoElement?.();
+        // A pre-roll can outlast the click window. Keep a short, source-bound
+        // opportunity to start the first frame when confirmed live media returns.
+        if (timed && worker) {
+            click.lateReady = null;
+            if (video?.isConnected && click.liveSelectedAt > click.at + 4000 && click.liveSelectedAt < click.at + 60000) {
+                const src = openingMediaSource(video);
+                // An empty pre-roll can leave IVS in Ended before it even attaches MediaSource.
+                const empty = data.waited && !src && !video.srcObject && !video.getAttribute?.('src') &&
+                    video.readyState === 0 && video.paused && video.currentTime === 0 && video.played?.length === 0 &&
+                    video.buffered?.length === 0 && owner.getState?.() === 'Ended' && owner.isPaused?.() === true;
+                if (empty || (src && (typeof src !== 'string' || src.startsWith('blob:')))) {
+                    click.lateReady = { until:Math.min(click.at + 60000, click.liveSelectedAt + 3000),
+                        media:new WeakMap([[video,{owner,src,empty}]]) };
+                }
+            }
+        }
         if (!video?.requestVideoFrameCallback || !video.isConnected) return;
         const current = () => location.pathname === path && video.isConnected && !isPageHidden() &&
             owner.core?.worker === worker && owner.getHTMLVideoElement?.() === video &&
@@ -4477,25 +4493,40 @@
     // sink update cannot start playback after a pause or channel change.
     function startReadyLive(video, click, recheck = false) {
         try {
-            if (!click || click !== playerBufferState.openingClick || click.playAt || Date.now() - click.at > 7000 ||
+            const now = Date.now();
+            if (!click || click !== playerBufferState.openingClick || click.playAt || now < click.at ||
+                now > (click.lateReady?.until ?? click.at + 7000) ||
                 location.pathname.toLowerCase() !== click.path || isPageHidden() ||
                 playerBufferState.lastUserInputAt >= click.at || playerBufferState.userPausedByInput ||
                 !video?.isConnected || !video.paused || video.currentTime !== 0 || video.ended || video.error ||
                 video.seeking || video.played?.length !== 0 || video.dataset?.tasAdHidden ||
                 !(video.readyState >= 3 && video.videoWidth > 0 && video.clientWidth >= 240)) return;
+            let late;
+            if (now - click.at > 7000) {
+                late = click.lateReady?.media.get(video);
+                const current = openingMediaSource(video);
+                if (!late || !current || (typeof current === 'string' && !current.startsWith('blob:')) ||
+                    (late.src && late.src !== current) || now < click.liveSelectedAt || playerBufferState.userPauseIntent ||
+                    document.pictureInPictureElement ||
+                    document.querySelector('[data-a-target="content-overlay-gate"],[data-test-selector="content-overlay-gate"]')) return;
+                late.src = current;
+            }
             const buffer = video.buffered;
             if (!buffer?.length || buffer.start(0) > 0.25) return;
             const available = buffer.end(0) - buffer.start(0);
             if (!(available >= 0.1)) return;
             // A single short part can run dry during the initial seek. Give a
             // confirmed pre-roll one refill tick before assisting. Never pause IVS.
-            const thin = (!click.liveSources && available < 0.9) || (!recheck && available < 0.25);
+            const thin = (!click.liveSources && available < 0.9) || (!recheck && available < 0.25) ||
+                (late?.empty && available < 0.5);
             if (thin && recheck) return true; // No player lookup until we can actually start.
             const {player,state} = getPlayerAndState() || {};
             const core = player?.core, sink = core?.mediaSinkManager?.sink;
             const monitor = sink?.playbackMonitor;
-            if (state?.props?.content?.type !== 'live' || player?.isPaused?.() !== false ||
-                player.getState?.() !== 'Buffering' || core?.isLoaded !== true || core.paused !== false ||
+            if (state?.props?.content?.type !== 'live' || core?.isLoaded !== true || (late && late.owner !== player)) return;
+            const status = player.getState?.();
+            const ended = !!late?.empty && status === 'Ended';
+            if ((!ended && status !== 'Buffering') || player.isPaused?.() !== ended || core.paused !== ended ||
                 player.getHTMLVideoElement?.() !== video || !core.state?.path?.split('?')[0].toLowerCase().endsWith(click.path + '.m3u8') ||
                 ((playerBufferState.inAdBreak || click.liveSources) && !click.liveSources?.has(core.worker)) ||
                 sink?.video !== video || monitor?.video !== video || monitor.paused !== true || typeof monitor.play !== 'function' ||
@@ -4859,7 +4890,7 @@
                 // Reuse the regular player check. No extra timer or queued play.
                 const opening = playerBufferState.openingClick;
                 if (opening?.refill) {
-                    if (Date.now() - opening.at > 7000) opening.refill = null;
+                    if (Date.now() > (opening.lateReady?.until ?? opening.at + 7000)) opening.refill = null;
                     else if (opening.refill.has(video)) {
                         if (video.paused) startReadyLive(video, opening, true);
                         else opening.refill = null;

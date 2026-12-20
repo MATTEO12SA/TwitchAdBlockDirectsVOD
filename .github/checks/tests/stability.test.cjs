@@ -5328,6 +5328,143 @@ test('a pre-roll must supply a real live selection for this click and this worke
     }
 });
 
+test('a late live return can still start once at zero on the same paused media',()=>{
+    for (const [at,delay] of [[15000,600],[30000,2000],[30000,3000],[59000,1000]]) {
+        const {scope,plays,v,core,click,ready}=readyPlayer('ad');
+        scope.advance(at);
+        scope.observeOpeningVideo(core.worker,{channel:'test',started:click.at+510,selected:click.at+at,waited:true});
+        scope.advance(delay);
+        v.buffered.end=()=>0.7;
+        ready();
+        ready();
+        assert.deepEqual(plays,['monitor'],String(at+delay));
+    }
+});
+
+test('late live assistance cannot cross the source, click, viewer intent or clock limits',()=>{
+    for(const mode of ['expired','cap','future','clock','pending','archive','worker','input','pause','intent',
+        'hidden','pip','gate','replaced','other','unbound','not-live','detached','played','seeking','another-click','native']){
+        const {scope,plays,v,core,click,ready}=readyPlayer('ad');
+        const at=mode==='cap'?59000:30000;
+        scope.advance(at);
+        if(mode==='unbound')v.currentSrc='';
+        if(mode==='not-live')v.currentSrc='https://fixture.invalid/ad.mp4';
+        const data={channel:'test',started:click.at+510,selected:click.at+at+(mode==='future'?1:0),delayed:mode==='archive'};
+        if(mode!=='pending')scope.observeOpeningVideo(core.worker,data);
+        scope.advance(mode==='expired'?3001:mode==='cap'?1001:mode==='clock'?-1:450);
+        if(mode==='worker')core.worker={};
+        if(mode==='input')scope.playerBufferState.lastUserInputAt=click.at+100;
+        if(mode==='pause')scope.playerBufferState.userPausedByInput=true;
+        if(mode==='intent')scope.playerBufferState.userPauseIntent=true;
+        if(mode==='hidden')scope.isPageHidden=()=>true;
+        if(mode==='pip')scope.document.pictureInPictureElement=v;
+        if(mode==='gate')scope.document.querySelector=s=>s.includes('content-overlay-gate')?{}:null;
+        if(mode==='replaced'||mode==='unbound')v.currentSrc='blob:new';
+        if(mode==='other')core.mediaSinkManager.sink.video={...v};
+        if(mode==='detached')v.isConnected=false;
+        if(mode==='played')v.played.length=1;
+        if(mode==='seeking')v.seeking=true;
+        if(mode==='another-click')scope.playerBufferState.openingClick={path:'/test',at:click.at+1};
+        if(mode==='native')v.paused=false;
+        ready();
+        assert.deepEqual(plays,[],mode);
+    }
+});
+
+test('the first live media attached to an empty Ended player can start after a long pre-roll',()=>{
+    for (const mode of ['same','source','native','short','attached','never-waited','played','pause','intent',
+        'not-empty','replaced','other-source','gate','worker','replay','wrong-owner','expired','ready','paused','archive']){
+        const {scope,plays,v,core,click,ready}=readyPlayer(mode==='replay'?'replay':'ad');
+        const info=scope.getPlayerAndState();
+        const player=info.player;
+        scope.getPlayerAndState=()=>info;
+        player.getState=()=>mode==='ready'?'Ready':'Ended';
+        player.isPaused=()=>true;
+        core.paused=mode!=='paused';
+        Object.assign(v,{currentSrc:mode==='attached'?'blob:old':'',readyState:mode==='not-empty'?1:0,
+            buffered:{length:0}});
+        scope.advance(31198);
+        scope.observeOpeningVideo(core.worker,{channel:'test',started:click.at+1156,selected:scope.Date.now(),
+            waited:mode!=='never-waited',delayed:mode==='archive'});
+        scope.advance(mode==='expired'?3001:118);
+        Object.assign(v,{currentSrc:mode==='source'?'https://fixture.invalid/ad.mp4':'blob:opening',
+            readyState:4,buffered:{length:1,start:()=>0,end:()=>mode==='short'?0.199:0.533}});
+        if(mode==='native')v.paused=false;
+        if(mode==='played')v.played.length=1;
+        if(mode==='pause')scope.playerBufferState.lastUserInputAt=click.at+250;
+        if(mode==='intent')scope.playerBufferState.userPauseIntent=true;
+        if(mode==='replaced')player.getHTMLVideoElement=()=>({...v});
+        if(mode==='other-source')v.srcObject={};
+        if(mode==='gate')scope.document.querySelector=()=>({});
+        if(mode==='worker')core.worker={};
+        if(mode==='wrong-owner')info.player={...player};
+        ready();
+        ready();
+        assert.deepEqual(plays,mode==='same'?['monitor']:[],mode);
+    }
+});
+
+test('a late empty player waits for half a second of media on its first attachment',()=>{
+    for (const mode of ['filled','thin','changed','native','pause','expired']){
+        const {scope,plays,v,core,click,ready}=readyPlayer('ad');
+        const player=scope.getPlayerAndState().player;
+        player.getState=()=>'Ended';
+        player.isPaused=()=>true;
+        core.paused=true;
+        Object.assign(v,{currentSrc:'',readyState:0,buffered:{length:0}});
+        scope.advance(31000);
+        scope.observeOpeningVideo(core.worker,{channel:'test',started:click.at+1160,selected:scope.Date.now(),waited:true});
+        const timers=[];
+        scope.setTimeout=(f,ms)=>{assert.equal(ms,100);timers.push(f);};
+        Object.assign(v,{currentSrc:'blob:first',readyState:4,buffered:{length:1,start:()=>0,end:()=>.499}});
+        ready();
+        assert.deepEqual(plays,[]);
+        assert.equal(timers.length,1);
+        if(mode!=='thin')v.buffered.end=()=>.5;
+        if(mode==='native')v.paused=false;
+        if(mode==='pause')scope.playerBufferState.userPauseIntent=true;
+        if(mode==='changed')v.currentSrc='blob:other';
+        scope.advance(mode==='expired'?3001:100);
+        timers.shift()();
+        if(mode==='changed')ready();
+        assert.deepEqual(plays,mode==='filled'?['monitor']:[],mode);
+        assert.equal(timers.length,mode==='thin'?1:0);
+    }
+});
+
+test('a late short part keeps its single refill check across the regular monitor tick',()=>{
+    for(const mode of ['same','monitor','changed','pause','expired']){
+        const {scope,v,core,click,plays,ready}=readyPlayer('ad');
+        scope.MediaSourceHandle=class {};
+        v.srcObject=new scope.MediaSourceHandle();
+        v.currentSrc='';
+        scope.advance(30000);
+        scope.observeOpeningVideo(core.worker,{channel:'test',started:click.at+510,selected:click.at+30000});
+        const checks=[];
+        scope.setTimeout=(f,ms)=>{if(ms===100)checks.push(f);};
+        v.buffered.end=()=>0.24;
+        ready();
+        ready();
+        assert.equal(checks.length,1,mode);
+        assert.deepEqual(plays,[]);
+        if(mode==='changed')v.srcObject=new scope.MediaSourceHandle();
+        if(mode==='pause')scope.playerBufferState.userPauseIntent=true;
+        scope.advance(mode==='expired'?3001:100);
+        if(mode==='monitor'){
+            v.addEventListener=()=>{};
+            scope.isOfflineNow=()=>false;
+            scope.checkUnhookedPlayerWorker=scope.checkDeadPlayer=scope.hideTwitchAdOverlays=()=>{};
+            scope.isActivelyStrippingAds=false;
+            scope.updateAdblockBanner=()=>{};
+            scope.monitorPlayerBuffering();
+            assert.deepEqual(plays,['monitor']);
+        }
+        checks.shift()();
+        assert.deepEqual(plays,['same','monitor'].includes(mode)?['monitor']:[],mode);
+        assert.equal(checks.length,0);
+    }
+});
+
 test('ordinary opening: a short first range is not enough, even with more data beyond a hole',()=>{
     for (const ms of [164,200,246,273,501,667,899]){
         const {ready,plays,v}=readyPlayer();
