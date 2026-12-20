@@ -3130,6 +3130,19 @@
                         break;
                     }
                     if (!lane.backupTried.size) {
+                        // A page check can fall exactly on a full round. Read that
+                        // known rendition alongside the round once, never delaying HD.
+                        const page = lane.avcPage, started = streamInfo.AdBreakStartedAt;
+                        const untilEnd = lane.openingAds?.adEndsAt - nowIdle;
+                        if (page?.attempts === 2 && lane.pageOverlap !== generation &&
+                            nowIdle - page.checked >= 4000 && nowIdle - page.end > 2500 &&
+                            untilEnd >= 1500 && untilEnd <= 4000 && nowIdle - lane.mainSeenAt < 2000 &&
+                            lane.roundFoundNothing && lane.mobileAd && lane.backupRounds > 5 &&
+                            nowIdle - started >= 13000 && nowIdle - started < 30000 && waiting() && pageCurrent(page)) {
+                            lane.pageOverlap = generation;
+                            const backup = openingLow('page-360', page.url, page.variant.Resolution);
+                            checkReturn(backup, () => pageCurrent(page), nowIdle, started);
+                        }
                         roundStarted = nowIdle;
                         idleMobile = null;
                     }
@@ -4627,6 +4640,14 @@
                     if (startReadyLive(video, click, true) && --left > 0) setTimeout(check, 100);
                 };
                 setTimeout(check, 100);
+                // A short part can fill up without another canplay event. Leave
+                // the normal tick untouched and only use a substantial refill.
+                if (!late && click.liveSources) setTimeout(() => {
+                    if (click.refill?.get(video) !== pending || Date.now() >= pending.after ||
+                        playerBufferState.userPauseIntent || openingMediaSource(video) !== pending.src) return;
+                    const ranges = video.buffered;
+                    if (ranges.length && ranges.end(0) - ranges.start(0) >= 0.5) startReadyLive(video, click, true);
+                }, 50);
                 return;
             }
             click.refill = null;

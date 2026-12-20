@@ -2597,6 +2597,65 @@ test('pre-roll: the main return can recover an exhausted AVC rendition once with
     }
 });
 
+test('pre-roll: a due page check can overlap one full round, with HD still free to win',async()=>{
+    for (const mode of ['video','ad','old','denied','hd','retired','archive','sent','stale','worker',
+        'replaced','generation','disabled','new-break','recent','soon','early','same-date','repeat','first','last']) {
+        const {scope,stream,lane,small,ad}=fastOpening();
+        const now=scope.Date.now(),start=now-27900;
+        const hd=stream.Urls[media];
+        hd.Url=media;
+        stream.ResolutionList.push(hd);
+        scope.StreamInfosByUrl[small]=stream;
+        scope.tableBreakStarted(stream,'"PREROLL"',now);
+        Object.assign(stream,{AdBreakStartedAt:start,OpeningArchiveAllowed:false});
+        const end=now+(mode==='soon'?1499:mode==='early'?4001:2100);
+        const page={variant:stream.Urls[small],url:small,generation:lane.generation,opening:start,
+            checked:now-(mode==='recent'?3999:4000),attempts:mode==='first'?1:mode==='last'?3:2,
+            end:mode==='same-date'?end:now-6000};
+        Object.assign(lane,{coldStart:true,openingAds:{adEndsAt:end},breakActive:true,avcPage:page,
+            mainSeenAt:mode==='stale'?now-2001:now,roundFoundNothing:true,backupRounds:9,
+            backupWaitUntil:now,mobileAd:true,pageChecks:0,latePageChecks:0});
+        if(mode==='repeat')lane.pageOverlap=lane.generation;
+        if(mode==='disabled')scope.PreferLowQualityBackup=false;
+        let finishPage,finishRound;
+        const reads=[],rounds=[];
+        scope.tableReadBackup=(s,fetch,url,timeout)=>{
+            reads.push([url,timeout]);
+            return new Promise(resolve=>{finishPage=resolve;});
+        };
+        scope.tableOpenBackup=()=>{
+            rounds.push(scope.Date.now());
+            return new Promise(resolve=>{finishRound=resolve;});
+        };
+        scope.tablePollBackup(stream,lane,scope.fetch);
+        await new Promise(setImmediate);
+        assert.deepEqual(rounds,[now],mode);
+        const skip=['stale','disabled','recent','soon','early','same-date','repeat','first','last'].includes(mode);
+        assert.deepEqual(reads,skip?[]:[[small,1100]],mode);
+        if(skip){stream.Retired=true;finishRound(false);continue;}
+        if(mode==='worker')scope.StreamInfosByUrl[media]={};
+        if(mode==='new-break')stream.AdBreakStartedAt++;
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='generation')lane.generation++;
+        if(mode==='archive')stream.ArchiveServed=true;
+        if(mode==='sent')stream.OpeningVideoSent=true;
+        if(mode==='replaced')stream.Urls[small]={...stream.Urls[small]};
+        scope.advance(770);
+        finishPage({status:mode==='denied'?403:200,body:mode==='ad'?ad:mode==='old'?
+            playlist(98,2)+adTag+commercial:playlist(101,2)});
+        await new Promise(setImmediate);
+        assert.equal(lane.top,null,mode);
+        if(mode==='hd')stream.OpeningVideoSent=true;
+        // Less than 500 ms remains, so a new regular page read cannot mask a stale result.
+        lane.backupWaitUntil=scope.Date.now()+320;
+        finishRound(true);
+        await new Promise(setImmediate);
+        assert.equal(lane.top,mode==='video'?102:null,mode);
+        assert.equal(reads.length,1,mode);
+        stream.Retired=true;
+    }
+});
+
 test('pre-roll: check a stale page deadline once before the main ad ends without delaying regular reads',async()=>{
     for(const mode of ['video','ad','old','denied','missing','early','last','soon','stale','disabled','retired',
         'replaced','generation','sent','archive','late','same-date','again','recent','short','short-timeout']){
@@ -5461,7 +5520,7 @@ test('pre-roll: assist a short first part on the next tick without interrupting 
     for(const mode of ['thin','filled','immediate','native','source','worker','input','paused','hidden','other','gate']){
         const {scope,plays,v,core,click,ready}=readyPlayer('ad');
         const timers=[];
-        scope.setTimeout=(f,ms)=>{assert.equal(ms,100);timers.push(f);};
+        scope.setTimeout=(f,ms)=>{if(ms!==50){assert.equal(ms,100);timers.push(f);}};
         click.liveSources=new Set([core.worker]);
         v.buffered.end=()=>mode==='immediate'?0.55:0.248;
         ready();
@@ -5489,6 +5548,35 @@ test('pre-roll: assist a short first part on the next tick without interrupting 
     }
 });
 
+test('a substantial refill after a short pre-roll part can start before the full 100 ms tick',()=>{
+    for(const mode of ['filled','thin','barely','input','pause','source','native','worker','replaced','stale','busy']){
+        const {scope,plays,v,core,click,ready}=readyPlayer('ad');
+        click.liveSources=new Set([core.worker]);
+        const timed=[];
+        scope.setTimeout=(f,ms)=>timed.push({f,ms});
+        v.buffered.end=()=>0.217;
+        ready();ready();
+        assert.deepEqual(timed.map(t=>t.ms),[100,50],mode);
+        const [normal,first]=timed;
+        const delay=mode==='busy'?153:mode==='stale'?7050:57;
+        scope.advance(delay);
+        if(mode!=='thin')v.buffered.end=()=>mode==='barely'?0.49:0.65;
+        if(mode==='input')scope.playerBufferState.lastUserInputAt=click.at+2;
+        if(mode==='pause')scope.playerBufferState.userPauseIntent=true;
+        if(mode==='source')v.currentSrc='blob:other';
+        if(mode==='native')v.paused=false;
+        if(mode==='worker')core.worker={};
+        if(mode==='replaced')scope.playerBufferState.openingClick={path:'/test',at:click.at+1};
+        first.f();
+        assert.deepEqual(plays,mode==='filled'?['monitor']:[],mode);
+        if(mode==='pause')scope.playerBufferState.userPausedByInput=true;
+        if(delay<100)scope.advance(100-delay);
+        normal.f();
+        assert.deepEqual(plays,['filled','thin','barely','busy'].includes(mode)?['monitor']:[],mode);
+        assert.equal(timed.length,2,mode);
+    }
+});
+
 test('a concurrent player check cannot skip the short first part refill window',()=>{
     const {scope,plays,v,core,click,ready}=readyPlayer('ad');
     click.liveSources=new Set([core.worker]);
@@ -5511,7 +5599,7 @@ test('a paused first frame can confirm a refill early only on the current live o
         scope.advance(1459);
         scope.observeOpeningVideo(core.worker,{channel:'test',started:click.at+510,selected:click.at+1459});
         const timers=[];
-        scope.setTimeout=(f,ms)=>{assert.equal(ms,100);timers.push(f);};
+        scope.setTimeout=(f,ms)=>{if(ms!==50){assert.equal(ms,100);timers.push(f);}};
         v.buffered.end=()=>0.215;
         ready();
         assert.equal(timers.length,1,mode);

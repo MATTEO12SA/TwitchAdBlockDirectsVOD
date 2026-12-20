@@ -26,7 +26,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 ## Nouveautés
 
-- **Démarrage pendant une pub.** Si le direct revient en 360p avant la HD, le script peut le lancer dans cette qualité, puis remonter en HD. Si aucune source ni aucun léger différé de la même émission ne sont disponibles, l’attente peut encore durer toute la pub.
+- **Démarrage pendant une pub.** Le script peut chercher le direct en 360p et en HD en même temps. Si le 360p revient en premier, il peut lancer la lecture puis remonter en HD. Si aucune source ni aucun léger différé de la même émission ne sont disponibles, l’attente peut encore durer toute la pub.
 - **Premières secondes.** Quand Twitch essaie de monter en qualité, le script vérifie à nouveau le secours en cours pour éviter que la vidéo se fige. Il conserve ton réglage de qualité.
 
 [Historique des versions](.github/CHANGELOG.md)
