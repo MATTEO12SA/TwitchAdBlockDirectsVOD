@@ -2769,19 +2769,47 @@
         const waiting = () => current() && lane.breakActive && lane.coldStart && lane.top === null &&
             lane.servedTo === null && lane.rawServedTo === null && !streamInfo.OpeningVideoSent &&
             !streamInfo.ArchiveServed && !streamInfo.IsUsingModifiedM3U8 && !tableOpeningObsolete(streamInfo, lane);
-        const switchOnAvcVideo = (p, reason, low) => {
-            return p.ok && !p.ended && !p.unnumberedLive && p.lastLive && (!tableBackupHasAd(p) || p.liveAfterAds > 0) &&
-                (!p.sessionNumbers || tableAlignByDate(lane, p, true)) &&
-                tableMoveToAvc(streamInfo, lane, reason, true, low);
+        const liveOpening = p => p?.ok && !p.ended && !p.unnumberedLive && p.lastLive &&
+            (!tableBackupHasAd(p) || p.liveAfterAds > 0) && (!p.sessionNumbers || tableAlignByDate(lane, p, true));
+        const switchOnAvcVideo = (p, reason, low) => liveOpening(p) &&
+            tableMoveToAvc(streamInfo, lane, reason, true, low);
+        const takeRead = (backup, firstRead) => {
+            lane.backup = {...backup, firstRead, advancedAt:Date.now()};
+            lane.backupFirst = null;
+            lane.backupTried.add(backup.playerType);
+            lane.backupWaitUntil = 0;
         };
+        const openingLow = (playerType, url, resolution) => ({playerType, url, resolution,
+            index:playerType === 'page-360' ? -1 : 0, lastLive:null, fastOpening:true, openedLow:true});
         const switchOnPageVideo = body => switchOnAvcVideo(tableParse(body), 'page live after pre-roll');
         const switchOnMobileVideo = (parsed, master, url, at) =>
             switchOnAvcVideo(parsed, 'mobile live after pre-roll', {parsed, master, url, at});
         const tailCurrent = backup => lane.breakActive && !streamInfo.ArchiveServed &&
             backup.tailMaster === streamInfo.BackupEncodingsM3U8Cache.mobile_feed && !tableOpeningObsolete(streamInfo, lane);
+        const pageCurrent = small => lane.avcPage === small && generation === small.generation &&
+            streamInfo.AdBreakStartedAt === small.opening && streamInfo.Urls[small.url] === small.variant &&
+            small.variant?.Url === small.url && small.variant.Resolution?.endsWith('x360') &&
+            videoCodecFamily(streamInfo.Urls[lane.url]?.Codecs) === 'avc' && videoCodecFamily(small.variant.Codecs) === 'avc' &&
+            StreamInfosByUrl[small.url] === streamInfo && StreamInfosByUrl[lane.url] === streamInfo &&
+            StreamInfos[streamInfo.ChannelName] === streamInfo;
         lane.backupPolling = true;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
         let roundStarted = Date.now(), idleMobile = null;
+        let lastLow, returned;
+        // A request sent just before the main ad ends may still contain only ads.
+        // Check an exhausted rendition once alongside normal polls. Never interrupt
+        // another read or wake the player until the poller has accepted real video.
+        const checkReturn = (backup, same, now, started) => {
+            const valid = () => waiting() && streamInfo.AdBreakStartedAt === started &&
+                streamInfo.IsShowingAd && !streamInfo.IsMidroll && PreferLowQualityBackup &&
+                Date.now() >= now && Date.now() - now < 2200 && same();
+            if (!valid()) return;
+            tableReadBackup(streamInfo, realFetch, backup.url, 1100).then(r => {
+                if (returned || r?.status !== 200 || !valid()) return;
+                const parsed = tableParse(r.body);
+                if (liveOpening(parsed)) returned = {valid, backup, parsed};
+            }).catch(() => {});
+        };
         try {
             while (current()) {
                 if (!lane.backup) {
@@ -2800,11 +2828,7 @@
                                     break;
                                 }
                             } else {
-                                lane.backup = {playerType:'mobile_feed', url:late.variant.url, resolution:late.variant.resolution,
-                                    index:0, lastLive:null, fastOpening:true, openedLow:true, firstRead:late.read, advancedAt:Date.now()};
-                                lane.backupFirst = null;
-                                lane.backupTried.add('mobile_feed');
-                                lane.backupWaitUntil = 0;
+                                takeRead(openingLow('mobile_feed', late.variant.url, late.variant.resolution), late.read);
                                 continue;
                             }
                         }
@@ -2876,6 +2900,35 @@
                             waiting() && lane.mobileLowAd;
                         // The mobile check goes first. Never borrow time from its next poll.
                         const small = lane.avcPage;
+                        if (returned) {
+                            const {valid, backup, parsed} = returned;
+                            returned = null;
+                            if (valid()) {
+                                takeRead(backup, Promise.resolve({status:200, parsed}));
+                                continue;
+                            }
+                        }
+                        const end = lane.openingAds?.adEndsAt;
+                        if (end > started && now >= end && now - end <= 2500 && now - lane.mainSeenAt < 2000 &&
+                            elapsed >= 13000 && elapsed < BackupSessionMaxAdAgeMs && !idleMobile &&
+                            lane.roundFoundNothing && lane.mobileAd && lane.backupRounds > 5 && waiting()) {
+                            const pending = lane.mobileLowAd;
+                            const mobile = lastLow || (elapsed > 31000 && pending?.checked && pending);
+                            if (mobile && !mobile.switchAvc && (mobile.timedOut || mobile.checked < end) &&
+                                !low && lane.mobileEndChecked !== generation) {
+                                lane.mobileEndChecked = generation;
+                                const backup = openingLow('mobile_feed', mobile.variant.url, mobile.variant.resolution);
+                                checkReturn(backup, () => mobile.generation === generation && mobile.master &&
+                                    mobile.master === streamInfo.BackupEncodingsM3U8Cache.mobile_feed, now, started);
+                            }
+                            // When the page already announced the same date, its own poll below handles it.
+                            if (small && lane.mainEndChecked !== generation && small.checked < end && small.end !== end &&
+                                (small.attempts >= 4 || elapsed >= 30000) && pageCurrent(small)) {
+                                lane.mainEndChecked = generation;
+                                const backup = openingLow('page-360', small.url, small.variant.Resolution);
+                                checkReturn(backup, () => pageCurrent(small), now, started);
+                            }
+                        }
                         // The first live segment can arrive between polls or after all four.
                         // Check once near the advertised end without moving any regular poll.
                         const nextSmall = small && small.attempts < 4 && elapsed < 30000 ?
@@ -2889,13 +2942,8 @@
                                 Math.min((lane.mobileLowAd.checked || started) + 5500, started + 30000) : Infinity;
                             const room = afterEnd ? Math.min(slot, nextSmall - now) : slot;
                             const windowMs = room >= 1000 && now + 500 < nextMobile ? 1000 : 500;
-                            const valid = () => waiting() && lane.avcPage === small && variant && PreferLowQualityBackup &&
-                                !streamInfo.IsMidroll && streamInfo.IsShowingAd && generation === small.generation &&
-                                streamInfo.AdBreakStartedAt === small.opening && streamInfo.Urls[small.url] === variant &&
-                                variant.Url === small.url && variant.Resolution?.endsWith('x360') &&
-                                videoCodecFamily(streamInfo.Urls[lane.url]?.Codecs) === 'avc' && videoCodecFamily(variant.Codecs) === 'avc' &&
-                                StreamInfosByUrl[variant.Url] === streamInfo && StreamInfosByUrl[lane.url] === streamInfo &&
-                                StreamInfos[streamInfo.ChannelName] === streamInfo && Date.now() >= now && Date.now() - now < windowMs;
+                            const valid = () => waiting() && pageCurrent(small) && PreferLowQualityBackup &&
+                                !streamInfo.IsMidroll && streamInfo.IsShowingAd && Date.now() >= now && Date.now() - now < windowMs;
                             if (valid()) {
                                 if (afterEnd) small.endChecked = true;
                                 else {
@@ -2904,15 +2952,11 @@
                                 }
                                 const read = tableReadBackup(streamInfo, realFetch, variant.Url, windowMs - 50);
                                 const result = await read.catch(() => null);
-                                if (valid() && !(afterEnd && result?.timedOut)) {
+                                // A short slot expiring says nothing about the next full slot.
+                                if (valid() && !((afterEnd || windowMs === 500) && result?.timedOut)) {
                                     const p = result?.status === 200 && tableParse(result.body);
-                                    if (p?.ok && !p.ended && !p.unnumberedLive && p.lastLive &&
-                                        (!tableBackupHasAd(p) || p.liveAfterAds > 0) && (!p.sessionNumbers || tableAlignByDate(lane, p, true))) {
-                                        lane.backup = {playerType:'page-360', url:variant.Url, resolution:variant.Resolution,
-                                            index:-1, lastLive:null, fastOpening:true, openedLow:true, firstRead:read, advancedAt:Date.now()};
-                                        lane.backupFirst = null;
-                                        lane.backupTried.add('page-360');
-                                        lane.backupWaitUntil = 0;
+                                    if (liveOpening(p)) {
+                                        takeRead(openingLow('page-360', variant.Url, variant.Resolution), read);
                                         lane.avcPage = null;
                                         continue;
                                     }
@@ -2949,6 +2993,7 @@
                                 // A short slot expiring does not prove that the rendition is gone.
                                 if (slow && response?.timedOut && slot < 1250 && elapsed < 30000 && attempts < 4)
                                     lane.mobileLowAd = {...low, checked:now, attempts};
+                                else if (low && response?.timedOut && slot < 1250) lastLow = {...low, checked:now, timedOut:true};
                                 continue;
                             }
                             const parsed = tableParse(response.body);
@@ -2964,6 +3009,7 @@
                             if (low && parsed.ok && !parsed.ended && !parsed.unnumberedLive) {
                                 if (parsed.hasAdSegment && !parsed.liveAfterAds && elapsed < 30000 && attempts < 4)
                                     lane.mobileLowAd = {...low, checked:now, attempts};
+                                else if (parsed.hasAdSegment && !parsed.liveAfterAds) lastLow = {...low, checked:now};
                                 if (low.switchAvc) {
                                     if (switchOnMobileVideo(parsed, master, backup.url, Date.now())) {
                                         lane.finishOpening?.();
@@ -2976,10 +3022,7 @@
                                 (!tableBackupHasAd(parsed) || (low && parsed.hasAdSegment && parsed.liveAfterAds > 0))) {
                                 // The normal poll below will verify alignment and
                                 // publish this exact response without a second fetch.
-                                lane.backup = { ...backup, firstRead:read, advancedAt:Date.now() };
-                                lane.backupFirst = null;
-                                lane.backupTried.add(backup.playerType);
-                                lane.backupWaitUntil = 0;
+                                takeRead(backup, read);
                             }
                             continue;
                         }
@@ -4423,7 +4466,9 @@
             if (!buffer?.length || buffer.start(0) > 0.25) return;
             const available = buffer.end(0) - buffer.start(0);
             if (!(available >= 0.1)) return;
-            const thin = !click.liveSources && available < 0.9;
+            // A single short part can run dry during the initial seek. Give a
+            // confirmed pre-roll one refill tick before assisting. Never pause IVS.
+            const thin = (!click.liveSources && available < 0.9) || (!recheck && available < 0.25);
             if (thin && recheck) return true; // No player lookup until we can actually start.
             const {player,state} = getPlayerAndState() || {};
             const core = player?.core, sink = core?.mediaSinkManager?.sink;
@@ -4435,7 +4480,7 @@
                 sink?.video !== video || monitor?.video !== video || monitor.paused !== true || typeof monitor.play !== 'function' ||
                 document.querySelector('[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"]')) return;
             // canplay can fire after just one short part. Leave Twitch free to
-            // start on its own. Only a verified live pre-roll bypasses this floor.
+            // start on its own. Only a verified live pre-roll bypasses the normal floor.
             const src = (thin || recheck) && openingMediaSource(video);
             if (recheck) {
                 const pending = click.refill?.get(video);

@@ -2,7 +2,7 @@
 
 ## 40.0.22 — En préparation
 
-- **Démarrage du direct.** Le lecteur peut démarrer sur le premier segment disponible. Si toutes les pistes commencent par une pub, le script vérifie aussi le 360p quand sa propre coupure doit se terminer. La lecture peut commencer en qualité réduite, puis remonter en HD.
+- **Démarrage du direct.** Si toutes les pistes commencent par une pub, le script vérifie aussi le retour du 360p à la fin annoncée de la coupure. La lecture peut commencer en qualité réduite, puis remonter en HD. Si la première image risque de se figer, le script laisse au lecteur le temps de recevoir la suite avant de l’aider à démarrer.
 - **Continuité de lecture.** Au démarrage et après un léger différé, le script écarte les anciennes images qui précèdent encore la pub dans la liste du direct. Si le premier segment HD arrive seul, il cherche la suite. Il conserve le secours qui fonctionne quand la HD repart en pub.
 - **Écrans noirs et pauses.** Le script préserve le lecteur que Twitch replace dans un ancien cadre publicitaire. Il peut relancer une fois la lecture après une pause involontaire au démarrage et respecte les pauses manuelles.
 - **Changements de chaîne et de qualité.** Le script ignore les réponses tardives de la chaîne quittée et évite une demande en double lors d’un passage en AVC. La console distingue mieux une reprise réelle des variations du compteur d’images.
