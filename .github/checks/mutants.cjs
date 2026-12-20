@@ -84,7 +84,7 @@ const MUTANTS = [
     ['clic-lecture-native', 'lecture directe aussitôt suspendue par Twitch', [['click.playAt = Date.now();\n            monitor.play()?.catch?.', 'click.playAt = Date.now();\n            video.play()?.catch?.']], ['tests/stability.test.cjs']],
     ['clic-ancien-lecteur', 'une ancienne sortie vidéo reçoit la commande', [['monitor?.video !== video || monitor.paused !== true', 'monitor.paused !== true']], ['tests/stability.test.cjs']],
     ['clic-preroll-source', 'le pré-roll déclenche la lecture avant le choix du direct', [['!click.liveSources?.has(core.worker)', 'false']], ['tests/stability.test.cjs']],
-    ['clic-double-lecture', 'chaque nouvel événement relance la lecture', [['click.playAt || Date.now()', 'false || Date.now()']], ['tests/stability.test.cjs']],
+    ['clic-double-lecture', 'chaque nouvel événement relance la lecture', [['click.playAt || now < click.at', 'false || now < click.at']], ['tests/stability.test.cjs']],
     ['clic-pub-en-cache', 'une ancienne publicité masque le direct qui vient de revenir', [['if (!r.early || liveEdge(first.parsed)', 'if (true || liveEdge(first.parsed)']], ['tests/stability.test.cjs']],
     ['clic-budget-mobile', 'la lecture après une pub anticipée dispose à nouveau de tout le délai', [['const left = ms - (Date.now() - requested);','const left = ms;']], ['tests/stability.test.cjs']],
     ['clic-mobile-attribution', 'une requête mobile part pour une chaîne qui a changé', [['ManagedMedia.get(variant.url) !== streamInfo.ChannelName) return first;', 'false) return first;']], ['tests/stability.test.cjs']],
