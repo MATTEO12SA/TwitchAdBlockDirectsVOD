@@ -2389,7 +2389,7 @@ test('pre-roll: after five rounds the same AVC page may resume before mobile',as
 });
 
 test('pre-roll: a slow AVC response survives its idle slot without moving the HD poll or changing owner',async()=>{
-    for(const mode of ['video','ad','old','denied','replaced','revoked','manual','late','served','error','timeout']){
+    for(const mode of ['video','ad','old','denied','replaced','revoked','manual','late','served','error','timeout','active-hd']){
         const {scope,stream,lane,small,ad,poll}=fastOpening();
         const now=scope.Date.now(),start=now-18000;
         scope.StreamInfosByUrl[small]=stream;
@@ -2400,10 +2400,11 @@ test('pre-roll: a slow AVC response survives its idle slot without moving the HD
             avcPage:{variant:stream.Urls[small],url:small,generation:lane.generation,opening:start,
                 checked:now-4000,attempts:1,end:NaN}});
         const read=scope.tableReadBackup,calls=[];
-        let complete,fail,firstHD;
+        let complete,fail,firstHD,finishHD;
         scope.tableReadBackup=(owner,fetch,url,ms)=>{
             if(url!==small){
                 firstHD??=scope.Date.now()-now;
+                if(mode==='active-hd')return new Promise(resolve=>{finishHD=resolve;});
                 return read(owner,fetch,url,ms);
             }
             calls.push([scope.Date.now()-now,ms]);
@@ -2425,8 +2426,14 @@ test('pre-roll: a slow AVC response survives its idle slot without moving the HD
         else complete({status:mode==='denied'?429:mode==='timeout'?504:200,timedOut:mode==='timeout',
             body:mode==='old'?old:mode==='ad'?ad:playlist(101,2)});
         await new Promise(setImmediate);
-        await poll(500);
-        assert.equal(lane.top,mode==='video'?102:null,mode);
+        if(mode==='active-hd'){
+            assert.equal(lane.top,null);
+            assert.equal(lane.backup.resolution,'1920x1080');
+            finishHD({status:200,body:playlist(101,2)});
+            await new Promise(setImmediate);
+            assert.equal(lane.backup.resolution,'1920x1080');
+        }else if(mode!=='video')await poll(500);
+        assert.equal(lane.top,mode==='video'||mode==='active-hd'?102:null,mode);
         if(mode==='denied'||mode==='error')assert.equal(lane.avcPage,null,mode);
         if(mode==='timeout')assert.ok(lane.avcPage,mode);
         assert.deepEqual(calls,[[0,950]],mode);
@@ -2469,7 +2476,7 @@ test('pre-roll: a local short slot timeout keeps the next AVC check, a refusal d
 test('pre-roll: the main return can recover an exhausted AVC rendition once without trusting its ad clock',async()=>{
     for(const source of ['page','mobile'])for(const mode of ['video','ad','old','denied','missing','stale','matched','other',
         'changed','paused','archive','ended','late','sent','new-break','timed-out','abandoned','no-media']){
-        const {scope,stream,lane,small,ad,poll}=fastOpening();
+        const {scope,stream,lane,small,ad,timers}=fastOpening();
         const now=scope.Date.now(), start=now-31200, end=now-1200;
         const low='https://fixture.invalid/mobile-low.m3u8';
         const hd=stream.Urls[media], mobile=source==='mobile';
@@ -2515,11 +2522,54 @@ test('pre-roll: the main return can recover an exhausted AVC rendition once with
         complete(new Response(mode==='ad'?ad:mode==='old'?old:mode==='no-media'?'#EXTM3U\n':playlist(101,2),
             {status:mode==='denied'?429:mode==='timed-out'?504:200}));
         await new Promise(setImmediate);
-        await poll(500);
         const ok=mode==='video';
         assert.equal(lane.top,ok?102:null,source+mode);
+        assert.equal([...timers.values()].includes(500),!ok,source+mode);
         if(ok)assert.equal(lane.backup?.url,mobile?low:small);
         assert.equal(calls.length,1,source+mode);
+        stream.Retired=true;
+    }
+});
+
+test('pre-roll: two simultaneous replies can wake one idle poller only for the current channel',async()=>{
+    for (const mode of ['page','mobile','replaced','retired','old-break','still-ad','active-read','regular-page','obsolete']) {
+        const {scope,stream,lane,small,ad,timers}=fastOpening();
+        const now=scope.Date.now(), start=now-31200, end=now-1200;
+        const low='https://fixture.invalid/mobile-low.m3u8';
+        scope.StreamInfosByUrl[small]=stream;
+        scope.tableBreakStarted(stream,'"PREROLL"',now);
+        Object.assign(stream,{AdBreakStartedAt:start,OpeningArchiveAllowed:false});
+        const list=stream.BackupEncodingsM3U8Cache.mobile_feed='#EXTM3U\n'+variant('640x360',30,low);
+        const queued=['active-read','regular-page','obsolete'].includes(mode);
+        Object.assign(lane,{coldStart:true,openingAds:{adEndsAt:end},breakActive:true,mainSeenAt:now,
+            roundFoundNothing:true,backupRounds:9,backupWaitUntil:now+4000,mobileAd:true,pageChecks:0,
+            latePageChecks:0,mobileLowAd:{variant:{url:low,resolution:'640x360'},master:list,checked:end-100,
+                generation:lane.generation,attempts:3},avcPage:{url:small,variant:stream.Urls[small],checked:end-100,
+                attempts:4,generation:lane.generation,opening:start,end:queued?end:now-9000}});
+        const pending=new Map(),calls=[];
+        scope.tableReadBackup=(_,fetch,url)=>new Promise(resolve=>{calls.push(url);pending.set(url,resolve);});
+        scope.tablePollBackup(stream,lane,async()=>new Response(ad));
+        await new Promise(setImmediate);
+        assert.deepEqual(calls,[low,small],mode);
+        assert.equal([...timers.values()].includes(500),!queued,mode);
+        const video={status:200,body:playlist(101,2)},ads={status:200,body:ad};
+        if(mode==='retired')stream.Retired=true;
+        if(mode==='old-break')stream.AdBreakStartedAt++;
+        if(mode==='replaced')stream.BackupEncodingsM3U8Cache.mobile_feed+='changed';
+        const first=mode==='page'?small:low;
+        pending.get(first)(mode==='still-ad'?ads:video);
+        if(queued){
+            await new Promise(setImmediate);
+            assert.equal(lane.top,null,mode);
+            if(mode==='obsolete')stream.BackupEncodingsM3U8Cache.mobile_feed+='changed';
+        }
+        pending.get(first===low?small:low)(['still-ad','active-read','obsolete'].includes(mode)?ads:video);
+        await new Promise(setImmediate);
+        const none=['retired','old-break','still-ad','obsolete'].includes(mode);
+        assert.equal(lane.top,none?null:102,mode);
+        if(!none)assert.equal(lane.backup.url,['mobile','active-read'].includes(mode)?low:small,mode);
+        assert.equal(calls.length,2,mode);
+        assert.equal([...timers.values()].includes(500),none,mode);
         stream.Retired=true;
     }
 });

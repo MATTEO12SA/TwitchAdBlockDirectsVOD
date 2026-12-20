@@ -2795,7 +2795,14 @@
         lane.backupPolling = true;
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
         let roundStarted = Date.now(), idleMobile = null;
-        let lastLow, returned;
+        let lastLow, returned, wakeIdle;
+        // A verified playlist can arrive during an idle tick or while another
+        // read is running. Only shorten idle time. The poller rechecks ownership.
+        const restIdle = ms => new Promise(resolve => {
+            if (returned?.valid()) { resolve(); return; }
+            const timer = setTimeout(() => { wakeIdle = null; resolve(); }, ms);
+            wakeIdle = () => { clearTimeout(timer); wakeIdle = null; resolve(); };
+        });
         // A request sent just before the main ad ends may still contain only ads.
         // Check an exhausted rendition once alongside normal polls. Never interrupt
         // another read or wake the player until the poller has accepted real video.
@@ -2806,10 +2813,12 @@
             if (!valid()) return;
             const read = pending || tableReadBackup(streamInfo, realFetch, backup.url, 1100);
             read.then(r => {
-                if (returned || !valid()) return;
+                if (returned?.valid() || !valid()) return;
                 const parsed = r?.status === 200 && tableParse(r.body);
-                if (liveOpening(parsed)) returned = {valid, backup, parsed};
-                else if (pending && !r?.timedOut && (!parsed?.ok || parsed.ended || parsed.unnumberedLive || !parsed.hasAdSegment))
+                if (liveOpening(parsed)) {
+                    returned = {valid, backup, parsed};
+                    wakeIdle?.();
+                } else if (pending && !r?.timedOut && (!parsed?.ok || parsed.ended || parsed.unnumberedLive || !parsed.hasAdSegment))
                     lane.avcPage = null;
             }).catch(() => {});
         };
@@ -2976,7 +2985,7 @@
                                     else small.end = p.adEndsAt;
                                 }
                                 const rest = windowMs - (Date.now() - now);
-                                if (rest > 0) await sleep(rest);
+                                if (rest > 0) await restIdle(rest);
                                 continue;
                             }
                         }
@@ -3038,7 +3047,7 @@
                             }
                             continue;
                         }
-                        await sleep(lane.coldStart ? Math.min(500, remaining, untilMobile > 0 ? untilMobile : Infinity,
+                        await restIdle(lane.coldStart ? Math.min(500, remaining, untilMobile > 0 ? untilMobile : Infinity,
                             untilPage > 0 ? untilPage : Infinity) : 500);
                         continue;
                     }
