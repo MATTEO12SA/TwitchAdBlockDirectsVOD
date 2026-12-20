@@ -5362,6 +5362,51 @@ test('pre-roll: assist a short first part on the next tick without interrupting 
     }
 });
 
+test('a concurrent player check cannot skip the short first part refill window',()=>{
+    const {scope,plays,v,core,click,ready}=readyPlayer('ad');
+    click.liveSources=new Set([core.worker]);
+    v.buffered.end=()=>0.215;
+    ready();
+    scope.advance(12);
+    scope.startReadyLive(v,click,true);
+    assert.deepEqual(plays,[]);
+    scope.advance(88);
+    scope.startReadyLive(v,click,true);
+    assert.deepEqual(plays,['monitor']);
+});
+
+test('a paused first frame can confirm a refill early only on the current live opening',()=>{
+    for (const mode of ['filled','thin','untimed','old','native','source','worker','input','intent','hidden','replaced','gate']) {
+        const {scope,plays,v,core,click,ready}=readyPlayer('ad');
+        let frame;
+        scope.performance={timeOrigin:click.at};
+        v.requestVideoFrameCallback=f=>{frame=f;return 1;};
+        scope.advance(1459);
+        scope.observeOpeningVideo(core.worker,{channel:'test',started:click.at+510,selected:click.at+1459});
+        const timers=[];
+        scope.setTimeout=(f,ms)=>{assert.equal(ms,100);timers.push(f);};
+        v.buffered.end=()=>0.215;
+        ready();
+        assert.equal(timers.length,1,mode);
+        scope.advance(30);
+        if(mode!=='thin')v.buffered.end=()=>0.72;
+        if(mode==='native')v.paused=false;
+        if(mode==='source')v.currentSrc='blob:other';
+        if(mode==='worker')core.worker={};
+        if(mode==='input')scope.playerBufferState.lastUserInputAt=click.at+10;
+        if(mode==='intent')scope.playerBufferState.userPauseIntent=true;
+        if(mode==='hidden')scope.isPageHidden=()=>true;
+        if(mode==='replaced')scope.playerBufferState.openingClick={path:'/test',at:click.at+1};
+        if(mode==='gate')scope.document.querySelector=()=>({});
+        frame(1489,{presentationTime:mode==='untimed'?undefined:mode==='old'?1200:1488,height:1080});
+        assert.deepEqual(plays,mode==='filled'?['monitor']:[],mode);
+        if(mode==='intent')scope.playerBufferState.userPausedByInput=true;
+        scope.advance(70);
+        timers.shift()();
+        assert.deepEqual(plays,['filled','thin','untimed','old'].includes(mode)?['monitor']:[],mode);
+    }
+});
+
 test('a pre-roll must supply a real live selection for this click and this worker before canplay',()=>{
     for(const change of ['confirmed','early','pending','replaced','wrong','old','archive','input','another-click']){
         const {scope,plays,core,click,ready}=readyPlayer('ad');

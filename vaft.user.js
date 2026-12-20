@@ -4470,7 +4470,13 @@
                         progress:!previous || reset || uncovered || !measured || delta > 0 ? at : previous.progress,
                         total:quality?.totalVideoFrames, lost:quality?.droppedVideoFrames};
                 }
-            } else previous = null;
+            } else {
+                previous = null;
+                // A paused frame can arrive after more data was appended but before
+                // the refill timer. Reuse this callback without counting it as motion.
+                if (timed && video.paused && at >= data.selected && f.height >= 140 &&
+                    !playerBufferState.userPauseIntent && click.refill?.has(video)) startReadyLive(video, click, true);
+            }
             id = video.requestVideoFrameCallback(frame);
         };
         id = video.requestVideoFrameCallback(frame);
@@ -4535,7 +4541,10 @@
             if (!(available >= 0.1)) return;
             // A single short part can run dry during the initial seek. Give a
             // confirmed pre-roll one refill tick before assisting. Never pause IVS.
-            const thin = (!click.liveSources && available < 0.9) || (!recheck && available < 0.25) ||
+            // The regular monitor can run just after canplay, before the first refill tick.
+            const refill = recheck && click.refill?.get(video);
+            const thin = (!click.liveSources && available < 0.9) ||
+                ((!recheck || now < refill?.after) && available < 0.25) ||
                 (late?.empty && available < 0.5);
             if (thin && recheck) return true; // No player lookup until we can actually start.
             const {player,state} = getPlayerAndState() || {};
@@ -4552,21 +4561,19 @@
             // canplay can fire after just one short part. Leave Twitch free to
             // start on its own. Only a verified live pre-roll bypasses the normal floor.
             const src = (thin || recheck) && openingMediaSource(video);
-            if (recheck) {
-                const pending = click.refill?.get(video);
-                if (!pending || pending.src !== src || pending.worker !== core.worker) return;
-            }
+            if (recheck && (!refill || refill.src !== src || refill.worker !== core.worker)) return;
             if (thin) {
                 if (!src || !core.worker) return;
                 click.refill ??= new WeakMap();
                 const old = click.refill.get(video);
                 if (old?.src === src && old.worker === core.worker) return;
-                const pending = {src, worker:core.worker};
+                const pending = {src, worker:core.worker, after:now + 100};
                 click.refill.set(video, pending);
                 // One short burst between regular checks. Never wait here or take over native playback.
                 let left = 12;
                 const check = () => {
                     if (click.refill?.get(video) !== pending || openingMediaSource(video) !== pending.src) return;
+                    pending.after = 0;
                     if (startReadyLive(video, click, true) && --left > 0) setTimeout(check, 100);
                 };
                 setTimeout(check, 100);
