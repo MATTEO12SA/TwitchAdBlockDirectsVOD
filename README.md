@@ -64,7 +64,8 @@ Sur Twitch, ouvre **F12 → Console**. Copie uniquement la commande correspondan
 
 ```js
 localStorage.setItem(
-  'matteo12sa_fullQualityFirst',
+  'matteo12sa_' +
+  'fullQualityFirst',
   'false'
 )
 ```
@@ -73,7 +74,8 @@ localStorage.setItem(
 
 ```js
 localStorage.setItem(
-  'matteo12sa_archiveStart',
+  'matteo12sa_' +
+  'archiveStart',
   'false'
 )
 ```
@@ -82,7 +84,8 @@ localStorage.setItem(
 
 ```js
 localStorage.setItem(
-  'matteo12sa_nativeAdEnd',
+  'matteo12sa_' +
+  'nativeAdEnd',
   'false'
 )
 ```
@@ -91,7 +94,8 @@ localStorage.setItem(
 
 ```js
 localStorage.setItem(
-  'matteo12sa_backgroundQuality',
+  'matteo12sa_' +
+  'backgroundQuality',
   'false'
 )
 ```
@@ -100,7 +104,8 @@ localStorage.setItem(
 
 ```js
 localStorage.setItem(
-  'matteo12sa_blockShrinkAds',
+  'matteo12sa_' +
+  'blockShrinkAds',
   'false'
 )
 ```
@@ -109,7 +114,8 @@ localStorage.setItem(
 
 ```js
 localStorage.setItem(
-  'matteo12sa_blockDisplayAds',
+  'matteo12sa_' +
+  'blockDisplayAds',
   'false'
 )
 ```
@@ -120,7 +126,8 @@ Utilise `removeItem` avec le nom du réglage, puis recharge Twitch. Par exemple,
 
 ```js
 localStorage.removeItem(
-  'matteo12sa_fullQualityFirst'
+  'matteo12sa_' +
+  'fullQualityFirst'
 )
 ```
 

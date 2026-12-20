@@ -51,8 +51,13 @@ test('public instructions point to the current script, version and support chann
     assert.ok(installs.length && installs.every(url => url === metadata('downloadURL')));
     assert.ok(links.includes(metadata('homepageURL') + '/releases/latest'));
     assert.ok(links.includes(metadata('supportURL') + '/new/choose'));
-    for (const [, key] of readme.matchAll(/localStorage\.(?:setItem|removeItem)\(\s*'([^']+)'/g)) {
-        assert.ok(source.includes("localStorage.getItem('" + key + "')"), key);
+    // Narrow displays split the common key prefix from the setting name.
+    for (const [, example] of readme.matchAll(/```js\s+([\s\S]*?)```/g)) {
+        new vm.Script(example);
+        const command = example.replace(/'matteo12sa_'\s*\+\s*'/g, "'matteo12sa_");
+        for (const [, key] of command.matchAll(/localStorage\.(?:setItem|removeItem)\(\s*'([^']+)'/g)) {
+            assert.ok(source.includes("localStorage.getItem('" + key + "')"), key);
+        }
     }
     for (const file of ['README.md', '.github/CONTRIBUTING.md', '.github/CODE_OF_CONDUCT.md', '.github/SECURITY.md']) {
         for (const [, target] of read(file).matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
