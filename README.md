@@ -166,10 +166,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 | `Pub VOD bloquée (…)` | Une pub de rediffusion est filtrée. |
 | `Pub de VOD retirée (…)` | Une pub incrustée dans une rediffusion est retirée de la vidéo. |
 
-> [!WARNING]
-> Si le message orange **`Une pub semble passer sans être bloquée`** apparaît, vérifie ce que tu as vu à l’écran. Indique-le dans le [formulaire de signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues/new/choose) et joins les lignes utiles après avoir retiré toute information privée.
-
-Ces messages peuvent aussi apparaître dans la console. À eux seuls, ils ne permettent pas de conclure que le script a un problème.
+Les messages suivants peuvent aussi apparaître dans la console. À eux seuls, ils ne permettent pas de conclure que le script a un problème.
 
 - `[Violation] Permissions policy violation: unload is not allowed` peut venir de Twitch ou d’une extension.
 - `api.betterttv.net … 404` peut signaler une recherche d’emotes BetterTTV sans résultat.
@@ -178,6 +175,9 @@ Ces messages peuvent aussi apparaître dans la console. À eux seuls, ils ne per
 **Journal détaillé** — `matteo12saDebug()` affiche tout ce que fait le script (en anglais). `matteo12saDebug(false)` revient aux lignes courtes. Le choix est gardé.
 
 </details>
+
+> [!WARNING]
+> Si le message orange **`Une pub semble passer sans être bloquée`** apparaît dans la console, vérifie ce que tu as vu à l’écran. Indique-le dans le [formulaire de signalement](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/issues/new/choose) et joins les lignes utiles après avoir retiré toute information privée.
 
 ## Signaler un problème
 
