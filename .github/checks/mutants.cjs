@@ -214,7 +214,7 @@ const MUTANTS = [
     ["avance-message-perdu", "la page ne lit pas la consigne de ne pas avancer", [["keepPlace:e.data.keepPlace === true", "keepPlace:false"]]],
     ["qualite-annoncee-fausse", "la console annonce 360p quand le flux de secours donne une autre qualité", [["(height ? ' en ' + height + 'p' : '')", "' en 360p'"]]],
     // 38.5.0, "zero 360p" (zero-360p.cjs).
-    ['secours-avec-identite', 'les jetons de secours sont demandés avec l\'identité de la page (comme la 38.4.0)', [['if (!BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0)', 'if (true || Date.now() - (AnonymousRefusedAt[playerType] || 0)']]],
+    ['secours-avec-identite', 'les jetons de secours sont demandés avec l\'identité de la page (comme la 38.4.0)', [['if (withLogin || !BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0)', 'if (true || Date.now() - (AnonymousRefusedAt[playerType] || 0)']]],
     ['secours-compte-envoye', 'le compte de la page part avec les jetons demandés comme un spectateur à part', [["'X-Device-Id': BackupDeviceID,", "'X-Device-Id': BackupDeviceID,\n            'Authorization': AuthorizationHeader,"]]],
     ['secours-meme-seance', 'les flux de secours gardent la séance de lecture de la page', [["        if (BackupAsOwnViewer) {\n            urlInfo.searchParams.set('play_session_id',", "        if (false) {\n            urlInfo.searchParams.set('play_session_id',"]]],
     ['refus-sans-repli', 'un jeton refusé au spectateur à part n\'est pas redemandé avec l\'identité de la page', [['            return gqlRequest(body, false);\n        });', '            return new Response(text, { status: response.status || 500 });\n        });']]],
