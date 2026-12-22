@@ -382,7 +382,8 @@ const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
     stability: [
         '360p-devant','annonce-direct-refusee','avance-minuscule','avance-sans-reserve',
-        'console-lancement-repete','console-lancement-suspect','console-attente-tue','hors-page-reserve','hors-page-decodeur',
+        'console-lancement-repete','console-lancement-suspect','console-attente-tue',
+        'console-type-invente','console-type-ouverture','console-type-simule','hors-page-reserve','hors-page-decodeur',
         'bandeau-vide','fin-de-pub-jamais','mobile-feed-retire','pip-a-coup-inutile',
         'pub-annoncee-gardee','retour-direct-jamais','saut-trou-jamais','secours-froids',
         'secours-sans-delai','segments-pub-passent','sessions-jetees','table-annonces-pub-prises',
@@ -435,6 +436,7 @@ const groups = {
         'hors-page-erreur','hors-page-reseau','hors-page-meme-lecteur','hors-page-f5'],
     opening: ['ouverture-type','ouverture-appareil','ouverture-par-adresse','ouverture-refus-transmis',
         'ouverture-jeton-interdit','ouverture-refus-oublie','ouverture-attente','ouverture-annulee',
+        'ouverture-panne-retenue','ouverture-statut-seul','ouverture-lecteur-attend',
         'ouverture-vod','ouverture-lecteur-integre','ouverture-lot-incomplet','ouverture-corps-lu'],
     outside: ['hors-page-jamais','hors-page-config','hors-page-integre','hors-page-impossible','hors-page-refus-twitch','hors-page-en-boucle','hors-page-boucle-page','console-24h-promis'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large','vod-contexte'],

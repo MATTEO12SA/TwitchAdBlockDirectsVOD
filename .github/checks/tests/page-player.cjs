@@ -312,11 +312,13 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
 
         await t.test('a live channel is asked without its opening ad, unless Twitch refuses or the option is off', async () => {
             const allowed = '{"authorization":{"forbidden":false}}', refused = '{"authorization":{"forbidden":true}}';
-            for (const [value, off, expected] of [[allowed, false, ['embed']], [refused, false, ['embed', 'popout+device']], [allowed, true, ['popout+device']]]) {
+            // Refused as embed only: noted for this channel. Refused both ways: the channel itself is closed, nothing is noted.
+            for (const [embed, usual, off, expected] of [[allowed, allowed, false, ['embed']], [refused, allowed, false, ['embed', 'popout+device']],
+                [refused, refused, false, ['embed', 'popout+device']], [allowed, allowed, true, ['popout+device']]]) {
                 const fake = await openPlayer(browser, off ? { before: ["localStorage.setItem('matteo12sa_openingWithoutAd', 'false');"] } : {});
                 try {
                     const state = fake.twitch.state, from = state.gql.length;
-                    state.pageToken = value;
+                    state.pageToken = type => type === 'embed' ? embed : usual;
                     const status = await fake.page.evaluate(() => fetch('https://gql.twitch.tv/gql', { method: 'POST',
                         headers: { 'Client-ID': 'fixture', 'X-Device-Id': 'fixture-device', Authorization: 'OAuth fixture' },
                         body: JSON.stringify({ operationName: 'PlaybackAccessToken', variables: { isLive: true, isVod: false, vodID: '', playerType: 'site', login: 'fixture_channel' } })
@@ -324,7 +326,9 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                     assert.equal(status, '200 fixture');
                     assert.deepEqual(state.gql.slice(from).map((type, i) => type + (state.gqlHeaders[from + i]['x-device-id'] ? '+device' : '')), expected);
                     assert.ok(state.gqlAuth.slice(from).every(auth => auth === 'OAuth fixture'), 'still signed in');
-                    if (expected.length === 2) await fake.expectLine(/^Lancement sans pré-roll impossible sur fixture_channel/);
+                    const line = /^Lancement sans pré-roll impossible sur fixture_channel/;
+                    if (embed === refused && usual === allowed) await fake.expectLine(line);
+                    else if (usual === refused) assert.ok(!await fake.waitForLine(line, 1000), 'a closed channel is not a refusal');
                     assert.deepEqual(fake.pageErrors, []);
                 } finally { await fake.close(); }
             }
