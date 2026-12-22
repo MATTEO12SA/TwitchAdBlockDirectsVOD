@@ -22,6 +22,7 @@ const MUTANTS = [
     ['ouverture-refus-transmis','le refus de Twitch arrive au lecteur', [["const answer = response.ok && await response.clone().json();","return response; const answer = null;"]], ['tests/opening.test.cjs']],
     ['ouverture-jeton-interdit','un jeton interdit est donné au lecteur', [["&& !JSON.parse(token.value).authorization?.forbidden",""]], ['tests/opening.test.cjs']],
     ['ouverture-refus-oublie','chaque ouverture attend un nouveau refus', [["refusedOpenings.add(opening.channel);",""]], ['tests/opening.test.cjs']],
+    ['ouverture-panne-retenue','une panne de connexion est prise pour un refus de Twitch', [["if (usualAnswer.ok) {","{"],["const usualAnswer = await usual();","const usualAnswer = await usual().catch(() => new Response('', { status:503 }));"]], ['tests/opening.test.cjs']],
     ['ouverture-attente','une demande sans réponse bloque le direct', [["setTimeout(resolve, 2500)","setTimeout(resolve, 25000)"]], ['tests/opening.test.cjs']],
     ['ouverture-annulee','une demande annulée repart', [["if (signal?.aborted) throw err;",""]], ['tests/opening.test.cjs']],
     ['ouverture-vod','une rediffusion perd sa session', [["op.variables.isLive === true && op.variables.isVod !== true && !op.variables.vodID)","true)"]], ['tests/opening.test.cjs']],

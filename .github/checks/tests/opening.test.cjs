@@ -93,6 +93,22 @@ test('any refusal sends the usual request, then that channel alone stops trying'
     }
 });
 
+test('a failure of both requests is not a refusal: the next try asks without the ad again', async () => {
+    let down = true;
+    const lost = page({ answer: () => { if (down) throw new TypeError('network'); return json(token()); } });
+    await assert.rejects(lost.ask(live()), { message: 'network' });
+    down = false;
+    await lost.ask(live());
+    assert.deepEqual(lost.asked(), ['embed', 'popout+device', 'embed'], 'connection back');
+    let status = 503;
+    const broken = page({ answer: () => json(token(), status) });
+    assert.equal((await broken.ask(live())).status, 503, 'the player gets the real answer');
+    status = 200;
+    await broken.ask(live());
+    assert.deepEqual(broken.asked(), ['embed', 'popout+device', 'embed'], 'Twitch back');
+    assert.deepEqual([...lost.refused(), ...broken.refused()], []);
+});
+
 test('without an answer after 2.5 s the usual request goes out and the late answer is dropped', async () => {
     let late;
     const p = page({ answer: row => row.types[0] === 'embed' ? new Promise(resolve => { late = resolve; }) : json(token({ from: 'usual' })) });

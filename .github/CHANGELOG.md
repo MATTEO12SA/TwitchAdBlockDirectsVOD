@@ -20,7 +20,7 @@ Quand on ouvre un direct, le script le demande à Twitch comme un lecteur intég
 
 La demande change aussi quand une chaîne s’ouvre par son adresse, dans un nouvel onglet ou après un rechargement de la page. Le script ne modifiait pas ce cas auparavant.
 
-Si Twitch refuse, répond mal ou ne répond pas en 2,5 secondes, le script envoie la demande habituelle. Il la garde pour cette chaîne jusqu’au rechargement de la page. Le filtrage et les flux de secours restent en place si une pub apparaît.
+Si Twitch refuse, répond mal ou ne répond pas en 2,5 secondes, le script envoie la demande habituelle. Il la garde pour cette chaîne jusqu’au rechargement de la page, sauf si la connexion ou Twitch est en panne. Le filtrage et les flux de secours restent en place si une pub apparaît.
 
 Les pubs en cours de direct, les rediffusions, le mini-lecteur et les lecteurs intégrés à d’autres sites ne changent pas. Pour revenir à la demande habituelle, mettre `matteo12sa_openingWithoutAd` à `false`, puis recharger Twitch.
 

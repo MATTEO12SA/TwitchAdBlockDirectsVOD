@@ -5753,7 +5753,7 @@
         // MATTEO12SA 40.0.23: Twitch stitches the opening ad into the session it gives for this token. Asked as 'embed' and
         // without the device ID, the session came without one: 0 ad in 88 anonymous tries and 6 signed-in visits, against 34
         // and 5 as 'popout' with it (22 Dec 2026). Idea from Purple AdBlock (arthurbolsoni, Apache-2.0), not its code.
-        // Any refusal sends the usual request, then that channel keeps the usual request until the page is reloaded.
+        // Any refusal sends the usual request. If that one works, the channel keeps it until the page is reloaded.
         const refusedOpenings = new Set();
         const withoutOpeningAd = text => {
             if (!OpeningWithoutAd || ForceAccessTokenPlayerType !== 'popout' ||
@@ -5793,9 +5793,13 @@
             } catch (err) {
                 if (signal?.aborted) throw err;
             } finally { clearTimeout(timer); }
-            refusedOpenings.add(opening.channel);
-            vaftLog('Lancement sans pré-roll impossible sur ' + opening.channel + ' : demande habituelle envoyée, un pré-roll peut arriver', 'warn');
-            return usual();
+            const usualAnswer = await usual();
+            // A lost connection or a Twitch failure also fails the usual request: not a refusal, so the next try asks without the ad again.
+            if (usualAnswer.ok) {
+                refusedOpenings.add(opening.channel);
+                vaftLog('Lancement sans pré-roll impossible sur ' + opening.channel + ' : demande habituelle envoyée, un pré-roll peut arriver', 'warn');
+            }
+            return usualAnswer;
         };
         window.fetch = maskAsNative(function(url, init) {
             const request = typeof Request === 'function' && url instanceof Request;
