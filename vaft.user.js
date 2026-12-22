@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.21
+// @version      40.0.24
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.21';
+    const MATTEO12SA_VERSION = '40.0.24';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -121,6 +121,8 @@
             // autoplay variants don't transition cleanly back to main stream variants.
         ];
         scope.ForceAccessTokenPlayerType = 'popout';
+        scope.OpeningWithoutAd = true;// MATTEO12SA 40.0.23: page only, see askWithoutOpeningAd. Off with localStorage matteo12sa_openingWithoutAd = false.
+        scope.VideoOutsidePage = true;// MATTEO12SA 40.0.24: page only, see allowWorkerVideo. Off with localStorage matteo12sa_videoOutsidePage = false.
         scope.PreferLowQualityBackup = true;// autoplay (360p) as last-resort backup when all Source types are ad-laden. Default on; set twitchAdSolutions_preferLowQualityBackup=false to disable.
         scope.RecoverFromSilentMute = true;// On hard reload, if the element is already muted but vaft has successfully unmuted at any point earlier this session, treat it as a silent Twitch re-mute and recover via the backstop. Default on; set twitchAdSolutions_recoverFromSilentMute=false to disable (useful for users who deliberately mute mid-session).
         scope.DisablePostBreakWedge = false;// Post-break video-wedge recovery (mirrors GosuDRM/TTV-AB _checkPostBreakWedge, v12.0.0). Detects "audio running, video frozen" after an ad break — playhead advancing while the decoder emits no new frames — via getVideoPlaybackQuality().totalVideoFrames, which the currentTime-based freeze checks can't see. Default on. Set twitchAdSolutions_disablePostBreakWedge=true to turn it OFF.
@@ -276,6 +278,38 @@
     const twitchWorkers = new Set();
     const hookedTwitchWorkers = new WeakSet();// MATTEO12SA: workers created through the hook, see checkUnhookedPlayerWorker
     const workerCrashReloads = [];// MATTEO12SA: times of the reloads after a worker crash, at most two per 5 minutes
+    const outsidePageWorkers = new WeakSet();// MATTEO12SA 40.0.24: workers allowed to feed the video themselves
+    // MATTEO12SA 40.0.24: after a click Twitch's page is busy for about 2 s, and the video already downloaded waits for it.
+    // Twitch's player can feed the video from its worker instead. Its own setting allows Chrome and refuses Edge, without
+    // saying why. Allow Edge too, in a copy of the message: the page keeps its configuration. Nothing changes if Twitch
+    // renames or removes the setting, if the browser cannot do it, or in a player embedded in another page.
+    function allowWorkerVideo(message) {
+        try {
+            const index = message?.funcName === 'create' ? 1 : message?.funcName === 'updatePlayerConfiguration' ? 0 : -1;
+            const config = message?.args?.[index], mode = config?.features?.mseInWorkers;
+            if (!VideoOutsidePage || _isNested || mode?.enable !== true || mode.supportedBrowsers?.msEdgeChromium !== false ||
+                typeof MediaSourceHandle !== 'function' || MediaSource.canConstructInDedicatedWorker !== true) return;
+            const args = [...message.args];
+            args[index] = {...config, features:{...config.features, mseInWorkers:{...mode,
+                supportedBrowsers:{...mode.supportedBrowsers, msEdgeChromium:true}}}};
+            return {...message, args};
+        } catch {}
+    }
+    // After an error of such a player, the video goes through the page again for a day, in this tab and after a page load.
+    // A player reload is not enough: Twitch keeps the same player, which cannot leave this mode (checked on 22 Dec 2026).
+    // True when the choice is saved, so that a page reload cannot loop.
+    const VideoInPageKey = 'matteo12sa_videoInPageUntil';
+    function keepVideoInPage(worker) {
+        if (!VideoOutsidePage || !outsidePageWorkers.has(worker)) return false;
+        VideoOutsidePage = false;
+        let saved = false;
+        try {
+            localStorage.setItem(VideoInPageKey, String(Date.now() + 86400000));
+            saved = Number(localStorage.getItem(VideoInPageKey)) > Date.now();
+        } catch {}
+        vaftLog('Erreur du lecteur : retour au mode vidéo habituel demandé' + (saved ? ' pour 24 h' : ', choix non enregistré'), 'warn');
+        return saved;
+    }
     let cachedRootNode = null;// Cached #root DOM element (never changes in React SPAs)
     let cachedPlayerRootDiv = null;// Cached .video-player element
     // One-shot flags for overlay-hide logs. Twitch's React tree re-mounts SDA
@@ -673,6 +707,7 @@
                         workerCrashReloads.push(crashNow);
                         vaftLog('[AD DEBUG] IVS WASM worker crashed: ' + errorText + ' — triggering hard reload to recover');
                         vaftLog('Le lecteur vidéo a planté, rechargement automatique', 'warn');
+                        keepVideoInPage(this);// MATTEO12SA 40.0.24
                         try { doTwitchPlayerTask('early', {reason:'erreur du moteur vidéo'}); } catch (err) {
                             vaftLog('[AD DEBUG] Worker crash recovery failed: ' + err.message);
                         }
@@ -714,7 +749,14 @@
             // Prime the matching Auto player synchronously while the initial
             // estimate still matters. Forward every argument, including transfers.
             postMessage(message) {
-                if (hookedTwitchWorkers.has(this) && message?.funcName === 'load') primeLiveQuality(0, this);
+                if (hookedTwitchWorkers.has(this)) {
+                    if (message?.funcName === 'load') primeLiveQuality(0, this);
+                    const allowed = allowWorkerVideo(message);// MATTEO12SA 40.0.24
+                    if (allowed) {
+                        outsidePageWorkers.add(this);
+                        return super.postMessage(allowed, ...[...arguments].slice(1));
+                    }
+                }
                 return super.postMessage(...arguments);
             }
             terminate() {
@@ -1270,7 +1312,7 @@
                 VodAdsLogged.add(logKey);
                 const roll = { PREROLL: 'pré-roll', MIDROLL: 'mid-roll', POSTROLL: 'post-roll' }[served.roll];
                 if (native) vaftLog('VOD sans contenu après filtrage · lecture Twitch conservée pour éviter l’erreur 1000, une pub peut passer', 'warn');
-                else vaftLog('Pub de VOD retirée' + (roll ? ' (' + roll + ')' : ''), 'info');
+                else vaftLog('Pub de VOD retirée' + (roll ? ' (' + roll + ')' : ''), 'ok');
             }
             return native ? textStr : served.text;
         }
@@ -2643,7 +2685,7 @@
             lane.backupTried.delete(low.playerType);
             delete streamInfo.BackupSessionAdSince[playerType];
             streamInfo.ActiveBackupPlayerType = playerType;
-            vaftLog('Secours de meilleure qualité disponible (' + height(choice.resolution) + 'p, ' + playerType + ')', 'ok');
+            vaftLog('Flux de secours de meilleure qualité : ' + playerType + ' en ' + height(choice.resolution) + 'p', 'ok');
         } catch {
             vaftLog('[AD DEBUG] Higher-quality backup unavailable — keeping autoplay');
         } finally {
@@ -2947,7 +2989,7 @@
             }
         }
     }
-    function tableBreakStarted(streamInfo, textStr, now, nativeOpening = false) {
+    function tableBreakStarted(streamInfo, textStr, now, nativeOpening = false, opening = false) {
         streamInfo.NativeOpening = nativeOpening;
         streamInfo.BackupReads?.clear();
         streamInfo.IsShowingAd = true;
@@ -2970,7 +3012,9 @@
         streamInfo.TableBlankNumbers = 0;
         streamInfo.TableBackupTypesUsed = new Set();
         vaftLog('[AD DEBUG] Ad detected — type: ' + (streamInfo.IsMidroll ? 'midroll' : 'preroll') + ', channel: ' + streamInfo.ChannelName + ', live table (signifiers: ' + getMatchedAdSignifiers(textStr).join(', ') + ')');
-        vaftLog('Pub détectée sur ' + streamInfo.ChannelName + (streamInfo.IsMidroll ? ' (mid-roll)' : ' (pré-roll)'), 'info');
+        // MATTEO12SA 40.0.24: the type on every line of the break. An ad Twitch did not mark is a pre-roll only in the first list.
+        streamInfo.AdRoll = SimulatedAdsDepth ? 'simulée' : streamInfo.IsMidroll ? 'mid-roll' : opening || /"preroll"/i.test(textStr) ? 'pré-roll' : '';
+        vaftLog('Pub détectée sur ' + streamInfo.ChannelName + (streamInfo.AdRoll ? ' (' + streamInfo.AdRoll + ')' : ''), 'info');
     }
     function tableBreakEnded(streamInfo, now) {
         streamInfo.FirstMobile = null;
@@ -2998,7 +3042,11 @@
         streamInfo.BackupSessionAdSince = Object.create(null);
         vaftLog('[AD DEBUG] Live table: break over after ' + seconds + ' s; segments given from backups: ' + (streamInfo.TableBackupNumbers || 0) +
             ' (' + ([...(streamInfo.TableBackupTypesUsed || [])].join(', ') || 'none') + '), blank: ' + (streamInfo.TableBlankNumbers || 0));
-        vaftLog('Fin de la pub (durée de la coupure ' + seconds + ' s)', 'info');
+        // MATTEO12SA 40.0.24: the end of a break says what the player was given instead of the ad, never what was seen.
+        vaftLog('Fin de la pub (' + (streamInfo.AdRoll ? streamInfo.AdRoll + ', ' : '') + 'coupure de ' + seconds + ' s)' + (streamInfo.TableLoggedBlank ?
+            ' · pub bloquée, secours absent à un moment : l\'image a pu attendre' :
+            streamInfo.TableBackupNumbers ? ' · pub bloquée, flux de secours envoyé au lecteur' : ''),
+            streamInfo.TableLoggedBlank ? 'warn' : streamInfo.TableBackupNumbers ? 'ok' : 'info');
         if (streamInfo.IsUsingModifiedM3U8) {
             // The player was moved to AVC (no backup in its HEVC or AV1): only a reload brings its own quality back.
             streamInfo.IsUsingModifiedM3U8 = false;
@@ -3017,7 +3065,7 @@
     function tableLogBlank(streamInfo) {
         if (streamInfo.TableLoggedBlank) return;
         streamInfo.TableLoggedBlank = true;
-        vaftLog('Aucun flux de secours sans pub pour l\'instant : les segments de pub sont retirés', 'warn');
+        vaftLog('Aucun flux de secours sans pub pour l\'instant : la pub reste bloquée, l\'image peut attendre le direct', 'warn');
     }
     // An opening ad with no number in any stream: the page's playlist is given with its ad segments answered by a blank
     // video and the ad's markers dropped. The table's numbering goes on above it. Null when its MEDIA-SEQUENCE would go
@@ -3363,7 +3411,7 @@
             now - other.mainSeenAt < 6000 && !(confirmedReturn && other.returnNumber === lane.returnNumber));
         if (confirmedReturn && !otherInBreak) streamInfo.TableReturnedAt = lane.returnNumber;
         if (inBreak && !streamInfo.IsShowingAd) {
-            tableBreakStarted(streamInfo, textStr, now, openingTail);
+            tableBreakStarted(streamInfo, textStr, now, openingTail, lane.coldStart);
             if (lane.coldStart) postMessage({key:'OpeningVideoPending', channel:streamInfo.ChannelName, started:now});
         }
         else if (!inBreak && streamInfo.IsShowingAd && !otherInBreak) tableBreakEnded(streamInfo, now);
@@ -3462,8 +3510,9 @@
             if (inBreak && !streamInfo.TableLoggedBlocked && lane.backup) {
                 streamInfo.TableLoggedBlocked = true;
                 const low = lane.backup.playerType === 'autoplay' || lane.backup.playerType === 'page-360';
-                if (lane.backup.fastOpening) vaftLog('Direct disponible en ' + String(lane.backup.resolution).split('x')[1] + 'p (' + lane.backup.playerType + ')', 'ok');
-                else vaftLog(low ? 'Aucun flux propre en qualité source, passage en ' + String(lane.backup.resolution).split('x')[1] + 'p' : 'Pub bloquée, flux de secours : ' + lane.backup.playerType, low ? 'warn' : 'ok');
+                const height = Number(String(lane.backup.resolution).split('x')[1]);
+                vaftLog('Pub bloquée' + (streamInfo.AdRoll ? ' (' + streamInfo.AdRoll + ')' : '') + ', flux de secours : ' + lane.backup.playerType + (height ? ' en ' + height + 'p' : '') +
+                    (low && !lane.backup.fastOpening ? ', qualité réduite pour l\'instant' : ''), low && !lane.backup.fastOpening ? 'warn' : 'ok');
             }
         }
         if (out.used.newBlank > 0) {
@@ -3540,6 +3589,12 @@
             return serveLiveTable(url, textStr, realFetch, streamInfo, parsed);
         }
         tableObserve(url, parsed, streamInfo);
+        // MATTEO12SA 40.0.24: a start without an ad says so. One with a known ad goes through the table and never gets here.
+        // Only the first list with segments counts: one with a suspect segment says nothing, and neither do the next ones.
+        if (!streamInfo.CheckedOpening && parsed.segments) {
+            streamInfo.CheckedOpening = true;
+            if (!parsed.hasAdSegment && !parsed.ended && parsed.firstLive) vaftLog('Aucun pré-roll détecté sur ' + streamInfo.ChannelName, 'ok');
+        }
         // Keep the first requests for the player itself. A break can still request help immediately.
         streamInfo.firstMediaAt ??= Date.now();
         if (Date.now() - streamInfo.firstMediaAt >= 1800) keepBackupsReady(streamInfo, realFetch);
@@ -3785,7 +3840,7 @@
                 reason = video.error ? 'erreur vidéo ' + video.error.code : 'le lecteur manque de données vidéo';
             }
             vaftLog('Démarrage lent sur ' + path.slice(1) + ' · ' + (Date.now() - start) +
-                (timed ? ' ms après le clic' : ' ms après détection de la pub') +
+                (timed ? ' ms après le clic' : ' ms après détection du pré-roll') +
                 ' · ' + reason + (timed && pending ? ' · pré-roll détecté à ' + (pending.started - start) + ' ms' : ''), 'warn');
         }, Math.max(0, 3000 - (Date.now() - start)));
     }
@@ -3913,7 +3968,7 @@
         const timed = click && click.path === path.toLowerCase() && click.at <= data.started &&
             data.started - click.at < 20000;
         const start = timed ? click.at : data.started;
-        const origin = timed ? 'après le clic' : 'après détection de la pub';
+        const origin = timed ? 'après le clic' : 'après détection du pré-roll';
         const owner = getPlayerAndState()?.player;
         if (owner?.core?.worker !== worker) return;
         // A pre-roll can be announced before the banner. Only the worker that
@@ -4009,7 +4064,7 @@
                         (first.at - start) + ' ms ' + origin + ' (flux trouvé à ' + (data.selected - start) + ' ms)' +
                         (data.delayed ? ' · léger différé' : '') +
                         (timed && click.playAt ? ' · lecture demandée au lecteur à ' + (click.playAt - start) + ' ms' : '') +
-                        (Number.isInteger(data.ads) ? ' · segments Twitch ' + data.ads + ' pub, ' + data.native +
+                        (slow && Number.isInteger(data.ads) ? ' · segments Twitch ' + data.ads + ' pub, ' + data.native +
                             ' direct · secours fourni ' + data.backup : '') +
                         (slow && data.backup && data.height ? ' · secours initial ' + data.height + 'p ' + data.codec : '') +
                         (slow ? ' · du flux à l’image ' + (first.at - data.selected) + ' ms' : '') +
@@ -4085,21 +4140,23 @@
                 document.querySelector('[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"]')) return;
             // canplay can fire after just one short part. Leave Twitch free to
             // start on its own. Only a verified live pre-roll bypasses this floor.
+            // MATTEO12SA 40.0.24: a video fed outside the page has no currentSrc, only its handle (found by Astra).
+            const source = thin || recheck ? openingMediaSource(video) : null;
             if (recheck) {
                 const pending = click.refill?.get(video);
-                if (!pending || pending.src !== video.currentSrc || pending.worker !== core.worker) return;
+                if (!pending || pending.src !== source || pending.worker !== core.worker) return;
             }
             if (thin) {
-                if (!video.currentSrc || !core.worker) return;
+                if (!source || !core.worker) return;
                 click.refill ??= new WeakMap();
                 const old = click.refill.get(video);
-                if (old?.src === video.currentSrc && old.worker === core.worker) return;
-                const pending = {src:video.currentSrc, worker:core.worker};
+                if (old?.src === source && old.worker === core.worker) return;
+                const pending = {src:source, worker:core.worker};
                 click.refill.set(video, pending);
                 // One short burst between regular checks. Never wait here or take over native playback.
                 let left = 12;
                 const check = () => {
-                    if (click.refill?.get(video) !== pending || video.currentSrc !== pending.src) return;
+                    if (click.refill?.get(video) !== pending || openingMediaSource(video) !== pending.src) return;
                     if (startReadyLive(video, click, true) && --left > 0) setTimeout(check, 100);
                 };
                 setTimeout(check, 100);
@@ -4117,13 +4174,14 @@
     function recoverOpeningDecoder(video, click) {
         const state = playerBufferState, reload = click?.avcReload;
         if (!reload || reload !== state.reloadId || !click.liveSources || !video?.getVideoPlaybackQuality ||
-            !video.currentSrc || !video.videoWidth || video.currentTime > 0.45 ||
+            !video.videoWidth || video.currentTime > 0.45 ||
             Date.now() < click.at || Date.now() - click.at > 7000) return;
-        const src = video.currentSrc;
+        const src = openingMediaSource(video);
+        if (!src) return;
         const current = () => state.openingClick === click && state.reloadId === reload &&
             location.pathname.toLowerCase() === click.path && !(state.lastUserInputAt >= click.at) &&
             !state.userPausedByInput && !state.userPauseIntent && !isPageHidden() && video.isConnected &&
-            video.currentSrc === src && !video.paused && !video.seeking && !video.ended && !video.error &&
+            openingMediaSource(video) === src && !video.paused && !video.seeking && !video.ended && !video.error &&
             !video.dataset?.tasAdHidden && video.readyState >= 3;
         const owner = () => {
             try {
@@ -4254,14 +4312,18 @@
         try {
             const now = Date.now();
             const video = player?.getHTMLVideoElement?.();
-            const code = isLive ? findPlayerErrorCode() : null;
+            // MATTEO12SA 40.0.24: a video Twitch's player cannot decode (3000) or accept (4000) may come from feeding it outside
+            // the page, on a VOD too. The page is then reloaded once, with the video back in the page.
+            const error = findPlayerErrorCode();
+            const outside = VideoOutsidePage && outsidePageWorkers.has(player?.core?.worker) && (error === '3000' || error === '4000');
+            const code = isLive || outside ? error : null;
             const empty = isLive && !!video && video.isConnected && !video.ended && video.readyState === 0 && video.buffered.length === 0;
             const sinceReload = playerBufferState.lastReloadAt ? now - playerBufferState.lastReloadAt : Infinity;
             const afterOurReload = sinceReload <= 60000 && playerBufferState.lastReloadPath === location.pathname;
             // With the background-quality guard switched off, Twitch itself keeps a restarted player idle in a hidden tab.
             const idleByTwitch = isPageHidden() && !pageReportedVisible;
             // A video the user paused can also hold no data: it is left alone (the error screen is acted on either way).
-            const dead = (code && (afterOurReload || playerBufferState.inAdBreak)) || (empty && afterOurReload && !idleByTwitch && !playerBufferState.userPausedByInput);
+            const dead = (code && (afterOurReload || playerBufferState.inAdBreak || outside)) || (empty && afterOurReload && !idleByTwitch && !playerBufferState.userPausedByInput);
             if (!dead || document.pictureInPictureElement) {
                 deadPlayerState.since = 0;
                 return;
@@ -4270,6 +4332,10 @@
             const deadFor = now - deadPlayerState.since;
             if (code ? deadFor < 2000 : (deadFor < 8000 || sinceReload < 15000)) return;
             if (skipRepairOffline()) return;// MATTEO12SA 38.2.0: kept for when the network is back
+            if (outside && keepVideoInPage(player.core.worker)) {
+                location.reload();
+                return;
+            }
             const recoveries = deadPlayerState.recoveries;
             while (recoveries.length > 0 && now - recoveries[0] > 600000) recoveries.shift();
             if (recoveries.length > 0 && now - recoveries[recoveries.length - 1] < 15000) return;
@@ -4277,6 +4343,7 @@
             if (recoveries.length >= 2) {
                 if (now - deadPlayerState.gaveUpAt >= 600000) {
                     deadPlayerState.gaveUpAt = now;
+                    keepVideoInPage(player?.core?.worker);// MATTEO12SA 40.0.24: the F5 asked below starts without the mode
                     vaftLog('Le lecteur ne repart toujours pas (' + what + ') : recharge la page (F5)', 'warn');
                 }
                 return;
@@ -4284,7 +4351,7 @@
             recoveries.push(now);
             deadPlayerState.since = 0;
             vaftLog('[AD DEBUG] Dead player (' + what + ', readyState=' + (video ? video.readyState : '?') + ', last reload ' + (sinceReload / 1000).toFixed(1) + 's ago, ad break: ' + (playerBufferState.inAdBreak ? 'yes' : 'no') + ') — replacing it [' + recoveries.length + '/2 in 10 min]');
-            vaftLog('Le lecteur est bloqué (' + what + ') : nouveau rechargement', 'warn');
+            vaftLog('Le lecteur est bloqué (' + what + ') : rechargement automatique', 'warn');
             doTwitchPlayerTask('error-recovery');
         } catch (err) {
             vaftLog('[AD DEBUG] Dead-player check failed: ' + err.message);
@@ -5071,7 +5138,7 @@
                 if (start > from + 0.25 && video.buffered.end(i) > start + 0.3) {
                     video.currentTime = start + 0.05;
                     vaftLog('[AD DEBUG] Stuck at ' + from.toFixed(1) + 's after the break (readyState ' + video.readyState + '): moving ' + (start + 0.05 - from).toFixed(1) + 's ahead, into the live video downloaded past the hole');
-                    vaftLog('Image figée après la pub : saut de ' + (start + 0.05 - from).toFixed(1) + ' s dans la vidéo déjà chargée', 'info');
+                    vaftLog('Image figée : saut de ' + (start + 0.05 - from).toFixed(1).replace('.', ',') + ' s dans la vidéo déjà chargée', 'info');
                     return true;
                 }
             }
@@ -5249,11 +5316,11 @@
                     if (reloadKind === 'post-ad') reason = 'retard inconnu après la pub';
                     vaftLog('[AD DEBUG] Latency unknown (seekable unavailable) — proceeding with reload');
                 } else if (latencySec > 7) {
-                    if (reloadKind === 'post-ad') reason = 'retard de ' + latencySec.toFixed(1) + ' s après la pub';
+                    if (reloadKind === 'post-ad') reason = 'retard de ' + latencySec.toFixed(1).replace('.', ',') + ' s après la pub';
                     vaftLog('[AD DEBUG] Player playing but ' + latencySec.toFixed(1) + 's behind live — proceeding with reload to reset latency');
                 } else {
                     vaftLog('[AD DEBUG] Skipping reload — player healthy (readyState=' + video.readyState + ', playing, latency=' + latencySec.toFixed(1) + 's)');
-                    if (reloadKind === 'post-ad') vaftLog('Retour au direct sans rechargement (retard ' + latencySec.toFixed(1) + ' s)', 'info');// MATTEO12SA 38.3.0
+                    if (reloadKind === 'post-ad') vaftLog('Retour au direct sans rechargement (retard ' + latencySec.toFixed(1).replace('.', ',') + ' s)', 'info');// MATTEO12SA 38.3.0
                     return;
                 }
             }
@@ -5572,7 +5639,7 @@
                 if (managedSessions.get(worker) !== session) return unavailable;
                 if (!session.read && !early) {
                     session.read = true;
-                    vaftLog('Secours mobile via GM_xmlhttpRequest sur ' + mobile, 'info');
+                    vaftLog('Flux de secours mobile_feed : liste vidéo reçue pour ' + mobile, 'info');
                 }
                 return {id,status:200,body};
             }
@@ -5683,6 +5750,62 @@
             }
             return changed ? JSON.stringify(data) : text;
         };
+        // MATTEO12SA 40.0.23: Twitch stitches the opening ad into the session it gives for this token. Asked as 'embed' and
+        // without the device ID, the session came without one: 0 ad in 88 anonymous tries and 6 signed-in visits, against 34
+        // and 5 as 'popout' with it (22 Dec 2026). Idea from Purple AdBlock (arthurbolsoni, Apache-2.0), not its code.
+        // Any refusal sends the usual request. If that one works, the channel keeps it until the page is reloaded.
+        const refusedOpenings = new Set();
+        const withoutOpeningAd = text => {
+            if (!OpeningWithoutAd || ForceAccessTokenPlayerType !== 'popout' ||
+                typeof text !== 'string' || !text.includes('PlaybackAccessToken')) return null;
+            let data;
+            try { data = JSON.parse(text); } catch { return null; }
+            const operations = Array.isArray(data) ? data : [data];
+            // Only live tokens: the device ID also serves the other operations of a batch.
+            // '_Template' is the request written in the page itself: a channel opened by its address or reloaded uses that one.
+            if (!operations.length || !operations.every(op => /^PlaybackAccessToken(?:_Template)?$/.test(op?.operationName) &&
+                op.variables?.playerType && op.variables.playerType !== 'picture-by-picture' && op.variables.login &&
+                op.variables.isLive === true && op.variables.isVod !== true && !op.variables.vodID)) return null;
+            if (_isNested || !/^https:\/\/(?:www\.)?twitch\.tv$/.test(location.origin)) return null;
+            const channel = operations.map(op => op.variables.login).join();
+            if (refusedOpenings.has(channel)) return null;
+            for (const op of operations) op.variables.playerType = 'embed';
+            return {channel, count:operations.length, body:JSON.stringify(data)};
+        };
+        const askWithoutOpeningAd = async (self, url, init, opening, usual) => {
+            const signal = init?.signal ?? url.signal;
+            let timer;
+            const opens = async response => {
+                const answer = response.ok && await response.clone().json();
+                const tokens = Array.isArray(answer) ? answer : [answer];
+                return tokens.length === opening.count && tokens.every(one => {
+                    const token = one?.data?.streamPlaybackAccessToken;
+                    return token?.signature && token.value && !JSON.parse(token.value).authorization?.forbidden;
+                });
+            };
+            const ask = async () => {
+                const headers = new Headers(init?.headers ?? url.headers);
+                headers.delete('X-Device-Id');
+                headers.delete('Device-ID');
+                const response = await realFetch.call(self, url, { ...init, headers, body:opening.body });
+                return await opens(response) && response;
+            };
+            try {
+                const response = await Promise.race([ask(), new Promise(resolve => { timer = setTimeout(resolve, 2500); })]);
+                if (response) return response;
+            } catch (err) {
+                if (signal?.aborted) throw err;
+            } finally { clearTimeout(timer); }
+            const usualAnswer = await usual();
+            // A lost connection or a Twitch failure also fails the usual request: not a refusal, so the next try asks without
+            // the ad again. A copy is read, without making the player wait (Astra's review).
+            opens(usualAnswer).then(works => {
+                if (!works) return;
+                refusedOpenings.add(opening.channel);
+                vaftLog('Lancement sans pré-roll impossible sur ' + opening.channel + ' : demande habituelle envoyée, un pré-roll peut arriver', 'warn');
+            }, () => {});
+            return usualAnswer;
+        };
         window.fetch = maskAsNative(function(url, init) {
             const request = typeof Request === 'function' && url instanceof Request;
             const href = typeof url === 'string' ? url : request ? url.url : url instanceof URL ? url.href : '';
@@ -5718,13 +5841,18 @@
                 }
                 if (typeof init?.body === 'string') {
                     const body = rewriteToken(init.body);
-                    if (body !== init.body) return realFetch.call(this, url, { ...init, body });
+                    const usual = () => realFetch.call(this, url, { ...init, body });
+                    const opening = withoutOpeningAd(init.body);
+                    if (opening) return askWithoutOpeningAd(this, url, init, opening, usual);
+                    if (body !== init.body) return usual();
                 } else if (request && init?.body == null && url.body && !url.bodyUsed && (init?.method || url.method).toUpperCase() === 'POST') {
                     let copy;
                     try { copy = url.clone(); } catch { return realFetch.apply(this, arguments); }
                     return copy.text().then(text => {
                         const body = rewriteToken(text);
-                        return realFetch.call(this, url, body === text ? init : { ...init, body });
+                        const usual = () => realFetch.call(this, url, body === text ? init : { ...init, body });
+                        const opening = withoutOpeningAd(text);
+                        return opening ? askWithoutOpeningAd(this, url, init, opening, usual) : usual();
                     }, () => realFetch.call(this, url, init));
                 }
             }
@@ -5867,6 +5995,17 @@
             UntrackedReload = false;
             vaftLog('[AD DEBUG] Untracked-playlist reload disabled via localStorage');
         }
+        if (localStorage.getItem('matteo12sa_openingWithoutAd') === 'false') {// MATTEO12SA 40.0.23
+            OpeningWithoutAd = false;
+            vaftLog('[AD DEBUG] Opening without an ad disabled via localStorage — the page token is asked as ' + ForceAccessTokenPlayerType);
+        }
+        if (localStorage.getItem('matteo12sa_videoOutsidePage') === 'false') {// MATTEO12SA 40.0.24
+            VideoOutsidePage = false;
+            vaftLog('[AD DEBUG] Video outside the page disabled via localStorage — Twitch decides, as before');
+        } else if (Number(localStorage.getItem(VideoInPageKey)) > Date.now()) {
+            VideoOutsidePage = false;
+            vaftLog('[AD DEBUG] Video kept in the page after a player error, until ' + new Date(Number(localStorage.getItem(VideoInPageKey))).toLocaleString());
+        }
         if (localStorage.getItem('matteo12sa_stripVodAds') === 'false') {// MATTEO12SA 40.0.0
             StripVodAds = false;
             vaftLog('[AD DEBUG] Stitched VOD ads left in via localStorage — no live recovery on VOD');
@@ -5928,10 +6067,11 @@
     };
     window.simulateAds = (depth) => {
         if (depth === undefined || depth < 0) {
-            vaftLog('Ad depth parameter required (0 = no simulated ad, 1+ = use backup player for given depth)');
+            vaftLog('Il manque un nombre : simulateAds(1) imite une pub, simulateAds(0) arrête', 'warn');
             return;
         }
         postTwitchWorkerMessage('SimulateAds', depth);
+        vaftLog(depth > 0 ? 'Simulation de pub demandée, simulateAds(0) l\'arrête' : 'Arrêt de la simulation de pub demandé', 'info');
     };
 })(typeof unsafeWindow === 'undefined' ? window : unsafeWindow);
 
@@ -6342,7 +6482,8 @@
         const videos = [...document.getElementsByTagName('video')].map((v) => {
             const src = v.currentSrc || v.getAttribute('src') || '';
             let where = 'sans source';
-            if (src.startsWith('blob:')) where = 'flux du lecteur';
+            // MATTEO12SA 40.0.24: a video fed outside the page has no address, only its handle.
+            if (src.startsWith('blob:') || (typeof MediaSourceHandle === 'function' && v.srcObject instanceof MediaSourceHandle)) where = 'flux du lecteur';
             else if (src) { try { where = new URL(src, location.href).hostname; } catch { where = 'source illisible'; } }
             return where + (v.dataset.tasAdHidden ? ' (cachée par le script)' : '') + (v.paused ? ', en pause' : '');
         });

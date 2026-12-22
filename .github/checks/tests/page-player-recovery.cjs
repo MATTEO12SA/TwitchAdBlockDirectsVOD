@@ -78,7 +78,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         const fake = await openPlayer(browser);
         try {
             await adBreak(fake);
-            await fake.expectLine(/mid-roll/);
+            await fake.expectLine(/^Pub détectée sur \w+ \(mid-roll\)$/);
             await fake.expectLine(/flux de secours : mobile_feed/);
             fake.twitch.state.backupAds = true;
             await fake.expectLine(/Aucun flux de secours/, 10000);
@@ -188,6 +188,65 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 // the worker-error path alone, not on the page's stall watch.
                 await fake.throwInWorker();
                 await until(fake, 'the dead player is replaced', p => p.setSrc.length > 0, 9000);
+            } finally { await fake.close(); }
+        });
+
+        await t.test('40.0.24: the player\'s worker is allowed to feed the video on Edge, until it crashes or the option is off', async () => {
+            for (const off of [false, true]) {
+                const fake = await openPlayer(browser, { storage: { matteo12sa_workerErrorWatch: 'false', ...(off && { matteo12sa_videoOutsidePage: 'false' }) } });
+                try {
+                    await fake.page.waitForFunction(() => document.querySelector('video').__tasIntentHooked);
+                    const result = await fake.page.evaluate(async () => {
+                        const config = { features: { other: 1, mseInWorkers: { enable: true, supportedBrowsers: { chrome: true, msEdgeChromium: false } } } };
+                        const code = 'self.addEventListener("message", e => { if (e.data?.funcName) self.postMessage({ key: "fixture-echo", value: e.data, bytes: e.data.buffer?.byteLength }); });';
+                        const address = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+                        const core = document.getElementById('root').__reactContainer$fixture.child.stateNode.props.mediaPlayerInstance.core;
+                        const ask = async worker => {
+                            const buffer = new ArrayBuffer(8);
+                            const answer = new Promise(resolve => worker.addEventListener('message', e => { if (e.data?.key === 'fixture-echo') resolve(e.data); }));
+                            worker.postMessage({ id: 1, funcName: 'create', args: [{}, config], buffer }, [buffer]);
+                            const { value, bytes } = await answer;
+                            return [value.args[1].features.mseInWorkers.supportedBrowsers.msEdgeChromium, value.args[1].features.other, bytes, buffer.byteLength];
+                        };
+                        const worker = core.worker = new Worker(address), first = await ask(worker);
+                        worker.dispatchEvent(new ErrorEvent('error', { message: 'fixture' }));
+                        const second = await ask(new Worker(address));
+                        URL.revokeObjectURL(address);
+                        return { first, second, page: config.features.mseInWorkers.supportedBrowsers.msEdgeChromium, reloads: window.__player.setSrc.length };
+                    });
+                    assert.deepEqual(result, { first: [!off, 1, 8, 0], second: [false, 1, 8, 0], page: false, reloads: 1 });
+                    const back = fake.consoleLines.filter(line => line.includes('retour au mode vidéo habituel demandé pour 24 h'));
+                    assert.equal(back.length, off ? 0 : 1);
+                    assert.deepEqual(fake.pageErrors, []);
+                } finally { await fake.close(); }
+            }
+        });
+
+        await t.test('40.0.24: a video refused outside the page reloads the page once, then the video stays in the page', async () => {
+            const fake = await openPlayer(browser);
+            try {
+                const setup = message => fake.page.evaluate(message => {
+                    const core = document.getElementById('root').__reactContainer$fixture.child.stateNode.props.mediaPlayerInstance.core;
+                    core.worker.addEventListener('message', () => {});
+                    const post = Object.getPrototypeOf(Object.getPrototypeOf(core.worker)).postMessage, seen = [];
+                    const config = { features: { mseInWorkers: { enable: true, supportedBrowsers: { msEdgeChromium: false } } } };
+                    Object.getPrototypeOf(Object.getPrototypeOf(core.worker)).postMessage = function (m) { if (m?.funcName) seen.push(m.args[1].features.mseInWorkers.supportedBrowsers.msEdgeChromium); return post.apply(this, arguments); };
+                    core.worker.postMessage({ id: 1, funcName: 'create', args: [{}, config] });
+                    const gate = document.createElement('div');
+                    gate.setAttribute('data-a-target', 'player-overlay-content-gate');
+                    gate.textContent = message;
+                    document.querySelector('.video-player').appendChild(gate);
+                    return seen;
+                }, message);
+                const loaded = fake.page.waitForEvent('load', { timeout: 15000 });
+                assert.deepEqual(await setup('(Erreur 4000)'), [true]);
+                await loaded;
+                await fake.page.waitForFunction(() => window.__fixture?.worker && document.querySelector('video')?.__tasIntentHooked);
+                await fake.page.evaluate(() => { window.__same = true; });
+                assert.deepEqual(await setup('(Erreur 4000)'), [false]);
+                await fake.pause(5000);
+                assert.equal(await fake.page.evaluate(() => window.__same), true, 'no second page reload');
+                assert.deepEqual(fake.pageErrors, []);
             } finally { await fake.close(); }
         });
 

@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 
 const scriptPath = path.join(__dirname, '..', '..', 'vaft.user.js');
-const NODE_FILES = ['tests/release.test.cjs', 'tests/engine.test.cjs', 'tests/stability.test.cjs', 'tests/vod.test.cjs', 'tests/client-ads.test.cjs', 'tests/alarm.test.cjs'];
+const NODE_FILES = ['tests/release.test.cjs', 'tests/engine.test.cjs', 'tests/stability.test.cjs', 'tests/opening.test.cjs', 'tests/outside.test.cjs', 'tests/vod.test.cjs', 'tests/client-ads.test.cjs', 'tests/alarm.test.cjs'];
 // Each mutant stops at the first file that detects the fault unless --all-files was requested.
 const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/native-xhr.cjs', 'tests/held-break.cjs', 'tests/zero-360p.cjs',
     'tests/page-player-recovery.cjs', 'tests/page-player-mark.cjs', 'tests/page-player-end.cjs', 'tests/page-player-end-2.cjs', 'tests/page-player.cjs', 'tests/live-table.cjs'];
@@ -16,6 +16,32 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['ouverture-type','le direct est encore demandé avec le type qui reçoit la pub', [["for (const op of operations) op.variables.playerType = 'embed';",""]], ['tests/opening.test.cjs']],
+    ['ouverture-appareil','l’identifiant de l’appareil part avec la demande', [["headers.delete('X-Device-Id');",""]], ['tests/opening.test.cjs']],
+    ['ouverture-par-adresse','une chaîne ouverte par son adresse garde sa pub', [["/^PlaybackAccessToken(?:_Template)?$/","/^PlaybackAccessToken$/"]], ['tests/opening.test.cjs']],
+    ['ouverture-refus-transmis','le refus de Twitch arrive au lecteur', [["const answer = response.ok && await response.clone().json();","return response; const answer = null;"]], ['tests/opening.test.cjs']],
+    ['ouverture-jeton-interdit','un jeton interdit est donné au lecteur', [["&& !JSON.parse(token.value).authorization?.forbidden",""]], ['tests/opening.test.cjs']],
+    ['ouverture-refus-oublie','chaque ouverture attend un nouveau refus', [["refusedOpenings.add(opening.channel);",""]], ['tests/opening.test.cjs']],
+    ['ouverture-panne-retenue','une panne de Twitch est prise pour un refus', [["if (!works) return;",""]], ['tests/opening.test.cjs']],
+    ['ouverture-statut-seul','une erreur dans une réponse HTTP 200 est prise pour un refus', [["opens(usualAnswer).then(","Promise.resolve(usualAnswer.ok).then("]], ['tests/opening.test.cjs']],
+    ['ouverture-lecteur-attend','le lecteur attend l’analyse de la réponse habituelle', [["opens(usualAnswer).then(","await opens(usualAnswer).then("]], ['tests/opening.test.cjs']],
+    ['ouverture-attente','une demande sans réponse bloque le direct', [["setTimeout(resolve, 2500)","setTimeout(resolve, 25000)"]], ['tests/opening.test.cjs']],
+    ['ouverture-annulee','une demande annulée repart', [["if (signal?.aborted) throw err;",""]], ['tests/opening.test.cjs']],
+    ['ouverture-vod','une rediffusion perd sa session', [["op.variables.isLive === true && op.variables.isVod !== true && !op.variables.vodID)","true)"]], ['tests/opening.test.cjs']],
+    ['ouverture-lecteur-integre','le lecteur intégré change aussi de demande', [["if (_isNested || !/^https:\\/\\/(?:www\\.)?twitch\\.tv$/.test(location.origin)) return null;",""]], ['tests/opening.test.cjs']],
+    ['ouverture-lot-incomplet','une réponse manque dans un lot de chaînes', [["tokens.length === opening.count &&",""]], ['tests/opening.test.cjs']],
+    ['ouverture-corps-lu','la réponse déjà lue ne sert plus au lecteur', [["await response.clone().json()","await response.json()"]], ['tests/opening.test.cjs']],
+    ['hors-page-jamais','Edge garde la vidéo dans la page occupée', [["supportedBrowsers:{...mode.supportedBrowsers, msEdgeChromium:true}","supportedBrowsers:{...mode.supportedBrowsers}"]], ['tests/outside.test.cjs']],
+    ['hors-page-config','la configuration de la page est modifiée', [["const args = [...message.args];","mode.supportedBrowsers.msEdgeChromium = true; const args = [...message.args];"]], ['tests/outside.test.cjs']],
+    ['hors-page-integre','le lecteur intégré change aussi de mode', [["!VideoOutsidePage || _isNested || mode","!VideoOutsidePage || mode"]], ['tests/outside.test.cjs']],
+    ['hors-page-impossible','le mode est demandé à un navigateur qui ne sait pas le faire', [["typeof MediaSourceHandle !== 'function' || MediaSource.canConstructInDedicatedWorker !== true) return;","false) return;"]], ['tests/outside.test.cjs']],
+    ['hors-page-refus-twitch','le mode est forcé alors que Twitch l’a coupé partout', [["mode?.enable !== true || ",""]], ['tests/outside.test.cjs']],
+    ['hors-page-en-boucle','le lecteur en panne repart dans le même mode', [["        VideoOutsidePage = false;\n        let saved = false;","        let saved = false;"]], ['tests/outside.test.cjs']],
+    ['hors-page-erreur','une vidéo refusée hors de la page laisse l’écran d’erreur', [["playerBufferState.inAdBreak || outside))","playerBufferState.inAdBreak))"]], ['tests/engine.test.cjs']],
+    ['hors-page-reseau','une panne de réseau recharge le lecteur', [[" && (error === '3000' || error === '4000')",""]], ['tests/engine.test.cjs']],
+    ['hors-page-meme-lecteur','le lecteur en panne est relancé sans recharger la page', [["                location.reload();\n                return;\n            }\n            const recoveries","            }\n            const recoveries"]], ['tests/engine.test.cjs']],
+    ['hors-page-f5','un F5 après l’abandon refait la même panne', [["                    keepVideoInPage(player?.core?.worker);",""]], ['tests/engine.test.cjs']],
+    ['hors-page-boucle-page','la page se recharge sans fin', [["        return saved;","        return true;"]], ['tests/outside.test.cjs']],
     ['page-avc-hd-absente','la piste HD de la page reste ignorée après un tour vide', [['tablePickVariant(master, {...source, Codecs:\'avc1\'}, 360)?.url','false']], ['tests/stability.test.cjs']],
     ['page-avc-hd-perimee','la réponse HD tardive relance une autre visite', [['waiting() && matches() && switchOnPageVideo(r.body)','waiting() && switchOnPageVideo(r.body)']], ['tests/stability.test.cjs']],
     ['archive-refusee','une liste interdite est redemandée', [["!['access','http','gap'].includes(error?.message)","error?.message !== 'gap'"]], ['tests/stability.test.cjs']],
@@ -47,7 +73,7 @@ const MUTANTS = [
     ['horloge-coupure','une coupure est incluse dans le calcul des durées', [['part.cut || lane.cuts.has(n) || part.tag', 'part.tag']], ['tests/stability.test.cjs']],
     ['clic-reserve-courte','le direct ordinaire joue avec un seul fragment', [['available < 0.9','available < 0.1']]],
     ['clic-secours-retarde','le pré-roll attend même après sélection du secours', [['!click.liveSources && available','available']]],
-    ['clic-reprise-source','le contrôle différé vise un autre flux', [['pending.src !== video.currentSrc','false']]],
+    ['clic-reprise-source','le contrôle différé vise un autre flux', [['pending.src !== source','false']]],
     ['clic-alerte-images','la console signale un gel malgré une horloge en progression', [['allowGrace && previous','false && previous']]],
     ['alarme-retard','une réponse de la chaîne précédente entre dans le diagnostic', [['entry.startTime < visitStart','false']]],
     ['alarme-visite','un changement de chaîne hérite du délai de la précédente', [['w.since = 0; w.lastAt = -Infinity;','w.since = 0;']]],
@@ -79,7 +105,7 @@ const MUTANTS = [
     ['clic-gel', 'des rappels réguliers masquent un arrêt de la vidéo', [['at - previous.progress > 350', 'false']], ['tests/stability.test.cjs']],
     ['avc-compteur', 'la lecture normale est interrompue au changement de format', [['count !== total || pos - time < 0.25', 'pos - time < 0.25']], ['tests/stability.test.cjs']],
     ['avc-reprise', 'le décodeur ne reprend pas au premier gel', [['video.currentTime = pos;', 'void pos;']], ['tests/stability.test.cjs']],
-    ['avc-meme-video', 'une ancienne reprise touche la nouvelle source', [['video.currentSrc === src && !video.paused', '!video.paused']], ['tests/stability.test.cjs']],
+    ['avc-meme-video', 'une ancienne reprise touche la nouvelle source', [['openingMediaSource(video) === src && !video.paused', '!video.paused']], ['tests/stability.test.cjs']],
     ['avc-gel-tardif', 'le gel après les premières images échappe à la reprise', [['sample(null, 0, 3)', 'sample(null, 0, 1)']], ['tests/stability.test.cjs']],
     ['avc-age', 'un temporisateur en retard interrompt un direct plus tard', [['age < 0 || age > 1500', 'age < 0 || age > 1900']], ['tests/stability.test.cjs']],
     ['avc-720', 'le 1080p disponible après la première liste 720p est ignoré', [['from === 360 || from === 720', 'from === 360']], ['tests/stability.test.cjs']],
@@ -134,6 +160,16 @@ const MUTANTS = [
     ['image-figee-onglet-cache', 'l\'image figée est « réparée » aussi dans un onglet caché', [['const wedgeTabHidden = isPageHidden() && !document.pictureInPictureElement;', 'const wedgeTabHidden = false;']]],
     ['donnees-jamais-vues', 'le lecteur bloqué n\'est plus secouru (hasHadData jamais vrai)', [['                        playerBufferState.hasHadData = true;', '                        playerBufferState.hasHadData = false;']]],
     ['derive-sur-vod', 'la correction de retard s\'applique aussi aux VOD', [['if (stillCurrent() && playerVideo && !playerVideo.paused && !isKnownNotLive && playerVideo.buffered.length > 0', 'if (stillCurrent() && playerVideo && playerVideo.buffered.length > 0']]],
+    ['console-lancement-repete', 'la ligne du lancement sans pub revient à chaque liste', [['if (!streamInfo.CheckedOpening && parsed.segments) {', 'if (parsed.segments) {']]],
+    ['console-type-invente', 'une pub sans type arrivée en plein direct est appelée pré-roll', [["opening || /\"preroll\"/i.test(textStr) ? 'pré-roll' : ''", "'pré-roll'"]], ['tests/stability.test.cjs']],
+    ['console-type-ouverture', 'une pub sans type au lancement n\'est plus appelée pré-roll', [['now, openingTail, lane.coldStart);', 'now, openingTail);']], ['tests/stability.test.cjs']],
+    ['console-type-simule', 'une pub simulée passe pour une vraie pub', [["SimulatedAdsDepth ? 'simulée' : streamInfo.IsMidroll", 'streamInfo.IsMidroll']], ['tests/stability.test.cjs']],
+    ['console-lancement-suspect', 'un segment inconnu au lancement donne quand même « aucune pub »', [['if (!parsed.hasAdSegment && !parsed.ended && parsed.firstLive) vaftLog(', 'if (parsed.firstLive || parsed.hasAdSegment) vaftLog(']]],
+    ['console-24h-promis', 'les 24 heures sont annoncées sans être enregistrées', [["(saved ? ' pour 24 h' : ', choix non enregistré')", "' pour 24 h'"]], ['tests/outside.test.cjs']],
+    ['hors-page-reserve', 'la courte réserve n’est plus revérifiée quand la vidéo passe hors de la page', [['const source = thin || recheck ? openingMediaSource(video) : null;', 'const source = video.currentSrc;']]],
+    ['hors-page-decodeur', 'un décodeur figé n’est plus repris quand la vidéo passe hors de la page', [['        const src = openingMediaSource(video);\n        if (!src) return;', '        const src = video.currentSrc;\n        if (!src) return;']]],
+    ['hors-page-rapport', 'le rapport dit « sans source » pour la vidéo du lecteur', [['v.srcObject instanceof MediaSourceHandle', 'false']], ['tests/alarm.test.cjs']],
+    ['console-attente-tue', 'la fin de pub cache que l\'image a attendu', [[' s)\' + (streamInfo.TableLoggedBlank ?', ' s)\' + (false ?']]],
     ['bandeau-vide', 'le bandeau « Pub bloquée » n\'a plus de texte', [["adBlockDiv.P.textContent = show ? 'Pub bloquée' : '';", "adBlockDiv.P.textContent = '';"]]],
     // 38.2.0, phase 2: one per behaviour, each anchored on the line that brings it.
     ['secours-sans-delai', 'une requête de secours qui ne répond pas bloque le lecteur (plus de délai de 8 s)', [['const timer = setTimeout(() => controller.abort(), ms);', 'const timer = 0;']]],
@@ -167,7 +203,7 @@ const MUTANTS = [
     ['saut-trou-en-boucle', 'le contrôle refait 3 s après le saut saute encore au lieu de recharger', [['if (reloadKind === \'post-ad\' && !afterHoleJump && jumpPastHole(player)) {', 'if (reloadKind === \'post-ad\' && jumpPastHole(player)) {']]],
     ['avance-apres-image-vide', 'après une pub à image vide, la page avance quand même dans la vidéo (le lecteur de Twitch repart du début de l\'après-pub, 9 s de retard)', [['if (reloadKind === \'post-ad\' && latencyKnown && keepPlace) {', 'if (false) {']]],
     ["avance-message-perdu", "la page ne lit pas la consigne de ne pas avancer", [["keepPlace:e.data.keepPlace === true", "keepPlace:false"]]],
-    ["qualite-annoncee-fausse", "la console annonce 360p quand le flux de secours donne une autre qualité", [["passage en ' + String(lane.backup.resolution).split('x')[1] + 'p'", "passage en 360p'"]]],
+    ["qualite-annoncee-fausse", "la console annonce 360p quand le flux de secours donne une autre qualité", [["(height ? ' en ' + height + 'p' : '')", "' en 360p'"]]],
     // 38.5.0, "zero 360p" (zero-360p.cjs).
     ['secours-avec-identite', 'les jetons de secours sont demandés avec l\'identité de la page (comme la 38.4.0)', [['if (!BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0)', 'if (true || Date.now() - (AnonymousRefusedAt[playerType] || 0)']]],
     ['secours-compte-envoye', 'le compte de la page part avec les jetons demandés comme un spectateur à part', [["'X-Device-Id': BackupDeviceID,", "'X-Device-Id': BackupDeviceID,\n            'Authorization': AuthorizationHeader,"]]],
@@ -346,6 +382,8 @@ const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
     stability: [
         '360p-devant','annonce-direct-refusee','avance-minuscule','avance-sans-reserve',
+        'console-lancement-repete','console-lancement-suspect','console-attente-tue',
+        'console-type-invente','console-type-ouverture','console-type-simule','hors-page-reserve','hors-page-decodeur',
         'bandeau-vide','fin-de-pub-jamais','mobile-feed-retire','pip-a-coup-inutile',
         'pub-annoncee-gardee','retour-direct-jamais','saut-trou-jamais','secours-froids',
         'secours-sans-delai','segments-pub-passent','sessions-jetees','table-annonces-pub-prises',
@@ -394,10 +432,16 @@ const groups = {
         'flux-non-suivi-ignore','hors-connexion-abandon','incrustation-passe','indice-alarme-muet',
         'lecteur-mort-en-boucle','lecteur-mort-ignore','molette-coupe','onglet-cache-avoue',
         'son-geste-ignore','timestamp-cite','secours-jamais-pris','incrustation-prise-pour-coupure',
-        'vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero','vod-titre'],
+        'vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero','vod-titre',
+        'hors-page-erreur','hors-page-reseau','hors-page-meme-lecteur','hors-page-f5'],
+    opening: ['ouverture-type','ouverture-appareil','ouverture-par-adresse','ouverture-refus-transmis',
+        'ouverture-jeton-interdit','ouverture-refus-oublie','ouverture-attente','ouverture-annulee',
+        'ouverture-panne-retenue','ouverture-statut-seul','ouverture-lecteur-attend',
+        'ouverture-vod','ouverture-lecteur-integre','ouverture-lot-incomplet','ouverture-corps-lu'],
+    outside: ['hors-page-jamais','hors-page-config','hors-page-integre','hors-page-impossible','hors-page-refus-twitch','hors-page-en-boucle','hors-page-boucle-page','console-24h-promis'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large','vod-contexte'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
-    alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette','alarme-retard','alarme-visite']
+    alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette','alarme-retard','alarme-visite','hors-page-rapport']
 };
 const targets = Object.entries(groups).flatMap(([name, ids]) => ids.map(id => [id, 'tests/' + name + '.test.cjs']));
 const target = new Map(targets);

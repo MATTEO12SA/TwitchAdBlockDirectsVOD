@@ -14,7 +14,7 @@ const metadata = name => source.match(new RegExp('^// @' + name + '\\s+(.+)$', '
 test('release metadata keeps the existing installation and main update URLs', () => {
     assert.equal(metadata('name'), 'TwitchAD VAFT MATTEO12SA');
     assert.equal(metadata('namespace'), 'https://github.com/MATTEO12SA/twitch-vaft-violentmonkey');
-    assert.equal(metadata('version'), '40.0.21');
+    assert.equal(metadata('version'), '40.0.24');
     // The version printed in the console must follow the published one.
     assert.equal(source.match(/const MATTEO12SA_VERSION = '([^']+)';/)?.[1], metadata('version'));
     // 38.0.9: the same version, for the missed-ad alarm, comes from the engine.

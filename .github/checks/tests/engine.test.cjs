@@ -280,10 +280,19 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Check for late freezes through 1.5 s. Overlap a higher AVC list only for the same unused 360p or 720p mobile answer.
 //      Uncover a stale offline poster only above the confirmed playing live. Track worker-backed media by handle.
 //      Recover once if IVS ends the first segment on underflow and pauses despite the same source refilling.
+//  55. 40.0.23: ask the page's own live token as 'embed' without the device ID, so that Twitch opens the stream without
+//      an ad (idea of Purple AdBlock, Apache-2.0, not its code). Cover the request written in the page itself.
+//      Any refusal, or no answer within 2.5 s, sends the usual request. VOD, embeds and mixed batches are unchanged.
+//  56. 40.0.24: let Twitch's player feed the video from its worker on Edge as it does on Chrome, by changing one key in a
+//      copy of its configuration. A worker crash or a player error brings the video back to the page for a day. On an
+//      error 3000 or 4000 the page is reloaded once, because Twitch keeps the same player on a player reload.
+//      Such a video has no currentSrc: the two opening helpers and the missed-ad report know it by its handle.
+//  57. 40.0.24: console lines that name the ad: pre-roll, mid-roll, simulated, or no type when Twitch gives none. A start without a known ad and what the player was given in each
+//      break are written, and nothing that was not measured. The counts of segments stay in the lines of a slow start.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'd2a1bd75e3a89de1e3a52e42b06d2109c127faaadfa4aff37e8983a6b04d9cad');
+        'e77cd4f3f50befc17fd96d01150d461010fa2f100fd7865b455eee5979d81606');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -515,9 +524,10 @@ test('background quality: Twitch sees a visible page, the engine sees the real s
 test('dead player: error screen or empty video after our reload gets an error-recovery reload, with limits', () => {
     const block = legacySource.match(/\n    const PlayerErrorCodePattern = [\s\S]*?\n    \/\/ MATTEO12SA: late-start recovery/)?.[0];
     assert.ok(block, 'dead-player block not found');
-    const make = () => {
+    const make = ({ outside = false, saved = true } = {}) => {
         const clock = { now: 1000000 };
         const events = [];
+        const worker = {};
         const page = { gateText: null, path: '/somechannel', hidden: false, reported: true };
         const playerBufferState = { lastReloadAt: 0, lastReloadPath: null, inAdBreak: false };
         const context = vm.createContext({
@@ -526,8 +536,11 @@ test('dead player: error screen or empty video after our reload gets an error-re
                 pictureInPictureElement: null,
                 querySelector: sel => (sel === '[data-a-target="player-overlay-content-gate"]' && page.gateText !== null ? { textContent: page.gateText } : null)
             },
-            location: { get pathname() { return page.path; } },
+            location: { get pathname() { return page.path; }, reload: () => events.push('page reload') },
             playerBufferState,
+            VideoOutsidePage: true,
+            outsidePageWorkers: new WeakSet(outside ? [worker] : []),
+            keepVideoInPage: w => { if (outside && w === worker) events.push('video in the page'); return outside && saved; },
             skipRepairOffline: () => false,// 38.2.0: online here; offline is in page-player.cjs (A4)
             isPageHidden: () => page.hidden,
             get pageReportedVisible() { return page.reported; },
@@ -536,7 +549,7 @@ test('dead player: error screen or empty video after our reload gets an error-re
         });
         vm.runInContext(block.replace(/\n    \/\/ MATTEO12SA: late-start recovery$/, ''), context);
         const video = { isConnected: true, ended: false, readyState: 4, buffered: { length: 1 } };
-        const check = (isLive = true) => context.checkDeadPlayer({ getHTMLVideoElement: () => video }, isLive);
+        const check = (isLive = true) => context.checkDeadPlayer({ getHTMLVideoElement: () => video, core: { worker } }, isLive);
         const ourReload = () => { playerBufferState.lastReloadAt = clock.now; playerBufferState.lastReloadPath = page.path; };
         const reloads = () => events.filter(e => e.startsWith('reload '));
         return { clock, events, page, playerBufferState, video, check, ourReload, reloads };
@@ -565,6 +578,15 @@ test('dead player: error screen or empty video after our reload gets an error-re
     const inBreak = make(); inBreak.playerBufferState.inAdBreak = true; inBreak.page.gateText = '(Error #4000)';
     inBreak.check(); inBreak.clock.now += 2100; inBreak.check();
     assert.equal(inBreak.reloads().length, 1);
+    // 40.0.24: outside the page, a video the player cannot decode or accept is ours too, live or VOD. The mode ends, then the
+    // page is reloaded: Twitch keeps the same player otherwise. Without storage it would loop: the usual reload only.
+    for (const [text, isLive, saved, expected] of [['(Error #3000)', true, true, ['video in the page', 'page reload']],
+        ['(Error #4000)', false, true, ['video in the page', 'page reload']], ['(Error #4000)', true, false, ['video in the page', 'reload error-recovery']],
+        ['(Erreur 2000)', true, true, []], ['(Error #5000)', true, true, []], ['(Erreur 2000)', false, true, []]]) {
+        const t = make({ outside: true, saved }); t.page.gateText = text;
+        t.check(isLive); t.clock.now += 2100; t.check(isLive);
+        assert.deepEqual(t.events.filter(e => !e.startsWith('warn')), expected, text);
+    }
 
     // Empty video after our reload: only once it has been empty 8 s and the reload is 15 s old.
     const empty = make(); empty.ourReload(); empty.video.readyState = 0; empty.video.buffered = { length: 0 };
@@ -590,6 +612,11 @@ test('dead player: error screen or empty video after our reload gets an error-re
     stuck.ourReload(); tick(60);
     assert.equal(stuck.reloads().length, 2);
     assert.equal(stuck.events.filter(e => /recharge la page \(F5\)/.test(e)).length, 1);
+    // 40.0.24: a player that never comes back leaves the mode before the viewer is asked to reload the page.
+    const silent = make({ outside: true }); silent.page.gateText = '(Erreur 2000)';
+    for (let s = 0; s < 60; s++) { silent.clock.now += 1000; silent.ourReload(); silent.check(); }
+    assert.equal(silent.events.filter(e => e === 'video in the page').length, 1);
+    assert.match(silent.events.at(-1), /recharge la page \(F5\)/);
     stuck.clock.now += 10 * 60 * 1000; tick(5);
     assert.equal(stuck.reloads().length, 3);
 });

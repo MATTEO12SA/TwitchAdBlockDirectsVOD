@@ -45,7 +45,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             assert.ok(twitch.state.gql.length > 0, 'a backup access token was asked through the page');
             assert.ok((await fake.messages()).some(m => m.key === 'UpdateAdBlockBanner' && m.hasAds === true));
             await fake.expectLine(/^Pub détectée sur fixture_channel/);
-            await fake.expectLine(/^Pub bloquée, flux de secours : /);
+            await fake.expectLine(/^Pub bloquée(?: \((?:pré|mid)-roll\))?, flux de secours : /);
             // The player keeps polling during the break (every 2 s on Twitch; quicker here).
             for (let i = 0; i < 3; i++) {
                 await fake.pause(300);
@@ -58,7 +58,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             const from = await fake.pollUntilBreakEnds();
             assert.notEqual(from, null, 'a player reload is asked at break end');
             assert.ok((await fake.messages(from)).some(m => m.key === 'UpdateAdBlockBanner' && m.hasAds === false), 'banner switched off');
-            await fake.expectLine(/^Fin de la pub \(durée de la coupure \d+(?:\.\d)? s\)$/);
+            await fake.expectLine(/^Fin de la pub \((?:(?:pré|mid)-roll, )?coupure de \d+ s\) · pub bloquée, flux de secours envoyé au lecteur$/);
         });
 
         // 40.0.0: the 38.1.0 renumbering of a backup by date or by its own numbers belonged to the 38.5.0 engine. The

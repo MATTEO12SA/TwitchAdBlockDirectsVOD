@@ -19,7 +19,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 assert.deepEqual(r.kinds, ['post-ad']);
                 assert.deepEqual(r.player.setSrc, [], 'no reload');
                 assert.deepEqual(r.seeks, [], 'no move in the video: it is close enough to live');
-                assert.ok(logged(r, /^Retour au direct sans rechargement \(retard 2\.5 s\)$/), r.lines.join('\n'));
+                assert.ok(logged(r, /^Retour au direct sans rechargement \(retard 2,5 s\)$/), r.lines.join('\n'));
                 assert.equal(r.player.banner?.shown ?? false, false, 'the banner is gone');
                 assert.equal(r.player.paused, false);
                 assert.deepEqual(fake.pageErrors, []);
@@ -49,7 +49,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                     assert.deepEqual(r.player.setSrc, [], 'no reload');
                     assert.equal(r.seeks.length, 1, 'one move: ' + JSON.stringify(r.seeks));
                     assert.ok(r.lines.includes(`Moving ${step.toFixed(1)}s ahead in the downloaded video (${latency.toFixed(1)}s → ${after}s behind live)`), r.lines.join('\n'));
-                    assert.ok(r.lines.includes(`Retour au direct sans rechargement (retard ${after} s)`), r.lines.join('\n'));
+                    assert.ok(r.lines.includes(`Retour au direct sans rechargement (retard ${after.replace('.', ',')} s)`), r.lines.join('\n'));
                     assert.equal(r.player.paused, false);
                     assert.deepEqual(fake.pageErrors, []);
                 } finally { await fake.close(); }

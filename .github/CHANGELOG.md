@@ -1,5 +1,47 @@
 # Journal des versions
 
+## 40.0.24 — 22 décembre 2026
+
+### Départ plus rapide sur Edge
+
+Juste après un clic, la page de Twitch est occupée pendant environ deux secondes. La vidéo déjà téléchargée attend alors son tour. Le lecteur de Twitch sait recevoir la vidéo sans passer par la page. Twitch active ce mode sur Chrome et le refuse sur Edge, sans donner de raison. Le script l’autorise aussi sur Edge.
+
+Lors d’un essai connecté sur six chaînes, avec les deux changements de cette version, la lecture continue a commencé 1,3 seconde plus tôt en médiane qu’avec la demande de la 40.0.21. Aucun arrêt n’a été observé. Chaque visite a duré 11 secondes.
+
+Le gain varie selon la chaîne et le PC. Mesuré seul, avec un compte, sur huit chaînes sans pub, ce mode a fait partir la vidéo plus tôt à chaque fois, de 0,6 seconde en médiane. L’écart allait de presque rien à 1,6 seconde. Dans un navigateur ralenti et sans compte, la 40.0.24 est partie plus tôt que la 40.0.21 dans 15 comparaisons sur 20.
+
+La vidéo est aussi plus proche du direct et garde moins d’avance, une à deux secondes dans cet essai. Une connexion instable peut donc se remarquer plus vite. Pour laisser Twitch décider, mettre `matteo12sa_videoOutsidePage` à `false`, puis recharger la page.
+
+Si le lecteur refuse la vidéo (erreur 3000 ou 4000), le script recharge la page une fois et revient au mode habituel pendant 24 heures. Il y revient aussi quand le lecteur plante. Pour réessayer plus tôt, supprimer `matteo12sa_videoInPageUntil` du stockage local. Rien ne change sur les autres navigateurs ni dans les lecteurs intégrés à d’autres sites.
+
+Dans ce mode, la vidéo n’a pas d’adresse dans la page. Les aides au départ et le rapport de pub manquée la reconnaissent autrement.
+
+### Lancement sans pub
+
+Quand on ouvre un direct, le script le demande à Twitch comme un lecteur intégré et sans l’identifiant de l’appareil. La connexion au compte est conservée. Lors de trois essais connectés, Twitch n’a ajouté aucune pub au lancement sur 18 visites. Avec la demande précédente, il y en avait 8 sur 18. Ces essais sont courts et Twitch peut changer de comportement à tout moment.
+
+La demande change aussi quand une chaîne s’ouvre par son adresse, dans un nouvel onglet ou après un rechargement de la page. Le script ne modifiait pas ce cas auparavant.
+
+Si Twitch refuse, répond mal ou ne répond pas en 2,5 secondes, le script envoie la demande habituelle. Il la garde pour cette chaîne jusqu’au rechargement de la page, sauf si la connexion ou Twitch est en panne. Le filtrage et les flux de secours restent en place si une pub apparaît.
+
+Les pubs en cours de direct, les rediffusions, le mini-lecteur et les lecteurs intégrés à d’autres sites ne changent pas. Pour revenir à la demande habituelle, mettre `matteo12sa_openingWithoutAd` à `false`, puis recharger Twitch.
+
+L’idée vient de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0). Son code n’a pas été copié.
+
+### Console plus claire
+
+- Un direct ouvert sans pub l’indique : `Aucun pré-roll détecté sur …`. Avant, rien ne s’affichait.
+- La fin d’une pub donne le résultat. Soit un flux de secours a été envoyé au lecteur, soit l’image a pu attendre parce qu’il en manquait un.
+- Le type de pub, pré-roll ou mid-roll, est écrit sur les trois lignes d’une coupure : détectée, bloquée, fin. Une pub sans type arrivée en plein direct n’est plus appelée pré-roll. Une pub imitée par `simulateAds` est signalée comme telle.
+- La ligne `Pub bloquée` précise la qualité du flux de secours.
+- « Image figée » n’accuse plus une pub quand le lecteur se bloque pour une autre raison.
+- `simulateAds` répond dans la console. Avant, la commande ne disait rien.
+- Le nombre de segments n’apparaît plus que lors d’un démarrage lent.
+
+Le blocage lui-même ne change pas.
+
+Cette version part de la 40.0.21. Les versions 40.0.22 et 40.0.23 n’ont pas été publiées.
+
 ## 40.0.21 — 19 décembre 2026
 
 Après une publicité au lancement, l’affiche « hors ligne » de la chaîne pouvait rester devant le direct déjà en lecture. Le script rend cette affiche transparente sans recharger le lecteur. Si Twitch arrête la vidéo après les premières secondes faute de données, le script peut aussi demander une reprise à leur retour. Une pause volontaire reste prioritaire.

@@ -30,7 +30,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 assert.deepEqual(r.seeks, [], r.detail);
                 assert.deepEqual(r.kinds, ['post-ad'], r.detail);
                 assert.deepEqual(r.player.setSrc, [], r.detail);
-                assert.ok(logged(r, /^Retour au direct sans rechargement \(retard 5\.0 s\)$/), r.detail);
+                assert.ok(logged(r, /^Retour au direct sans rechargement \(retard 5,0 s\)$/), r.detail);
             } finally { await fake.close(); }
         });
 
@@ -56,7 +56,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 // At Twitch's pace the check 3 s after the release comes about 1 s before the end of the break, whose own check
                 // would move past the hole too, at once.
                 assert.ok(r.endMessageAt - r.seekTimes[0] >= 300, 'the move came ' + (r.endMessageAt - r.seekTimes[0]) + ' ms before the end of the break\n' + r.detail);
-                assert.ok(logged(r, /^Image figée après la pub : saut de [\d.]+ s dans la vidéo déjà chargée$/), r.detail);
+                assert.ok(logged(r, /^Image figée : saut de \d+,\d s dans la vidéo déjà chargée$/), r.detail);
                 assert.deepEqual(r.kinds, ['post-ad'], r.detail);
                 assert.deepEqual(r.player.setSrc, [], r.detail);
             } finally { await fake.close(); }
