@@ -294,10 +294,15 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      ready in the player's format, waited for one second at most, and only before a change of codec.
 //      For an HEVC or AV1 player it passes a session still being opened, once ready in the same format (found by Astra).
 //      Idea of Purple AdBlock, Apache-2.0, not its code.
+//  59. 40.0.25: in a mid-roll where every backup carries an ad, carry on with Twitch's public recording of the same live,
+//      asked without the login. The player first goes back about 10 s in the video it holds, because the recording is
+//      late. Its numbers are above any already given, its last segment is declared 2 s long so that the player asks
+//      again in time. A clean backup or the page's live takes over at the live edge. No recording: blank video as before.
+//      Idea of Purple AdBlock, Apache-2.0, not its code.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '0872e35e8ea29d6c1f8cdec68cd83d8929cac49137bcdc04f4316437b5bbb169');
+        '854d451f746ea8658a1e07c17b8edacfaae8473cc77a0271f24d87e1fc3e63e7');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

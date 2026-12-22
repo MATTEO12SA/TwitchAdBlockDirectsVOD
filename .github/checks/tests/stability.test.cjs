@@ -5726,15 +5726,35 @@ test('one public archive serves current video and hands the next number to the l
 });
 
 test('after the archive, follow a new buffered live range once and respect player changes or manual input',()=>{
-    for(const change of ['play','pause','input','new','stale','worker','route','hidden','short','hole','thin']){
+    for(const change of ['play','pause','input','new','stale','worker','route','hidden','hidden-midroll','full','full-native','full-rewind','short','hole','thin']){
         const {scope}=engine();
-        let timer, end=12;
-        const video={currentTime:3,readyState:4,isConnected:true,
+        let timer, end=change.startsWith('full')?34:12;
+        const video={currentTime:change.startsWith('full')?13:3,readyState:4,isConnected:true,
             buffered:{length:1,start:()=>0,end:()=>end}};
         const worker={}, player={core:{worker},getHTMLVideoElement:()=>video};
         Object.assign(scope,{location:new URL('https://www.twitch.tv/test'),playerBufferState:{},
-            getPlayerAndState:()=>({player}),isPageHidden:()=>change==='hidden',setTimeout:fn=>{timer=fn;}});
-        scope.followArchiveReturn(worker,'test');
+            getPlayerAndState:()=>({player}),isPageHidden:()=>change.startsWith('hidden'),setTimeout:fn=>{timer=fn;}});
+        // After a mid-roll the script itself took the player back: it brings it to the live even in a hidden tab.
+        scope.followArchiveReturn(worker,'test',['hidden-midroll','full','full-rewind'].includes(change));
+        // Measured on Twitch's player: it asks for nothing while it holds more than about 15 s. After a mid-roll the live can
+        // come well after 6 s, and then one jump is enough, even for a few seconds. A new step back cancels it.
+        if(change.startsWith('full')){
+            scope.advance(8000);
+            video.currentTime=30.2;
+            const first=timer;
+            timer=null;
+            first();
+            assert.equal(!!timer,change!=='full-native',change);
+            if(!timer)continue;
+            const waiting=timer;
+            end=36;
+            if(change==='full-rewind')scope.rewindForArchive(worker,{channel:'test',seconds:15});
+            const before=video.currentTime;
+            timer=null;
+            waiting();
+            assert.equal(video.currentTime,change==='full'?34.5:before,change);
+            continue;
+        }
         if(change==='pause')video.paused=true;
         if(change==='input')scope.playerBufferState.lastUserInputAt=scope.Date.now()+1;
         if(change==='new')scope.playerBufferState.openingClick={};
@@ -5748,7 +5768,7 @@ test('after the archive, follow a new buffered live range once and respect playe
         if(change!=='stale')end=15;
         if(change==='thin')end=14.25;
         timer();
-        assert.equal(video.currentTime,change==='play'?13.5:change==='short'?10:change==='hole'?14.05:3,change);
+        assert.equal(video.currentTime,['play','hidden-midroll'].includes(change)?13.5:change==='short'?10:change==='hole'?14.05:3,change);
     }
 });
 
@@ -5813,5 +5833,290 @@ test('console: the end of a break says what the player was given, and when the p
         scope.advance(30000);
         scope.tableBreakEnded(stream, scope.Date.now());
         assert.deepEqual(out.pop(), ['Fin de la pub (mid-roll, coupure de 30 s)' + wanted, level]);
+    }
+});
+
+// MATTEO12SA 40.0.25: a mid-roll where every backup carries an ad. Live number n is dated T + (n - 100) * 2 s, Twitch's
+// recording started 100 s before T and is `lag` ms late, in 10 s segments.
+function midrollArchive({lag = 6000, change = '', ad = '"MIDROLL"'} = {}) {
+    const {scope, stream} = engine(), T = scope.Date.now(), queries = [], fetched = [];
+    const urlOf = height => 'https://video-weaver.test.ttvnw.net/' + height + '.m3u8';
+    for (const height of [1080, 720]) {
+        const info = {Codecs:'avc1.4d', Resolution:height === 1080 ? '1920x1080' : '1280x720', FrameRate:60};
+        stream.Urls[urlOf(height)] = info;
+        stream.ResolutionList.push(info);
+        scope.StreamInfosByUrl[urlOf(height)] = stream;
+    }
+    scope.URLSearchParams = URLSearchParams;
+    scope.setTimeout = () => 0;
+    scope.clearTimeout = () => {};
+    const search = scope.tablePollBackup;
+    scope.tablePollBackup = (_, lane) => { lane.backupPolling = lane.backupDelivered = true; };
+    scope.keepBackupsReady = () => {};
+    scope.gqlRequest = async (body, anon, channel) => {
+        queries.push([body.query ? 'which' : 'token', anon, channel]);
+        const live = {id:'abc', createdAt:new Date(T - 100000).toISOString(),
+            archiveVideo:{id:'91', broadcastType:'ARCHIVE', broadcast:{id:change === 'different' ? 'old' : 'abc'}}};
+        return {json:async () => ({data:body.query ? {user:{stream:live}} : {videoPlaybackAccessToken:{signature:'sig',
+            value:JSON.stringify({authorization:{forbidden:change === 'denied'}})}}})};
+    };
+    const get = async u => {
+        fetched.push(u);
+        if (archiveFixtureRequest(u) === 'master') return new Response('#EXTM3U\n' +
+            variant('1920x1080', 60, 'https://test.cloudfront.net/1080/list.m3u8') + variant('1280x720', 60, 'https://test.cloudfront.net/720/list.m3u8'),
+            {status:change === 'closed' ? 403 : 200});
+        const count = Math.min(Math.floor((scope.Date.now() - T + 100000 - lag) / 10000), change === 'stopped' ? 11 : Infinity);
+        return new Response('#EXTM3U\n' + (change === 'dirty' ? '#EXT-X-DISCONTINUITY\n' : '') + Array.from({length:count}, (_, k) => '#EXTINF:10,\n' + k + '.ts\n').join(''));
+    };
+    const at = n => '#EXT-X-PROGRAM-DATE-TIME:' + new Date(T + (n - 100) * 2000).toISOString() + '\n';
+    const list = (last, height, adFrom = Infinity) => {
+        const first = last - 5, numbered = first < adFrom;
+        return '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:' + (first + 1000) + '\n' +
+            (last >= adFrom ? '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="' + new Date(T + (adFrom - 100) * 2000).toISOString() +
+                '",DURATION=60,X-TV-TWITCH-AD-ROLL-TYPE=' + ad + '\n' : '') +
+            (numbered ? '#EXT-X-TWITCH-LIVE-SEQUENCE:' + first + '\n' : '') + Array.from({length:6}, (_, k) => first + k).map(n =>
+            (n === adFrom && n > first ? '#EXT-X-DISCONTINUITY\n' : '') + at(n) + (n >= adFrom ? '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad-' :
+                '#EXTINF:2,live\nhttps://fixture.invalid/' + height + '-') + n + '.ts\n').join('');
+    };
+    const settle = async () => { for (let k = 0; k < 12; k++) await new Promise(resolve => setImmediate(resolve)); };
+    // The player's request for one quality, `last` being the last moment the page lists, 2 s per number.
+    const poll = async (last, {height = 1080, adFrom, none = true} = {}) => {
+        const due = T + (last - 99) * 2000;
+        if (scope.Date.now() < due) scope.advance(due - scope.Date.now());
+        if (none && stream.IsShowingAd) { stream.AllBackupsAdLaden = true; scope.tableLane(stream, urlOf(height)).roundFoundNothing = true; }
+        const text = await scope.processPlaylist(urlOf(height), list(last, height, adFrom), get);
+        await settle();
+        const seq = Number(/#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(text)?.[1]);
+        const files = [...text.matchAll(/#EXTINF:[^\n]*\n(\S+)/g)].map(m => m[1]);
+        return {text, seq, end:seq + files.length - 1, files, recording:files.filter(f => f.includes('cloudfront')).map(f => f.split('/').slice(-2).join('/'))};
+    };
+    const lane = height => scope.tableLane(stream, urlOf(height || 1080));
+    return {scope, stream, lane, poll, queries, fetched, settle, url:urlOf(1080), get, search,
+        sent:key => scope.messages.filter(m => m.key === key)};
+}
+const noAd = out => assert.doesNotMatch(out.text, /fixture\.invalid\/ad-/, 'the ad never reaches the player');
+
+test('mid-roll, an ad on every backup: the recording carries on where the live stopped, then the live comes back', async () => {
+    const m = midrollArchive();
+    let out;
+    for (let n = 98; n <= 100; n++) out = await m.poll(n);
+    assert.equal(out.end, 1100);
+    const lastLive = 100, held = [];
+    let rec = null;
+    for (let n = 101; n <= 125; n++) {
+        out = await m.poll(n, {adFrom:101});
+        noAd(out);
+        if (!out.recording.length) { held.push(out); continue; }
+        if (!rec) {
+            // Above the last live segment and the two look-ahead ones, with the change of source written.
+            assert.ok(out.seq > 1102, 'numbers the player already has are never used again');
+            assert.match(out.text, /#EXT-X-DISCONTINUITY\n(?:[^\n]*\n)*?https:\/\/test\.cloudfront/);
+            // The first one holds the moment the live stopped at: neither a hole nor a segment already seen in full.
+            const first = Number(/(\d+)\.ts/.exec(out.recording[0])[1]) * 10000 - 100000, stop = (lastLive - 99) * 2000 - 2300;
+            assert.ok(first <= stop && first + 10000 > stop - 2000, first + ' ' + stop);
+        } else assert.ok(out.seq >= rec.seq && out.end >= rec.end, 'the numbers never go back');
+        assert.match(out.text, /#EXTINF:2,live\n\S+\n$/, 'asked again within 2 s, not 10 s');
+        rec = out;
+    }
+    assert.ok(held.length > 1 && held.length < 9, 'held ' + held.length);
+    assert.ok(held.every(o => o.end === 1100), 'no blank video while the recording can still come');
+    assert.ok(rec.end - rec.seq >= 1);
+    const back = m.sent('ArchiveRewind');
+    assert.equal(back.length, 1, 'the player goes back once');
+    assert.ok(back[0].seconds > 8 && back[0].seconds < 17, String(back[0].seconds));
+    assert.deepEqual(m.queries, [['which', true, 'test'], ['token', true, 'test']], 'asked once each, without the login');
+    assert.equal(m.fetched.filter(u => u.includes('/vod/')).length, 1);
+    // The ad is over: one live segment, above the recording's numbers.
+    m.scope.messages.length = 0;
+    out = await m.poll(126, {adFrom:Infinity});
+    assert.equal(m.stream.IsShowingAd, false);
+    assert.deepEqual(out.files, ['https://fixture.invalid/1080-126.ts']);
+    assert.ok(out.seq > rec.end);
+    assert.match(out.text, /#EXT-X-DISCONTINUITY\n/);
+    assert.deepEqual(m.sent('ArchiveReturn').map(sent => ({...sent})), [{key:'ArchiveReturn', channel:'test', midroll:true}]);
+    assert.equal(m.sent('ReloadPlayer').length, 0, 'no check that would reload a player still a few seconds late');
+    const next = await m.poll(127);
+    assert.equal(next.end, out.end + 1);
+    assert.equal(m.sent('ArchiveReturn').length, 1);
+});
+
+test('mid-roll, the recording is asked for as soon as the search finds nothing, not at the player\'s next request', async () => {
+    const m = midrollArchive({lag:2000});
+    for (let n = 98; n <= 100; n++) await m.poll(n);
+    await m.poll(101, {adFrom:101, none:false});
+    assert.equal(m.queries.length, 0, 'the search is not over');
+    const lane = m.lane();
+    lane.backupPolling = lane.backupDelivered = false;
+    m.scope.tableOpenBackup = async () => false;
+    m.search(m.stream, lane, m.get);
+    await m.settle();
+    assert.equal(lane.roundFoundNothing, true);
+    assert.deepEqual(m.queries.map(q => q[0]), ['which', 'token']);
+    assert.equal(m.sent('ArchiveRewind').length, 1);
+    m.scope.retireStream(m.stream);
+});
+
+test('mid-roll, the recording is refused, unusable or not wanted: blank video as before, and nothing asked when it cannot serve', async () => {
+    for (const change of ['denied', 'different', 'closed', 'dirty', 'off', 'own-viewer', 'ad-free', 'preroll', 'hevc', 'simulated', 'clean']) {
+        const m = midrollArchive({change, ad:change === 'preroll' ? '"PREROLL"' : undefined});
+        if (change === 'off') m.scope.BreakArchive = false;
+        if (change === 'own-viewer') m.scope.BackupAsOwnViewer = false;
+        if (change === 'hevc') m.stream.Urls[m.url].Codecs = 'hev1.1.6.L150.B0';
+        for (let n = 98; n <= 100; n++) await m.poll(n);
+        if (change === 'ad-free') m.stream.ViewerAdFree = true;
+        let blank = 0;
+        for (let n = 101; n <= 112; n++) {
+            if (change === 'clean') m.lane().backup = {lastLive:n};
+            if (change === 'simulated') m.scope.SimulatedAdsDepth = 1;
+            const out = await m.poll(n, {adFrom:101});
+            if (change !== 'simulated') blank += out.files.filter(f => f.includes('/ad-')).length;// answered by a blank video, see AdSegmentCache
+            assert.equal(out.recording.length, 0, change);
+        }
+        assert.equal(m.sent('ArchiveRewind').length, 0, change);
+        if (['off', 'own-viewer', 'ad-free', 'preroll', 'hevc', 'simulated', 'clean'].includes(change)) assert.equal(m.queries.length, 0, change);
+        else {
+            assert.ok(blank > 0, change);
+            assert.ok(m.queries.filter(q => q[0] === 'which').length === 1, change);
+            assert.ok(m.fetched.length <= (change === 'dirty' ? 4 : 1), change + ' ' + m.fetched.length);
+        }
+    }
+});
+
+test('mid-roll, a recording that stops growing gives way to blank video before it is too old', async () => {
+    const m = midrollArchive({change:'stopped'});
+    for (let n = 98; n <= 100; n++) await m.poll(n);
+    let recorded = 0, blank = 0;
+    for (let n = 101; n <= 125; n++) {
+        const out = await m.poll(n, {adFrom:101});
+        recorded += out.recording.length > 0;
+        blank += out.files.some(f => f.includes('/ad-'));
+    }
+    assert.ok(recorded > 0 && blank > 0, recorded + ' ' + blank);
+});
+
+test('mid-roll, a change of quality on the recording: one lookup and one numbering for both', async () => {
+    const m = midrollArchive();
+    for (let n = 98; n <= 100; n++) await m.poll(n);
+    // Seen on Twitch, 23 Dec 2026: both qualities asked at the same moment, then only one. Its numbers started below the ones
+    // the other had just given, and the player ignored the recording until they had caught up.
+    const numbers = {}, note = (out, height) => out.recording.forEach((file, k) => {
+        assert.match(file, new RegExp('^' + height + '/'));
+        const id = file.split('/')[1];
+        assert.equal(numbers[id] ??= out.seq + k, out.seq + k, 'the same recorded segment has the same number in every quality');
+    });
+    for (let n = 101; n <= 118; n++) for (const height of n < 111 ? [720, 1080] : [720]) {
+        const out = await m.poll(n, {adFrom:101, height});
+        noAd(out);
+        note(out, height);
+    }
+    assert.ok(Object.keys(numbers).length >= 3);
+    const all = Object.keys(numbers).sort((a, b) => parseInt(a) - parseInt(b)).map(id => numbers[id]);
+    assert.deepEqual(all, all.map((_, k) => all[0] + k));
+    assert.ok(all[0] > 1102);
+    assert.deepEqual(m.queries.map(q => q[0]), ['which', 'token']);
+    assert.equal(m.fetched.filter(u => u.includes('/vod/')).length, 1);
+    assert.equal(m.sent('ArchiveRewind').length, 1, 'already late: it does not go back again');
+    // The quality left ten seconds before the end takes the live back above every number given meanwhile.
+    const back = await m.poll(119, {height:1080});
+    assert.ok(back.seq > all.at(-1), back.seq + ' ' + all.at(-1));
+});
+
+test('mid-roll, a clean backup in the middle of the ad takes over from the recording, and the recording can come back after it', async () => {
+    const m = midrollArchive();
+    for (let n = 98; n <= 100; n++) await m.poll(n);
+    let out;
+    for (let n = 101; n <= 110; n++) out = await m.poll(n, {adFrom:101});
+    const before = out;
+    assert.ok(before.recording.length);
+    const lane = m.lane();
+    const backup = n => {
+        lane.roundFoundNothing = m.stream.AllBackupsAdLaden = false;
+        lane.backup = {playerType:'site', resolution:'1920x1080', url:'https://fixture.invalid/b', lastLive:n};
+        lane.backupFirst ??= n;
+        lane.rows.set(n, {backup:{n, url:'https://fixture.invalid/backup-' + n + '.ts', dur:2, pdt:m.scope.Date.now() - 2000, tag:'site'}});
+    };
+    const late = [];
+    for (let n = 111; n <= 113; n++) { backup(n); late.push(await m.poll(n, {adFrom:101, none:false})); }
+    assert.deepEqual(late[0].files, ['https://fixture.invalid/backup-111.ts']);
+    assert.ok(late[0].seq > before.end);
+    assert.equal(late[2].end, late[0].seq + 2);
+    assert.equal(m.sent('ArchiveReturn').length, 1);
+    lane.backup = null;
+    const again = [];
+    for (let n = 114; n <= 124; n++) again.push(await m.poll(n, {adFrom:101}));
+    again.forEach(noAd);
+    const second = again.find(o => o.recording.length);
+    assert.ok(second && second.seq > late[2].end + 2);
+    assert.equal(m.sent('ArchiveRewind').length, 2);
+    assert.deepEqual(m.queries.map(q => q[0]), ['which', 'token'], 'nothing asked twice in the same ad');
+});
+
+test('mid-roll, the ad ends while the recording is still being looked for: the place is kept and the console says the picture may have waited', async () => {
+    for (const recording of [true, false]) {
+        const m = midrollArchive(), lines = [];
+        m.scope.BreakArchive = recording;
+        m.scope.gqlRequest = () => new Promise(() => {});
+        m.scope.vaftLog = text => lines.push(text);
+        for (let n = 98; n <= 100; n++) await m.poll(n);
+        for (let n = 101; n <= 103; n++) await m.poll(n, {adFrom:101});
+        m.scope.messages.length = 0;
+        for (let n = 104; n <= 107; n++) await m.poll(n);
+        assert.equal(m.stream.IsShowingAd, false);
+        assert.deepEqual(m.sent('ReloadPlayer').map(({kind, keepPlace}) => [kind, keepPlace]), [['post-ad', true]], 'recording ' + recording);
+        assert.match(lines.find(text => text.startsWith('Fin de la pub')), /l'image a pu attendre/);
+    }
+});
+
+test('mid-roll, a second ad soon after the first: a new stay on the recording, for a quality left in the first ad too', async () => {
+    const m = midrollArchive();
+    for (let n = 98; n <= 100; n++) await m.poll(n);
+    let first;
+    for (let n = 101; n <= 112; n++) { await m.poll(n, {adFrom:101, height:720}); first = await m.poll(n, {adFrom:101}); }
+    assert.ok(first.recording.length);
+    let live;
+    for (let n = 113; n <= 118; n++) live = await m.poll(n);
+    assert.equal(live.end, 1118);
+    const seen = {1080:null, 720:null};
+    for (let n = 119; n <= 132; n++) for (const height of [1080, 720]) {
+        const out = await m.poll(n, {adFrom:119, height});
+        noAd(out);
+        if (!out.recording.length) continue;
+        assert.ok(out.seq > 1120, out.seq + ' in ' + height);
+        assert.ok(!seen[height] || out.seq >= seen[height].seq);
+        seen[height] = out;
+    }
+    assert.ok(seen[1080] && seen[720]);
+    assert.equal(seen[1080].end, seen[720].end);
+    assert.equal(m.sent('ArchiveRewind').length, 2, 'once per ad');
+});
+
+test('mid-roll, a player reloaded in AVC with no picture gets the last recorded segment at once, never an empty list or the page\'s ad', async () => {
+    const m = midrollArchive({lag:3000});
+    m.stream.Urls[m.url].Codecs = 'hev1.1.6.L150.B0';
+    for (let n = 98; n <= 100; n++) await m.poll(n);
+    for (let n = 101; n <= 103; n++) await m.poll(n, {adFrom:101});
+    m.scope.advance(500);
+    m.stream.LastPlayerReload = m.scope.Date.now();
+    const out = await m.poll(107, {adFrom:101, height:720});// a window of ads only: no live number in it
+    noAd(out);
+    assert.equal(out.recording.length, 1);
+    assert.ok(out.seq > 1102);
+    assert.equal(m.sent('ArchiveRewind').length, 0, 'nothing to go back to');
+});
+
+test('the page goes back only in the video it holds, never past it, and not for a paused viewer or another channel', () => {
+    for (const [mode, wanted] of [['ok', 27], ['dry', 27], ['short', 33.5], ['near', null], ['paused', null], ['worker', null], ['route', null], ['seeking', null], ['ended', null], ['wrong', null], ['outside', null]]) {
+        const {scope} = engine(), worker = {}, lines = [];
+        const ranges = mode === 'short' ? [[33, 42]] : mode === 'outside' ? [[50, 60]] : [[0, 5], [8, 42]];
+        const video = {isConnected:true, paused:mode === 'dry', ended:mode === 'ended', seeking:mode === 'seeking', currentTime:mode === 'near' ? 27.5 : 40,
+            buffered:{length:ranges.length, start:i => ranges[i][0], end:i => ranges[i][1]}};
+        const player = {core:{worker:mode === 'worker' ? {} : worker}, isPaused:() => mode === 'paused', getHTMLVideoElement:() => video};
+        const start = video.currentTime;
+        scope.getPlayerAndState = () => ({player});
+        scope.vaftLog = text => lines.push(text);
+        scope.location = {pathname:mode === 'route' ? '/other' : '/Test'};
+        scope.rewindForArchive(worker, {channel:'test', seconds:mode === 'wrong' ? NaN : 15});
+        assert.equal(video.currentTime, wanted ?? start, mode);
+        assert.equal(lines.length, wanted === null ? 0 : 1, mode);
     }
 });

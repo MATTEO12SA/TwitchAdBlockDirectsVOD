@@ -14,7 +14,19 @@ Rien ne change sans compte, au lancement d’un direct et dans les rediffusions.
 
 Ce changement est vérifié avec un faux Twitch. L’essai sur de vraies pubs avec un compte reste à faire.
 
-L’idée vient de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0). Son code n’a pas été copié.
+### Continuer la vidéo quand tous les secours ont une pub
+
+En plein direct, Twitch met parfois une pub sur toutes les sources à la fois. L’image restait alors arrêtée jusqu’à la fin de la pub.
+
+Twitch enregistre beaucoup de chaînes pendant le direct, et cet enregistrement public n’a pas de pub. Il a quelques secondes de retard. Le lecteur recule donc d’une dizaine de secondes dans la vidéo qu’il a déjà, puis le script lui donne la suite avec l’enregistrement. Dès qu’un flux du direct est libre, le lecteur revient au direct et saute les secondes de retard.
+
+Le script ne le fait que si aucun secours n’est sans pub. L’enregistrement est demandé sans le compte. S’il est absent, réservé aux abonnés ou arrêté, l’image attend comme avant.
+
+Essayé avec le vrai lecteur de Twitch, sans compte et avec une pub imitée de 26 secondes sur toutes les sources. Aucun arrêt sur trois chaînes, puis un retour à moins de 2 secondes du direct. Lors d’un essai côte à côte sur la même chaîne, la 40.0.24 s’est arrêtée 11,5 secondes et cette version ne s’est pas arrêtée. Une pause d’une à deux secondes reste possible si le lecteur a peu d’avance au début de la pub. Une vraie pub reste à observer.
+
+Pour ne pas utiliser l’enregistrement pendant une pub en plein direct, mettre `matteo12sa_archiveMidroll` à `false`, puis recharger Twitch.
+
+Les deux idées viennent de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0). Son code n’a pas été copié.
 
 ## 40.0.24 — 22 décembre 2026
 

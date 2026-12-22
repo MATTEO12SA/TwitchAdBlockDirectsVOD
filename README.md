@@ -40,7 +40,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 |---|---|
 | Lancement d’un direct | Le script demande une lecture sans pub d’ouverture. Twitch peut quand même en ajouter une. Le flux de secours prend alors le relais. |
 | Direct en mode Auto | Le lecteur utilise un flux de secours. Le bandeau « Pub bloquée » peut apparaître pendant la lecture. |
-| Toutes les sources sont en pub | Un court différé public de la même émission peut prendre le relais. Le retour au direct peut sauter quelques secondes. **Sans vidéo disponible, l’attente peut durer toute la pub.** |
+| Toutes les sources sont en pub | Le différé public de la même émission peut prendre le relais. En plein direct, le lecteur recule d’abord d’une dizaine de secondes. Le retour au direct saute quelques secondes. **Si la chaîne n’a pas de différé public, l’attente peut durer toute la pub.** |
 | Rediffusion (VOD) | Si Twitch ne fournit que des pubs, le script demande la suite de la même vidéo. En dernier recours, il rend la main à Twitch pour préserver la lecture. Une pub peut alors passer. |
 | Pub à la pause ou vidéo réduite | Le script demande à Twitch de désactiver les pubs fixes et tente de conserver la vidéo en plein format. |
 
@@ -82,6 +82,16 @@ localStorage.setItem(
 localStorage.setItem(
   'matteo12sa_' +
   'archiveStart',
+  'false'
+)
+```
+
+Ce réglage concerne le lancement d’un direct. Pour une pub en plein direct, utilise celui-ci :
+
+```js
+localStorage.setItem(
+  'matteo12sa_' +
+  'archiveMidroll',
   'false'
 )
 ```
@@ -192,6 +202,9 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 | `Erreur du lecteur : retour au mode vidéo habituel demandé pour 24 h` | Le script coupe le départ rapide sur Edge pendant une journée. Si le lecteur refuse la vidéo, la page se recharge une fois. |
 | `Flux de secours mobile_feed : liste vidéo reçue pour …` | Violentmonkey a reçu la liste vidéo mobile. Celle-ci peut encore contenir une pub. |
 | `Différé temporaire` | Le lecteur a reçu une vidéo récente de la même émission. |
+| `Tous les secours ont une pub : retour de 11,5 s en arrière en attendant le différé` | Le lecteur repasse les dernières secondes qu’il a gardées. L’image continue pendant que le différé arrive. |
+| `Pub bloquée (mid-roll), différé de Twitch en 1080p…` | Aucun secours n’est sans pub. Le lecteur reçoit le différé public, avec quelques secondes de retard. |
+| `Fin de la pub … différé de Twitch envoyé au lecteur` | La pub a été remplacée par le différé. Le script ramène ensuite le lecteur au direct. |
 | `Retour au direct … flux disponible` | Le direct est disponible. La lecture peut mettre un instant à le rejoindre. |
 | `Démarrage lent … recherche des secours en cours` | Après trois secondes, la recherche d’un flux du direct continue. |
 | `Démarrage lent … aucun secours utilisable au premier essai` | La première recherche a échoué. Si le script a observé une pub sur le flux mobile, il l’indique. |
@@ -247,7 +260,7 @@ Projet indépendant fondé sur le script vaft de [pixeltris/TwitchAdSolutions](h
 - Certaines corrections s’inspirent de [Helli24/TwitchAdSolutions](https://github.com/Helli24/TwitchAdSolutions) et [xBandaku/TwitchAdSolutions](https://github.com/xBandaku/TwitchAdSolutions) (licence MIT).
 - Le refus des pubs fixes reprend l’approche de [scamorza/TwitchAdBlock](https://github.com/scamorza/TwitchAdBlock) et [0rpi/twitch-adblock-userscript](https://github.com/0rpi/twitch-adblock-userscript) (licence MIT).
 - Les flux de secours demandés comme un autre spectateur et la table des numéros du direct s’inspirent du travail de scamorza.
-- Le lancement sans pub et le secours demandé avec le compte reprennent deux idées de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0), sans son code.
+- Le lancement sans pub, le secours demandé avec le compte et le différé pendant un mid-roll reprennent trois idées de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0), sans son code.
 
 Chaque reprise est signalée dans le [journal des versions](.github/CHANGELOG.md). [Crédits d’origine de VideoAdBlockForTwitch](https://github.com/muleyo/VideoAdBlockForTwitch/blob/145921a822e830da62d39e36e8aafb8ef22c7be6/README.md#credits) · [Licence MIT](LICENSE)
 
