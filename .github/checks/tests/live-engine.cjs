@@ -58,7 +58,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             const from = await fake.pollUntilBreakEnds();
             assert.notEqual(from, null, 'a player reload is asked at break end');
             assert.ok((await fake.messages(from)).some(m => m.key === 'UpdateAdBlockBanner' && m.hasAds === false), 'banner switched off');
-            await fake.expectLine(/^Fin de la pub \(durée de la coupure \d+(?:\.\d)? s\)$/);
+            await fake.expectLine(/^Fin de la pub \(durée de la coupure \d+(?:\.\d)? s\) · pub bloquée, le direct a pris sa place$/);
         });
 
         // 40.0.0: the 38.1.0 renumbering of a backup by date or by its own numbers belonged to the 38.5.0 engine. The
@@ -139,7 +139,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             assert.equal(vod.key, 'fixture-fetched', vod.text);
             assert.doesNotMatch(vod.text, /Amazon|twitch-stitched-ad|twitch-ad-quartile/);
             assert.deepEqual(vod.text.split('\n').filter(line => line.startsWith('https://')).map(line => line.split('/').pop()), ['vod-8.ts', 'vod-9.ts']);
-            await fake.expectLine(/^Pub de VOD retirée \(pré-roll\)/);
+            await fake.expectLine(/^Pub de VOD retirée \(au lancement\)/);
             assert.ok(!(await fake.messages(from)).some(m => m.key === 'ReloadPlayer'), 'no reload for a VOD');
         });
 

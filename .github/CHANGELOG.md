@@ -1,8 +1,20 @@
 # Journal des versions
 
-## 40.0.23 — 22 décembre 2026
+## 40.0.24 — 22 décembre 2026
 
-Quand on ouvre un direct, le script le demande à Twitch comme un lecteur intégré et sans l’identifiant de l’appareil. La connexion au compte est conservée. Lors de nos essais, Twitch n’a pas ajouté de pub au lancement. Avec la demande précédente, elle était présente sur cinq des six mêmes chaînes. Ces essais sont courts et Twitch peut changer de comportement à tout moment.
+### Départ plus rapide sur Edge
+
+Juste après un clic, la page de Twitch est occupée pendant environ deux secondes. La vidéo déjà téléchargée attend alors son tour. Le lecteur de Twitch sait recevoir la vidéo sans passer par la page. Twitch active ce mode sur Chrome et le refuse sur Edge, sans donner de raison. Le script l’autorise aussi sur Edge.
+
+Lors d’un essai connecté sur six chaînes, avec les deux changements de cette version, la lecture continue a commencé 1,3 seconde plus tôt en médiane qu’avec la demande de la 40.0.21. Aucun arrêt n’a été observé. Chaque visite a duré 11 secondes.
+
+La vidéo est aussi plus proche du direct et garde moins d’avance, une à deux secondes dans cet essai. Une connexion instable peut donc se remarquer plus vite. Pour laisser Twitch décider, mettre `matteo12sa_videoOutsidePage` à `false`, puis recharger la page.
+
+Si le lecteur refuse la vidéo (erreur 3000 ou 4000), le script recharge la page une fois et revient au mode habituel pendant 24 heures. Il y revient aussi quand le lecteur plante. Pour réessayer plus tôt, supprimer `matteo12sa_videoInPageUntil` du stockage local. Rien ne change sur les autres navigateurs ni dans les lecteurs intégrés à d’autres sites.
+
+### Lancement sans pub
+
+Quand on ouvre un direct, le script le demande à Twitch comme un lecteur intégré et sans l’identifiant de l’appareil. La connexion au compte est conservée. Lors de trois essais connectés, Twitch n’a ajouté aucune pub au lancement sur 18 visites. Avec la demande précédente, il y en avait 8 sur 18. Ces essais sont courts et Twitch peut changer de comportement à tout moment.
 
 La demande change aussi quand une chaîne s’ouvre par son adresse, dans un nouvel onglet ou après un rechargement de la page. Le script ne modifiait pas ce cas auparavant.
 
@@ -12,7 +24,16 @@ Les pubs en cours de direct, les rediffusions, le mini-lecteur et les lecteurs i
 
 L’idée vient de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0). Son code n’a pas été copié.
 
-Cette version part de la 40.0.21. La 40.0.22 n’a pas été publiée.
+### Console plus claire
+
+- Un direct ouvert sans pub l’indique : `Aucune pub au lancement de …`. Avant, rien ne s’affichait.
+- La fin d’une pub donne le résultat. Soit le direct a pris sa place, soit l’image a pu attendre parce qu’aucun secours n’était disponible.
+- La ligne `Pub bloquée` précise la qualité du flux de secours.
+- « Au lancement », « pendant le direct » et « pendant la vidéo » remplacent « pré-roll » et « mid-roll ». Le nombre de segments n’apparaît plus que lors d’un démarrage lent.
+
+Le blocage lui-même ne change pas.
+
+Cette version part de la 40.0.21. Les versions 40.0.22 et 40.0.23 n’ont pas été publiées.
 
 ## 40.0.21 — 19 décembre 2026
 

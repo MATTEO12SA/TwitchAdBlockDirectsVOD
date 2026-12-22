@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 
 const scriptPath = path.join(__dirname, '..', '..', 'vaft.user.js');
-const NODE_FILES = ['tests/release.test.cjs', 'tests/engine.test.cjs', 'tests/stability.test.cjs', 'tests/opening.test.cjs', 'tests/vod.test.cjs', 'tests/client-ads.test.cjs', 'tests/alarm.test.cjs'];
+const NODE_FILES = ['tests/release.test.cjs', 'tests/engine.test.cjs', 'tests/stability.test.cjs', 'tests/opening.test.cjs', 'tests/outside.test.cjs', 'tests/vod.test.cjs', 'tests/client-ads.test.cjs', 'tests/alarm.test.cjs'];
 // Each mutant stops at the first file that detects the fault unless --all-files was requested.
 const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/native-xhr.cjs', 'tests/held-break.cjs', 'tests/zero-360p.cjs',
     'tests/page-player-recovery.cjs', 'tests/page-player-mark.cjs', 'tests/page-player-end.cjs', 'tests/page-player-end-2.cjs', 'tests/page-player.cjs', 'tests/live-table.cjs'];
@@ -28,6 +28,17 @@ const MUTANTS = [
     ['ouverture-lecteur-integre','le lecteur intégré change aussi de demande', [["if (_isNested || !/^https:\\/\\/(?:www\\.)?twitch\\.tv$/.test(location.origin)) return null;",""]], ['tests/opening.test.cjs']],
     ['ouverture-lot-incomplet','une réponse manque dans un lot de chaînes', [["tokens.length === opening.count &&",""]], ['tests/opening.test.cjs']],
     ['ouverture-corps-lu','la réponse déjà lue ne sert plus au lecteur', [["await response.clone().json()","await response.json()"]], ['tests/opening.test.cjs']],
+    ['hors-page-jamais','Edge garde la vidéo dans la page occupée', [["supportedBrowsers:{...mode.supportedBrowsers, msEdgeChromium:true}","supportedBrowsers:{...mode.supportedBrowsers}"]], ['tests/outside.test.cjs']],
+    ['hors-page-config','la configuration de la page est modifiée', [["const args = [...message.args];","mode.supportedBrowsers.msEdgeChromium = true; const args = [...message.args];"]], ['tests/outside.test.cjs']],
+    ['hors-page-integre','le lecteur intégré change aussi de mode', [["!VideoOutsidePage || _isNested || mode","!VideoOutsidePage || mode"]], ['tests/outside.test.cjs']],
+    ['hors-page-impossible','le mode est demandé à un navigateur qui ne sait pas le faire', [["typeof MediaSourceHandle !== 'function' || MediaSource.canConstructInDedicatedWorker !== true) return;","false) return;"]], ['tests/outside.test.cjs']],
+    ['hors-page-refus-twitch','le mode est forcé alors que Twitch l’a coupé partout', [["mode?.enable !== true || ",""]], ['tests/outside.test.cjs']],
+    ['hors-page-en-boucle','le lecteur en panne repart dans le même mode', [["        VideoOutsidePage = false;\n        vaftLog('Erreur du lecteur","        vaftLog('Erreur du lecteur"]], ['tests/outside.test.cjs']],
+    ['hors-page-erreur','une vidéo refusée hors de la page laisse l’écran d’erreur', [["playerBufferState.inAdBreak || outside))","playerBufferState.inAdBreak))"]], ['tests/engine.test.cjs']],
+    ['hors-page-reseau','une panne de réseau recharge le lecteur', [[" && (error === '3000' || error === '4000')",""]], ['tests/engine.test.cjs']],
+    ['hors-page-meme-lecteur','le lecteur en panne est relancé sans recharger la page', [["                location.reload();\n                return;\n            }\n            const recoveries","            }\n            const recoveries"]], ['tests/engine.test.cjs']],
+    ['hors-page-f5','un F5 après l’abandon refait la même panne', [["                    keepVideoInPage(player?.core?.worker);",""]], ['tests/engine.test.cjs']],
+    ['hors-page-boucle-page','la page se recharge sans fin', [["return Number(localStorage.getItem(VideoInPageKey)) > Date.now();","return true;"],["        } catch {\n            return false;\n        }\n    }\n    let cachedRootNode","        } catch {\n            return true;\n        }\n    }\n    let cachedRootNode"]], ['tests/outside.test.cjs']],
     ['page-avc-hd-absente','la piste HD de la page reste ignorée après un tour vide', [['tablePickVariant(master, {...source, Codecs:\'avc1\'}, 360)?.url','false']], ['tests/stability.test.cjs']],
     ['page-avc-hd-perimee','la réponse HD tardive relance une autre visite', [['waiting() && matches() && switchOnPageVideo(r.body)','waiting() && switchOnPageVideo(r.body)']], ['tests/stability.test.cjs']],
     ['archive-refusee','une liste interdite est redemandée', [["!['access','http','gap'].includes(error?.message)","error?.message !== 'gap'"]], ['tests/stability.test.cjs']],
@@ -146,6 +157,8 @@ const MUTANTS = [
     ['image-figee-onglet-cache', 'l\'image figée est « réparée » aussi dans un onglet caché', [['const wedgeTabHidden = isPageHidden() && !document.pictureInPictureElement;', 'const wedgeTabHidden = false;']]],
     ['donnees-jamais-vues', 'le lecteur bloqué n\'est plus secouru (hasHadData jamais vrai)', [['                        playerBufferState.hasHadData = true;', '                        playerBufferState.hasHadData = false;']]],
     ['derive-sur-vod', 'la correction de retard s\'applique aussi aux VOD', [['if (stillCurrent() && playerVideo && !playerVideo.paused && !isKnownNotLive && playerVideo.buffered.length > 0', 'if (stillCurrent() && playerVideo && playerVideo.buffered.length > 0']]],
+    ['console-lancement-repete', 'la ligne du lancement sans pub revient à chaque liste', [['if (!streamInfo.LoggedCleanStart && parsed.segments) {', 'if (parsed.segments) {']]],
+    ['console-attente-tue', 'la fin de pub cache que l\'image a attendu', [['· pub bloquée\' + (streamInfo.TableLoggedBlank ?', '· pub bloquée\' + (false ?']]],
     ['bandeau-vide', 'le bandeau « Pub bloquée » n\'a plus de texte', [["adBlockDiv.P.textContent = show ? 'Pub bloquée' : '';", "adBlockDiv.P.textContent = '';"]]],
     // 38.2.0, phase 2: one per behaviour, each anchored on the line that brings it.
     ['secours-sans-delai', 'une requête de secours qui ne répond pas bloque le lecteur (plus de délai de 8 s)', [['const timer = setTimeout(() => controller.abort(), ms);', 'const timer = 0;']]],
@@ -179,7 +192,7 @@ const MUTANTS = [
     ['saut-trou-en-boucle', 'le contrôle refait 3 s après le saut saute encore au lieu de recharger', [['if (reloadKind === \'post-ad\' && !afterHoleJump && jumpPastHole(player)) {', 'if (reloadKind === \'post-ad\' && jumpPastHole(player)) {']]],
     ['avance-apres-image-vide', 'après une pub à image vide, la page avance quand même dans la vidéo (le lecteur de Twitch repart du début de l\'après-pub, 9 s de retard)', [['if (reloadKind === \'post-ad\' && latencyKnown && keepPlace) {', 'if (false) {']]],
     ["avance-message-perdu", "la page ne lit pas la consigne de ne pas avancer", [["keepPlace:e.data.keepPlace === true", "keepPlace:false"]]],
-    ["qualite-annoncee-fausse", "la console annonce 360p quand le flux de secours donne une autre qualité", [["passage en ' + String(lane.backup.resolution).split('x')[1] + 'p'", "passage en 360p'"]]],
+    ["qualite-annoncee-fausse", "la console annonce 360p quand le flux de secours donne une autre qualité", [["(height ? ' en ' + height + 'p' : '')", "' en 360p'"]]],
     // 38.5.0, "zero 360p" (zero-360p.cjs).
     ['secours-avec-identite', 'les jetons de secours sont demandés avec l\'identité de la page (comme la 38.4.0)', [['if (!BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0)', 'if (true || Date.now() - (AnonymousRefusedAt[playerType] || 0)']]],
     ['secours-compte-envoye', 'le compte de la page part avec les jetons demandés comme un spectateur à part', [["'X-Device-Id': BackupDeviceID,", "'X-Device-Id': BackupDeviceID,\n            'Authorization': AuthorizationHeader,"]]],
@@ -358,6 +371,7 @@ const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
     stability: [
         '360p-devant','annonce-direct-refusee','avance-minuscule','avance-sans-reserve',
+        'console-lancement-repete','console-attente-tue',
         'bandeau-vide','fin-de-pub-jamais','mobile-feed-retire','pip-a-coup-inutile',
         'pub-annoncee-gardee','retour-direct-jamais','saut-trou-jamais','secours-froids',
         'secours-sans-delai','segments-pub-passent','sessions-jetees','table-annonces-pub-prises',
@@ -406,10 +420,12 @@ const groups = {
         'flux-non-suivi-ignore','hors-connexion-abandon','incrustation-passe','indice-alarme-muet',
         'lecteur-mort-en-boucle','lecteur-mort-ignore','molette-coupe','onglet-cache-avoue',
         'son-geste-ignore','timestamp-cite','secours-jamais-pris','incrustation-prise-pour-coupure',
-        'vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero','vod-titre'],
+        'vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero','vod-titre',
+        'hors-page-erreur','hors-page-reseau','hors-page-meme-lecteur','hors-page-f5'],
     opening: ['ouverture-type','ouverture-appareil','ouverture-par-adresse','ouverture-refus-transmis',
         'ouverture-jeton-interdit','ouverture-refus-oublie','ouverture-attente','ouverture-annulee',
         'ouverture-vod','ouverture-lecteur-integre','ouverture-lot-incomplet','ouverture-corps-lu'],
+    outside: ['hors-page-jamais','hors-page-config','hors-page-integre','hors-page-impossible','hors-page-refus-twitch','hors-page-en-boucle','hors-page-boucle-page'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large','vod-contexte'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
     alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette','alarme-retard','alarme-visite']

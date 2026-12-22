@@ -5484,3 +5484,35 @@ test('after the archive, follow a new buffered live range once and respect playe
         assert.equal(video.currentTime,change==='play'?13.5:change==='short'?10:change==='hole'?14.05:3,change);
     }
 });
+
+test('console: a start without an ad is written once, an ad or an empty list never claims one', async () => {
+    const lines = async (...lists) => {
+        const { scope, stream } = engine(), out = [];
+        scope.vaftLog = text => { if (!text.startsWith('[AD DEBUG]')) out.push(text); };
+        // The search for a backup is not the subject here: no session is opened, and no timer outlives the test.
+        scope.setTimeout = run => { setImmediate(run); return 1; };
+        scope.clearTimeout = () => {};
+        scope.openBackupSession = async () => null;
+        for (const list of lists) { await scope.processPlaylist(media, list, async () => new Response(list)); scope.advance(100); }
+        stream.Retired = true;
+        return out.filter(text => text.startsWith('Aucune pub'));
+    };
+    assert.deepEqual(await lines(playlist(100), playlist(101)), ['Aucune pub au lancement de test']);
+    assert.deepEqual(await lines('#EXTM3U\n', playlist(100)), ['Aucune pub au lancement de test']);
+    assert.deepEqual(await lines('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n' + adTag + commercial, playlist(100)), []);
+});
+
+test('console: the end of a break never says the live took the place of the ad when the picture had to wait', () => {
+    for (const [backup, blank, wanted, level] of [[3, false, 'pub bloquée, le direct a pris sa place', 'ok'],
+        [3, true, 'pub bloquée, l\'image a pu attendre faute de secours', 'warn'],
+        [0, true, 'pub bloquée, l\'image a pu attendre faute de secours', 'warn'], [0, false, 'pub bloquée', 'ok']]) {
+        const { scope, stream } = engine(), out = [];
+        scope.tableBreakStarted(stream, '"MIDROLL"', scope.Date.now());
+        scope.vaftLog = (text, kind) => { if (!text.startsWith('[AD DEBUG]')) out.push([text, kind]); };
+        stream.TableBackupNumbers = backup;
+        if (blank) scope.tableLogBlank(stream);
+        scope.advance(30000);
+        scope.tableBreakEnded(stream, scope.Date.now());
+        assert.deepEqual(out.pop(), ['Fin de la pub (durée de la coupure 30 s) · ' + wanted, level]);
+    }
+});

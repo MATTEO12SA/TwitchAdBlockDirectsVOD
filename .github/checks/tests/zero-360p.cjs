@@ -86,7 +86,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 state.mainAds = true;
                 const { type } = await backupGiven(fake);
                 assert.equal(type, 'mobile_feed', 'full quality, from mobile_feed');
-                await fake.expectLine(/^Pub bloquée, flux de secours : mobile_feed$/);
+                await fake.expectLine(/^Pub bloquée, flux de secours : mobile_feed en \d+p$/);
                 const tokens = backupTokens(state);
                 assert.equal(tokens[0]?.type, 'mobile_feed', 'mobile_feed asked first: ' + tokens.map(r => r.type).join());
                 for (const { type, platform, headers } of tokens) {
