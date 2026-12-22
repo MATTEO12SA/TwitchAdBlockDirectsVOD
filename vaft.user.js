@@ -302,13 +302,13 @@
     function keepVideoInPage(worker) {
         if (!VideoOutsidePage || !outsidePageWorkers.has(worker)) return false;
         VideoOutsidePage = false;
-        vaftLog('Erreur du lecteur : la vidéo repasse par la page de Twitch pendant 24 h', 'warn');
+        let saved = false;
         try {
             localStorage.setItem(VideoInPageKey, String(Date.now() + 86400000));
-            return Number(localStorage.getItem(VideoInPageKey)) > Date.now();
-        } catch {
-            return false;
-        }
+            saved = Number(localStorage.getItem(VideoInPageKey)) > Date.now();
+        } catch {}
+        vaftLog('Erreur du lecteur : retour au mode vidéo habituel demandé' + (saved ? ' pour 24 h' : ', choix non enregistré'), 'warn');
+        return saved;
     }
     let cachedRootNode = null;// Cached #root DOM element (never changes in React SPAs)
     let cachedPlayerRootDiv = null;// Cached .video-player element
@@ -3040,10 +3040,11 @@
         streamInfo.BackupSessionAdSince = Object.create(null);
         vaftLog('[AD DEBUG] Live table: break over after ' + seconds + ' s; segments given from backups: ' + (streamInfo.TableBackupNumbers || 0) +
             ' (' + ([...(streamInfo.TableBackupTypesUsed || [])].join(', ') || 'none') + '), blank: ' + (streamInfo.TableBlankNumbers || 0));
-        // MATTEO12SA 40.0.24: the end of a break says what became of the ad.
-        vaftLog('Fin de la pub (durée de la coupure ' + seconds + ' s) · pub bloquée' + (streamInfo.TableLoggedBlank ?
-            ', l\'image a pu attendre faute de secours' : streamInfo.TableBackupNumbers ? ', le direct a pris sa place' : ''),
-            streamInfo.TableLoggedBlank ? 'warn' : 'ok');
+        // MATTEO12SA 40.0.24: the end of a break says what the player was given instead of the ad, never what was seen.
+        vaftLog('Fin de la pub (durée de la coupure ' + seconds + ' s)' + (streamInfo.TableLoggedBlank ?
+            ' · pub bloquée, secours absent à un moment : l\'image a pu attendre' :
+            streamInfo.TableBackupNumbers ? ' · pub bloquée, flux de secours envoyé au lecteur' : ''),
+            streamInfo.TableLoggedBlank ? 'warn' : streamInfo.TableBackupNumbers ? 'ok' : 'info');
         if (streamInfo.IsUsingModifiedM3U8) {
             // The player was moved to AVC (no backup in its HEVC or AV1): only a reload brings its own quality back.
             streamInfo.IsUsingModifiedM3U8 = false;
@@ -3509,7 +3510,7 @@
                 const low = lane.backup.playerType === 'autoplay' || lane.backup.playerType === 'page-360';
                 const height = Number(String(lane.backup.resolution).split('x')[1]);
                 vaftLog('Pub bloquée, flux de secours : ' + lane.backup.playerType + (height ? ' en ' + height + 'p' : '') +
-                    (low && !lane.backup.fastOpening ? ', pas de meilleure qualité sans pub pour l\'instant' : ''), low && !lane.backup.fastOpening ? 'warn' : 'ok');
+                    (low && !lane.backup.fastOpening ? ', qualité réduite pour l\'instant' : ''), low && !lane.backup.fastOpening ? 'warn' : 'ok');
             }
         }
         if (out.used.newBlank > 0) {
@@ -3586,10 +3587,11 @@
             return serveLiveTable(url, textStr, realFetch, streamInfo, parsed);
         }
         tableObserve(url, parsed, streamInfo);
-        // MATTEO12SA 40.0.24: a start without an ad says so. One that has an ad goes through the table and never gets here.
-        if (!streamInfo.LoggedCleanStart && parsed.segments) {
-            streamInfo.LoggedCleanStart = true;
-            vaftLog('Aucune pub au lancement de ' + streamInfo.ChannelName, 'ok');
+        // MATTEO12SA 40.0.24: a start without an ad says so. One with a known ad goes through the table and never gets here.
+        // Only the first list with segments counts: one with a suspect segment says nothing, and neither do the next ones.
+        if (!streamInfo.CheckedOpening && parsed.segments) {
+            streamInfo.CheckedOpening = true;
+            if (!parsed.hasAdSegment && !parsed.ended && parsed.firstLive) vaftLog('Aucune pub détectée au lancement de ' + streamInfo.ChannelName, 'ok');
         }
         // Keep the first requests for the player itself. A break can still request help immediately.
         streamInfo.firstMediaAt ??= Date.now();
@@ -4136,21 +4138,23 @@
                 document.querySelector('[data-a-target="video-ad-label"],[data-a-target="video-ad-countdown"]')) return;
             // canplay can fire after just one short part. Leave Twitch free to
             // start on its own. Only a verified live pre-roll bypasses this floor.
+            // MATTEO12SA 40.0.24: a video fed outside the page has no currentSrc, only its handle (found by Astra).
+            const source = thin || recheck ? openingMediaSource(video) : null;
             if (recheck) {
                 const pending = click.refill?.get(video);
-                if (!pending || pending.src !== video.currentSrc || pending.worker !== core.worker) return;
+                if (!pending || pending.src !== source || pending.worker !== core.worker) return;
             }
             if (thin) {
-                if (!video.currentSrc || !core.worker) return;
+                if (!source || !core.worker) return;
                 click.refill ??= new WeakMap();
                 const old = click.refill.get(video);
-                if (old?.src === video.currentSrc && old.worker === core.worker) return;
-                const pending = {src:video.currentSrc, worker:core.worker};
+                if (old?.src === source && old.worker === core.worker) return;
+                const pending = {src:source, worker:core.worker};
                 click.refill.set(video, pending);
                 // One short burst between regular checks. Never wait here or take over native playback.
                 let left = 12;
                 const check = () => {
-                    if (click.refill?.get(video) !== pending || video.currentSrc !== pending.src) return;
+                    if (click.refill?.get(video) !== pending || openingMediaSource(video) !== pending.src) return;
                     if (startReadyLive(video, click, true) && --left > 0) setTimeout(check, 100);
                 };
                 setTimeout(check, 100);
@@ -4168,13 +4172,14 @@
     function recoverOpeningDecoder(video, click) {
         const state = playerBufferState, reload = click?.avcReload;
         if (!reload || reload !== state.reloadId || !click.liveSources || !video?.getVideoPlaybackQuality ||
-            !video.currentSrc || !video.videoWidth || video.currentTime > 0.45 ||
+            !video.videoWidth || video.currentTime > 0.45 ||
             Date.now() < click.at || Date.now() - click.at > 7000) return;
-        const src = video.currentSrc;
+        const src = openingMediaSource(video);
+        if (!src) return;
         const current = () => state.openingClick === click && state.reloadId === reload &&
             location.pathname.toLowerCase() === click.path && !(state.lastUserInputAt >= click.at) &&
             !state.userPausedByInput && !state.userPauseIntent && !isPageHidden() && video.isConnected &&
-            video.currentSrc === src && !video.paused && !video.seeking && !video.ended && !video.error &&
+            openingMediaSource(video) === src && !video.paused && !video.seeking && !video.ended && !video.error &&
             !video.dataset?.tasAdHidden && video.readyState >= 3;
         const owner = () => {
             try {
@@ -5632,7 +5637,7 @@
                 if (managedSessions.get(worker) !== session) return unavailable;
                 if (!session.read && !early) {
                     session.read = true;
-                    vaftLog('Secours mobile reçu pour ' + mobile, 'info');
+                    vaftLog('Liste du secours mobile reçue pour ' + mobile, 'info');
                 }
                 return {id,status:200,body};
             }
@@ -5787,7 +5792,7 @@
                 if (signal?.aborted) throw err;
             } finally { clearTimeout(timer); }
             refusedOpenings.add(opening.channel);
-            vaftLog('Démarrage sans pub refusé par Twitch sur ' + opening.channel + ', demande habituelle', 'warn');
+            vaftLog('Lancement sans pub impossible sur ' + opening.channel + ' : demande habituelle envoyée', 'warn');
             return usual();
         };
         window.fetch = maskAsNative(function(url, init) {
@@ -6465,7 +6470,8 @@
         const videos = [...document.getElementsByTagName('video')].map((v) => {
             const src = v.currentSrc || v.getAttribute('src') || '';
             let where = 'sans source';
-            if (src.startsWith('blob:')) where = 'flux du lecteur';
+            // MATTEO12SA 40.0.24: a video fed outside the page has no address, only its handle.
+            if (src.startsWith('blob:') || (typeof MediaSourceHandle === 'function' && v.srcObject instanceof MediaSourceHandle)) where = 'flux du lecteur';
             else if (src) { try { where = new URL(src, location.href).hostname; } catch { where = 'source illisible'; } }
             return where + (v.dataset.tasAdHidden ? ' (cachée par le script)' : '') + (v.paused ? ', en pause' : '');
         });

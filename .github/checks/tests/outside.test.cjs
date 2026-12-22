@@ -61,6 +61,7 @@ test('after an error of a player using the mode, the video goes through the page
         assert.equal(scope.keepVideoInPage(ours), false, 'once only');
         assert.equal(allow(messages.create(config())), undefined);
         if (storage) assert.ok(Math.abs(storage.matteo12sa_videoInPageUntil - from - 86400000) < 5000);
-        assert.deepEqual(lines, ['warn: Erreur du lecteur : la vidéo repasse par la page de Twitch pendant 24 h']);
+        // The 24 hours are announced only when the choice was really saved.
+        assert.deepEqual(lines, ['warn: Erreur du lecteur : retour au mode vidéo habituel demandé' + (storage ? ' pour 24 h' : ', choix non enregistré')]);
     }
 });

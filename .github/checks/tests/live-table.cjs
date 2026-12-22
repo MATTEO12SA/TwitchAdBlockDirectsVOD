@@ -383,7 +383,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 assertPaced(r);
                 await fake.expectLine(/^Pub détectée sur /);
                 await fake.expectLine(/^Pub bloquée, flux de secours : mobile_feed en \d+p$/);
-                await fake.expectLine(/^Fin de la pub \(durée de la coupure \d+ s\) · pub bloquée, le direct a pris sa place$/);
+                await fake.expectLine(/^Fin de la pub \(durée de la coupure \d+ s\) · pub bloquée, flux de secours envoyé au lecteur$/);
                 assert.ok(!fake.consoleLines.some(l => /^Aucun flux/.test(l)), 'no blank needed\n' + r.detail);
                 const last = r.messages.filter(m => m.key === 'UpdateAdBlockBanner').pop();
                 assert.equal(last.hasAds, false, 'banner off at the end\n' + r.detail);
@@ -402,7 +402,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 assertPaced(r);
                 // The 360p backup's segments are cut from the page's (EXT-X-DISCONTINUITY).
                 assert.ok(r.rows.some(row => row.rewritten && /^#EXT-X-DISCONTINUITY$/m.test(row.text)), 'a cut between the page\'s segments and the backup\'s\n' + r.detail);
-                await fake.expectLine(/^Pub bloquée, flux de secours : autoplay en 360p, pas de meilleure qualité/);
+                await fake.expectLine(/^Pub bloquée, flux de secours : autoplay en 360p, qualité réduite/);
                 await fake.expectLine(/^Fin de la pub/);
                 assert.deepEqual(fake.pageErrors, []);
             } finally { await fake.close(); }
@@ -420,7 +420,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 assertClean(r);
                 assertPaced(r);
                 assertNothingSkipped(r);
-                await fake.expectLine(/^Pub bloquée, flux de secours : autoplay en 360p, pas de meilleure qualité/);
+                await fake.expectLine(/^Pub bloquée, flux de secours : autoplay en 360p, qualité réduite/);
                 await fake.expectLine(/^Secours de meilleure qualité disponible .*mobile_feed/);
                 assert.equal(state.gql.filter(t => t === 'mobile_feed').length, 1);
                 assert.equal(await fake.inWorker(() => Object.values(StreamInfos)[0].ActiveBackupPlayerType), 'mobile_feed');

@@ -58,7 +58,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             const from = await fake.pollUntilBreakEnds();
             assert.notEqual(from, null, 'a player reload is asked at break end');
             assert.ok((await fake.messages(from)).some(m => m.key === 'UpdateAdBlockBanner' && m.hasAds === false), 'banner switched off');
-            await fake.expectLine(/^Fin de la pub \(durée de la coupure \d+(?:\.\d)? s\) · pub bloquée, le direct a pris sa place$/);
+            await fake.expectLine(/^Fin de la pub \(durée de la coupure \d+(?:\.\d)? s\) · pub bloquée, flux de secours envoyé au lecteur$/);
         });
 
         // 40.0.0: the 38.1.0 renumbering of a backup by date or by its own numbers belonged to the 38.5.0 engine. The

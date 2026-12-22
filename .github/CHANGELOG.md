@@ -12,6 +12,8 @@ La vidéo est aussi plus proche du direct et garde moins d’avance, une à deux
 
 Si le lecteur refuse la vidéo (erreur 3000 ou 4000), le script recharge la page une fois et revient au mode habituel pendant 24 heures. Il y revient aussi quand le lecteur plante. Pour réessayer plus tôt, supprimer `matteo12sa_videoInPageUntil` du stockage local. Rien ne change sur les autres navigateurs ni dans les lecteurs intégrés à d’autres sites.
 
+Dans ce mode, la vidéo n’a pas d’adresse dans la page. Les aides au départ et le rapport de pub manquée la reconnaissent autrement.
+
 ### Lancement sans pub
 
 Quand on ouvre un direct, le script le demande à Twitch comme un lecteur intégré et sans l’identifiant de l’appareil. La connexion au compte est conservée. Lors de trois essais connectés, Twitch n’a ajouté aucune pub au lancement sur 18 visites. Avec la demande précédente, il y en avait 8 sur 18. Ces essais sont courts et Twitch peut changer de comportement à tout moment.
@@ -26,8 +28,8 @@ L’idée vient de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adbl
 
 ### Console plus claire
 
-- Un direct ouvert sans pub l’indique : `Aucune pub au lancement de …`. Avant, rien ne s’affichait.
-- La fin d’une pub donne le résultat. Soit le direct a pris sa place, soit l’image a pu attendre parce qu’aucun secours n’était disponible.
+- Un direct ouvert sans pub l’indique : `Aucune pub détectée au lancement de …`. Avant, rien ne s’affichait.
+- La fin d’une pub donne le résultat. Soit un flux de secours a été envoyé au lecteur, soit l’image a pu attendre parce qu’il en manquait un.
 - La ligne `Pub bloquée` précise la qualité du flux de secours.
 - « Au lancement », « pendant le direct » et « pendant la vidéo » remplacent « pré-roll » et « mid-roll ». Le nombre de segments n’apparaît plus que lors d’un démarrage lent.
 

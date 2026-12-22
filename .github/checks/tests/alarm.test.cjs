@@ -235,3 +235,14 @@ test('missed-ad alarm: partial observations from two different videos do not add
     r.wait(1);
     assert.equal(r.lines.length,5);
 });
+
+test('missed-ad alarm: a video fed outside the page is named as the player\'s, a camera is not', () => {
+    const r = alarmRealm();
+    r.run('globalThis.MediaSourceHandle = class {};' + alarmSource);
+    r.page.videos[0].currentSrc = '';
+    r.page.videos[0].srcObject = r.run('new MediaSourceHandle()');
+    r.page.videos.push({ ...r.makeVideo({ src: '' }), srcObject: { getTracks: () => [] } });
+    r.page.adUi = [r.adLabel('Pub · 0:15')];
+    r.wait(3);
+    assert.equal(r.lines[3].text, 'Vidéos sur la page : flux du lecteur ; sans source');
+});

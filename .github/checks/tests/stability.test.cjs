@@ -3011,7 +3011,7 @@ test('AVC opening: re-seek once only when the clock advances over buffered video
         'VOD','time','seek','error','unseekable','low','expired','detached','ended','ad','reload','late','twice',
         'intent','missing-owner','future','third','fourth','pause-later','new-later','input-later','drift',
         'reset-later','vod-later','archive-later','disconnected-later','buffer-later','slow-later','one-frame',
-        'clock-back','late-gesture','visibility-later','lag-first']) {
+        'clock-back','late-gesture','visibility-later','lag-first','handle','handle-replaced','camera']) {
         const {scope}=engine();
         const q=[],actions=[],worker={};
         const now=scope.Date.now();
@@ -3028,6 +3028,11 @@ test('AVC opening: re-seek once only when the clock advances over buffered video
         scope.location.pathname='/test';
         scope.isPageHidden=()=>mode==='hidden';
         scope.setTimeout=(f,ms)=>{q.push([f,ms]);return f;};
+        if(['handle','handle-replaced','camera'].includes(mode)){
+            scope.MediaSourceHandle=class {};
+            video.currentSrc='';
+            video.srcObject=mode==='camera'?{getTracks:()=>[]}:new scope.MediaSourceHandle();
+        }
         if(mode==='missing')delete video.getVideoPlaybackQuality;
         if(mode==='zero')total=0;
         if(mode==='archive')click.liveSources=new WeakSet();
@@ -3085,6 +3090,7 @@ test('AVC opening: re-seek once only when the clock advances over buffered video
                 if(mode==='new')state.openingClick={...click};
                 if(mode==='route')scope.location.pathname='/other';
                 if(mode==='source')video.currentSrc='blob:two';
+                if(mode==='handle-replaced')video.srcObject=new scope.MediaSourceHandle();
                 if(mode==='worker')player.core.worker={};
                 if(mode==='replaced')player.getHTMLVideoElement=()=>({});
                 if(mode==='seek')video.seeking=true;
@@ -3100,7 +3106,7 @@ test('AVC opening: re-seek once only when the clock advances over buffered video
             }
             fn();
         }
-        const expected={freeze:[.67],twice:[.67],third:[1.03],fourth:[1.33]};
+        const expected={freeze:[.67],handle:[.67],twice:[.67],third:[1.03],fourth:[1.33]};
         assert.deepEqual(actions,expected[mode]||[],mode);
         if(['normal','drops','one-frame'].includes(mode))assert.equal(steps,4,mode);
     }
@@ -4219,6 +4225,27 @@ test('a later buffer check never starts a different source, a retired worker or 
         if(mode==='playing')v.paused=false;
         scope.startReadyLive(v,scope.playerBufferState.openingClick,true);
         scope.startReadyLive(v,scope.playerBufferState.openingClick,true);
+        assert.deepEqual(plays,mode==='same'?['monitor']:[],mode);
+    }
+});
+
+// Found by Astra on 22 Dec 2026: fed outside the page, the video has an empty currentSrc and only its handle.
+test('opening outside the page: a thin first range is checked again, for the same handle only',()=>{
+    for(const mode of ['same','replaced','worker','camera','nothing']){
+        const {scope,plays,v,core,ready}=readyPlayer(),timers=[];
+        let end=0.28;
+        scope.MediaSourceHandle=class {};
+        scope.setTimeout=(f,ms)=>{assert.equal(ms,100);timers.push(f);};
+        v.buffered.end=()=>end;
+        v.currentSrc='';
+        v.srcObject=mode==='camera'?{getTracks:()=>[]}:mode==='nothing'?null:new scope.MediaSourceHandle();
+        ready();
+        assert.equal(timers.length,['camera','nothing'].includes(mode)?0:1,mode);
+        end=1.1;
+        if(mode==='replaced')v.srcObject=new scope.MediaSourceHandle();
+        if(mode==='worker')core.worker={};
+        timers.shift()?.();
+        assert.equal(timers.length,0,mode);
         assert.deepEqual(plays,mode==='same'?['monitor']:[],mode);
     }
 });
@@ -5485,27 +5512,37 @@ test('after the archive, follow a new buffered live range once and respect playe
     }
 });
 
-test('console: a start without an ad is written once, an ad or an empty list never claims one', async () => {
+test('console: a start without an ad is written once, never for an ad, a suspect segment, an empty or a finished list', async () => {
     const lines = async (...lists) => {
         const { scope, stream } = engine(), out = [];
-        scope.vaftLog = text => { if (!text.startsWith('[AD DEBUG]')) out.push(text); };
+        scope.vaftLog = text => { if (/^(Aucune pub|Pub détectée)/.test(text)) out.push(text.replace(/ (?:de|sur) test.*/, '')); };
         // The search for a backup is not the subject here: no session is opened, and no timer outlives the test.
         scope.setTimeout = run => { setImmediate(run); return 1; };
         scope.clearTimeout = () => {};
         scope.openBackupSession = async () => null;
         for (const list of lists) { await scope.processPlaylist(media, list, async () => new Response(list)); scope.advance(100); }
         stream.Retired = true;
-        return out.filter(text => text.startsWith('Aucune pub'));
+        for (const message of scope.messages) if (message.key === 'MissedAdAlarm') out.push('alarme');
+        return out;
     };
-    assert.deepEqual(await lines(playlist(100), playlist(101)), ['Aucune pub au lancement de test']);
-    assert.deepEqual(await lines('#EXTM3U\n', playlist(100)), ['Aucune pub au lancement de test']);
-    assert.deepEqual(await lines('#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n' + adTag + commercial, playlist(100)), []);
+    const clean = 'Aucune pub détectée au lancement', suspect = '#EXTINF:2,commercial\nhttps://fixture.invalid/spot.ts\n';
+    const ad = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n' + adTag + commercial;
+    assert.deepEqual(await lines(playlist(100), playlist(101)), [clean]);
+    assert.deepEqual(await lines('#EXTM3U\n', playlist(100)), [clean]);
+    assert.deepEqual(await lines(ad, playlist(100)), ['Pub détectée']);
+    assert.deepEqual(await lines(playlist(100), ad), [clean, 'Pub détectée'], 'an ad that comes later is still written');
+    // Astra's cases, 22 Dec 2026: a segment that is not live and carries no known ad marker raises the alarm. No line may
+    // say at the same time that there is no ad, and a clean list that follows says nothing about the start.
+    assert.deepEqual(await lines(playlist(100, 0) + suspect), ['alarme']);
+    assert.deepEqual(await lines(playlist(100, 1) + suspect), ['alarme']);
+    assert.deepEqual(await lines(playlist(100, 0) + suspect, playlist(101)), ['alarme']);
+    assert.deepEqual(await lines(playlist(100) + '#EXT-X-ENDLIST\n'), []);
 });
 
-test('console: the end of a break never says the live took the place of the ad when the picture had to wait', () => {
-    for (const [backup, blank, wanted, level] of [[3, false, 'pub bloquée, le direct a pris sa place', 'ok'],
-        [3, true, 'pub bloquée, l\'image a pu attendre faute de secours', 'warn'],
-        [0, true, 'pub bloquée, l\'image a pu attendre faute de secours', 'warn'], [0, false, 'pub bloquée', 'ok']]) {
+test('console: the end of a break says what the player was given, and when the picture may have waited', () => {
+    for (const [backup, blank, wanted, level] of [[3, false, ' · pub bloquée, flux de secours envoyé au lecteur', 'ok'],
+        [3, true, ' · pub bloquée, secours absent à un moment : l\'image a pu attendre', 'warn'],
+        [0, true, ' · pub bloquée, secours absent à un moment : l\'image a pu attendre', 'warn'], [0, false, '', 'info']]) {
         const { scope, stream } = engine(), out = [];
         scope.tableBreakStarted(stream, '"MIDROLL"', scope.Date.now());
         scope.vaftLog = (text, kind) => { if (!text.startsWith('[AD DEBUG]')) out.push([text, kind]); };
@@ -5513,6 +5550,6 @@ test('console: the end of a break never says the live took the place of the ad w
         if (blank) scope.tableLogBlank(stream);
         scope.advance(30000);
         scope.tableBreakEnded(stream, scope.Date.now());
-        assert.deepEqual(out.pop(), ['Fin de la pub (durée de la coupure 30 s) · ' + wanted, level]);
+        assert.deepEqual(out.pop(), ['Fin de la pub (durée de la coupure 30 s)' + wanted, level]);
     }
 });

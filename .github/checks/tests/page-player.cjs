@@ -324,7 +324,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                     assert.equal(status, '200 fixture');
                     assert.deepEqual(state.gql.slice(from).map((type, i) => type + (state.gqlHeaders[from + i]['x-device-id'] ? '+device' : '')), expected);
                     assert.ok(state.gqlAuth.slice(from).every(auth => auth === 'OAuth fixture'), 'still signed in');
-                    if (expected.length === 2) await fake.expectLine(/^Démarrage sans pub refusé par Twitch sur fixture_channel/);
+                    if (expected.length === 2) await fake.expectLine(/^Lancement sans pub impossible sur fixture_channel/);
                     assert.deepEqual(fake.pageErrors, []);
                 } finally { await fake.close(); }
             }

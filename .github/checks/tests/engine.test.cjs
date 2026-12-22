@@ -286,12 +286,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  56. 40.0.24: let Twitch's player feed the video from its worker on Edge as it does on Chrome, by changing one key in a
 //      copy of its configuration. A worker crash or a player error brings the video back to the page for a day. On an
 //      error 3000 or 4000 the page is reloaded once, because Twitch keeps the same player on a player reload.
-//  57. 40.0.24: console lines in plain words. A start without an ad and the outcome of each break are written; the
-//      counts of segments stay in the lines of a slow start.
+//      Such a video has no currentSrc: the two opening helpers and the missed-ad report know it by its handle.
+//  57. 40.0.24: console lines in plain words. A start without a known ad and what the player was given in each
+//      break are written, and nothing that was not measured. The counts of segments stay in the lines of a slow start.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '2c5310659b21d73123563294df799434692b323ab9bdcb652cfd7335b3f31508');
+        '2ab62ab6d596974181fbb6796c7a0587dfd3a898098ad53af40d90738b25e84c');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

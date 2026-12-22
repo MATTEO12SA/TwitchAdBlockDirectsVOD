@@ -266,7 +266,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                     assert.ok(allLive(during.text), 'a clean backup reaches the player:\n' + during.text);
                     const given = [...new Set(Object.keys(fake.twitch.state.served).map(u => u.match(/\/backup-autoplay-(\w+)\.m3u8/)?.[1]).filter(Boolean))];
                     assert.deepEqual(given, [height + 'p30'], 'autoplay variants fetched: ' + given);
-                    await fake.expectLine(new RegExp('^Pub bloquée, flux de secours : autoplay en ' + height + 'p, pas de meilleure qualité'));
+                    await fake.expectLine(new RegExp('^Pub bloquée, flux de secours : autoplay en ' + height + 'p, qualité réduite'));
                 } finally { await fake.close(); }
             });
         }

@@ -28,7 +28,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 - **Moins de pubs au lancement.** Le script demande le direct à Twitch d’une façon qui évite souvent la pub d’ouverture. Si Twitch refuse, il reprend la demande habituelle.
 - **Départ plus rapide sur Edge.** Le lecteur de Twitch peut recevoir la vidéo sans attendre la page, souvent occupée juste après le clic. Chrome utilise déjà ce mode.
-- **Console plus claire.** Elle indique si le direct s’est ouvert sans pub, si une pub a été bloquée et si l’image a pu attendre.
+- **Console plus claire.** Elle indique si une pub est détectée au lancement, si une pub a été bloquée et si l’image a pu attendre.
 - **Écran noir au démarrage.** Le script peut retirer l’affiche « hors ligne » restée devant le direct et relancer une image figée après une pub.
 - **Retour en HD.** Le lecteur peut démarrer en 360p si cette piste revient en premier. Le script continue de chercher la HD et préserve ta préférence de qualité.
 
@@ -173,10 +173,10 @@ Si une pub au lancement retarde le direct, laisse l’onglet visible. Copie les 
 | Ligne | Ce que ça veut dire |
 |---|---|
 | `Twitch Ad Block 40.0.24 chargé` | La version 40.0.24 est active. |
-| `Aucune pub au lancement de …` | Twitch a envoyé le direct sans pub au début. |
-| `Démarrage sans pub refusé par Twitch sur …` | Le script a repris la demande habituelle. Une pub peut apparaître au lancement. Le script cherche alors un flux de secours. |
-| `Erreur du lecteur : la vidéo repasse par la page de Twitch pendant 24 h` | Le script coupe le départ rapide sur Edge pendant une journée. Si le lecteur refuse la vidéo, la page se recharge une fois. |
-| `Secours mobile reçu pour …` | Violentmonkey a reçu la liste vidéo mobile. Celle-ci peut encore contenir une pub. |
+| `Aucune pub détectée au lancement de …` | La première liste vidéo envoyée par Twitch ne contient que du direct. |
+| `Lancement sans pub impossible sur …` | Twitch a refusé, mal répondu ou trop tardé. Le script a envoyé la demande habituelle. Une pub peut apparaître au lancement. Il cherche alors un flux de secours. |
+| `Erreur du lecteur : retour au mode vidéo habituel demandé pour 24 h` | Le script coupe le départ rapide sur Edge pendant une journée. Si le lecteur refuse la vidéo, la page se recharge une fois. |
+| `Liste du secours mobile reçue pour …` | Violentmonkey a reçu la liste vidéo mobile. Celle-ci peut encore contenir une pub. |
 | `Différé temporaire` | Le lecteur a reçu une vidéo récente de la même émission. |
 | `Retour au direct … flux disponible` | Le direct est disponible. La lecture peut mettre un instant à le rejoindre. |
 | `Démarrage lent … recherche des secours en cours` | Après trois secondes, la recherche d’un flux du direct continue. |
@@ -185,10 +185,10 @@ Si une pub au lancement retarde le direct, laisse l’onglet visible. Copie les 
 | `Aucun flux de secours sans pub pour l'instant…` | Tous les secours essayés sont indisponibles ou en pub. La pub reste bloquée et l’image peut attendre le retour du direct. |
 | `Pub détectée sur … (au lancement)` ou `(pendant le direct)` | Twitch envoie une pub. |
 | `Pub bloquée, flux de secours : mobile_feed en 1080p` | Le script a transmis des segments du direct au lecteur, ici en 1080p. L’affichage de la vidéo reste à confirmer. |
-| `Pub bloquée … pas de meilleure qualité sans pub pour l'instant` | Seul le 360p est sans pub. Le script continue de chercher la HD. |
+| `Pub bloquée … qualité réduite pour l'instant` | Le premier flux sans pub trouvé est en basse qualité. Par défaut, le script continue de chercher la HD. |
 | `Vidéo en mouvement sur …` | Le lecteur a présenté des images qui avancent. Le délai part du clic sur la chaîne si le script l’a vu, sinon de la détection de la pub. |
-| `Fin de la pub (durée de la coupure 37 s) · pub bloquée, le direct a pris sa place` | La coupure a été suivie pendant 37 secondes et le lecteur a reçu un flux de secours. |
-| `Fin de la pub … l'image a pu attendre faute de secours` | La pub a été retirée, mais il a manqué une vidéo pour la remplacer à un moment de la coupure. |
+| `Fin de la pub (durée de la coupure 37 s) · pub bloquée, flux de secours envoyé au lecteur` | La coupure a été suivie pendant 37 secondes. Le lecteur a reçu des segments du direct à la place de la pub. |
+| `Fin de la pub … secours absent à un moment : l'image a pu attendre` | La pub a été retirée, mais il a manqué une vidéo pour la remplacer à un moment de la coupure. |
 | `Retour au direct sans rechargement (retard 1.4 s)` | Le lecteur a repris sans se recharger, à 1,4 seconde du direct. |
 | `Rechargement du lecteur (passage en AVC pendant la pub, léger)` | Le lecteur change de format. D’autres motifs peuvent apparaître, par exemple un retard sur le direct ou une erreur du lecteur. |
 | `Numérotation du direct absente : numéros pris dans la playlist, flux de secours recalés sur l'heure` | Twitch n’a pas numéroté la vidéo : le script la numérote lui-même, sans rechargement. |

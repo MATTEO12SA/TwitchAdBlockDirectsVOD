@@ -215,7 +215,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                         return { first, second, page: config.features.mseInWorkers.supportedBrowsers.msEdgeChromium, reloads: window.__player.setSrc.length };
                     });
                     assert.deepEqual(result, { first: [!off, 1, 8, 0], second: [false, 1, 8, 0], page: false, reloads: 1 });
-                    const back = fake.consoleLines.filter(line => line.includes('la vidéo repasse par la page de Twitch'));
+                    const back = fake.consoleLines.filter(line => line.includes('retour au mode vidéo habituel demandé pour 24 h'));
                     assert.equal(back.length, off ? 0 : 1);
                     assert.deepEqual(fake.pageErrors, []);
                 } finally { await fake.close(); }
