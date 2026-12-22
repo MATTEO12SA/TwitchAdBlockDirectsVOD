@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 
 const scriptPath = path.join(__dirname, '..', '..', 'vaft.user.js');
-const NODE_FILES = ['tests/release.test.cjs', 'tests/engine.test.cjs', 'tests/stability.test.cjs', 'tests/vod.test.cjs', 'tests/client-ads.test.cjs', 'tests/alarm.test.cjs'];
+const NODE_FILES = ['tests/release.test.cjs', 'tests/engine.test.cjs', 'tests/stability.test.cjs', 'tests/opening.test.cjs', 'tests/vod.test.cjs', 'tests/client-ads.test.cjs', 'tests/alarm.test.cjs'];
 // Each mutant stops at the first file that detects the fault unless --all-files was requested.
 const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/native-xhr.cjs', 'tests/held-break.cjs', 'tests/zero-360p.cjs',
     'tests/page-player-recovery.cjs', 'tests/page-player-mark.cjs', 'tests/page-player-end.cjs', 'tests/page-player-end-2.cjs', 'tests/page-player.cjs', 'tests/live-table.cjs'];
@@ -16,6 +16,18 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['ouverture-type','le direct est encore demandé avec le type qui reçoit la pub', [["for (const op of operations) op.variables.playerType = 'embed';",""]], ['tests/opening.test.cjs']],
+    ['ouverture-appareil','l’identifiant de l’appareil part avec la demande', [["headers.delete('X-Device-Id');",""]], ['tests/opening.test.cjs']],
+    ['ouverture-par-adresse','une chaîne ouverte par son adresse garde sa pub', [["/^PlaybackAccessToken(?:_Template)?$/","/^PlaybackAccessToken$/"]], ['tests/opening.test.cjs']],
+    ['ouverture-refus-transmis','le refus de Twitch arrive au lecteur', [["const answer = response.ok && await response.clone().json();","return response; const answer = null;"]], ['tests/opening.test.cjs']],
+    ['ouverture-jeton-interdit','un jeton interdit est donné au lecteur', [["&& !JSON.parse(token.value).authorization?.forbidden",""]], ['tests/opening.test.cjs']],
+    ['ouverture-refus-oublie','chaque ouverture attend un nouveau refus', [["refusedOpenings.add(opening.channel);",""]], ['tests/opening.test.cjs']],
+    ['ouverture-attente','une demande sans réponse bloque le direct', [["setTimeout(resolve, 2500)","setTimeout(resolve, 25000)"]], ['tests/opening.test.cjs']],
+    ['ouverture-annulee','une demande annulée repart', [["if (signal?.aborted) throw err;",""]], ['tests/opening.test.cjs']],
+    ['ouverture-vod','une rediffusion perd sa session', [["op.variables.isLive === true && op.variables.isVod !== true && !op.variables.vodID)","true)"]], ['tests/opening.test.cjs']],
+    ['ouverture-lecteur-integre','le lecteur intégré change aussi de demande', [["if (_isNested || !/^https:\\/\\/(?:www\\.)?twitch\\.tv$/.test(location.origin)) return null;",""]], ['tests/opening.test.cjs']],
+    ['ouverture-lot-incomplet','une réponse manque dans un lot de chaînes', [["tokens.length === opening.count &&",""]], ['tests/opening.test.cjs']],
+    ['ouverture-corps-lu','la réponse déjà lue ne sert plus au lecteur', [["await response.clone().json()","await response.json()"]], ['tests/opening.test.cjs']],
     ['page-avc-hd-absente','la piste HD de la page reste ignorée après un tour vide', [['tablePickVariant(master, {...source, Codecs:\'avc1\'}, 360)?.url','false']], ['tests/stability.test.cjs']],
     ['page-avc-hd-perimee','la réponse HD tardive relance une autre visite', [['waiting() && matches() && switchOnPageVideo(r.body)','waiting() && switchOnPageVideo(r.body)']], ['tests/stability.test.cjs']],
     ['archive-refusee','une liste interdite est redemandée', [["!['access','http','gap'].includes(error?.message)","error?.message !== 'gap'"]], ['tests/stability.test.cjs']],
@@ -395,6 +407,9 @@ const groups = {
         'lecteur-mort-en-boucle','lecteur-mort-ignore','molette-coupe','onglet-cache-avoue',
         'son-geste-ignore','timestamp-cite','secours-jamais-pris','incrustation-prise-pour-coupure',
         'vod-incrustee-passe', 'vod-incrustee-maitre-oublie', 'vod-incrustee-coupure', 'vod-incrustee-numero','vod-titre'],
+    opening: ['ouverture-type','ouverture-appareil','ouverture-par-adresse','ouverture-refus-transmis',
+        'ouverture-jeton-interdit','ouverture-refus-oublie','ouverture-attente','ouverture-annulee',
+        'ouverture-vod','ouverture-lecteur-integre','ouverture-lot-incomplet','ouverture-corps-lu'],
     vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large','vod-contexte'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
     alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette','alarme-retard','alarme-visite']

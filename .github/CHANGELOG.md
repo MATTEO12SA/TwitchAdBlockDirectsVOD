@@ -1,5 +1,19 @@
 # Journal des versions
 
+## 40.0.23 — 22 décembre 2026
+
+Quand on ouvre un direct, le script le demande à Twitch comme un lecteur intégré et sans l’identifiant de l’appareil. La connexion au compte est conservée. Lors de nos essais, Twitch n’a pas ajouté de pub au lancement. Avec la demande précédente, elle était présente sur cinq des six mêmes chaînes. Ces essais sont courts et Twitch peut changer de comportement à tout moment.
+
+La demande change aussi quand une chaîne s’ouvre par son adresse, dans un nouvel onglet ou après un rechargement de la page. Le script ne modifiait pas ce cas auparavant.
+
+Si Twitch refuse, répond mal ou ne répond pas en 2,5 secondes, le script envoie la demande habituelle. Il la garde pour cette chaîne jusqu’au rechargement de la page. Le filtrage et les flux de secours restent en place si une pub apparaît.
+
+Les pubs en cours de direct, les rediffusions, le mini-lecteur et les lecteurs intégrés à d’autres sites ne changent pas. Pour revenir à la demande habituelle, mettre `matteo12sa_openingWithoutAd` à `false`, puis recharger Twitch.
+
+L’idée vient de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0). Son code n’a pas été copié.
+
+Cette version part de la 40.0.21. La 40.0.22 n’a pas été publiée.
+
 ## 40.0.21 — 19 décembre 2026
 
 Après une publicité au lancement, l’affiche « hors ligne » de la chaîne pouvait rester devant le direct déjà en lecture. Le script rend cette affiche transparente sans recharger le lecteur. Si Twitch arrête la vidéo après les premières secondes faute de données, le script peut aussi demander une reprise à leur retour. Une pause volontaire reste prioritaire.

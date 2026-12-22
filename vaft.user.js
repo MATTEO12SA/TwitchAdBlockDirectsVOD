@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.21
+// @version      40.0.23
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.21';
+    const MATTEO12SA_VERSION = '40.0.23';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -121,6 +121,7 @@
             // autoplay variants don't transition cleanly back to main stream variants.
         ];
         scope.ForceAccessTokenPlayerType = 'popout';
+        scope.OpeningWithoutAd = true;// MATTEO12SA 40.0.23: page only, see askWithoutOpeningAd. Off with localStorage matteo12sa_openingWithoutAd = false.
         scope.PreferLowQualityBackup = true;// autoplay (360p) as last-resort backup when all Source types are ad-laden. Default on; set twitchAdSolutions_preferLowQualityBackup=false to disable.
         scope.RecoverFromSilentMute = true;// On hard reload, if the element is already muted but vaft has successfully unmuted at any point earlier this session, treat it as a silent Twitch re-mute and recover via the backstop. Default on; set twitchAdSolutions_recoverFromSilentMute=false to disable (useful for users who deliberately mute mid-session).
         scope.DisablePostBreakWedge = false;// Post-break video-wedge recovery (mirrors GosuDRM/TTV-AB _checkPostBreakWedge, v12.0.0). Detects "audio running, video frozen" after an ad break — playhead advancing while the decoder emits no new frames — via getVideoPlaybackQuality().totalVideoFrames, which the currentTime-based freeze checks can't see. Default on. Set twitchAdSolutions_disablePostBreakWedge=true to turn it OFF.
@@ -5683,6 +5684,53 @@
             }
             return changed ? JSON.stringify(data) : text;
         };
+        // MATTEO12SA 40.0.23: Twitch stitches the opening ad into the session it gives for this token. Asked as 'embed' and
+        // without the device ID, the session came without one: 0 ad in 88 anonymous tries and 6 signed-in visits, against 34
+        // and 5 as 'popout' with it (22 Dec 2026). Idea from Purple AdBlock (arthurbolsoni, Apache-2.0), not its code.
+        // Any refusal sends the usual request, then that channel keeps the usual request until the page is reloaded.
+        const refusedOpenings = new Set();
+        const withoutOpeningAd = text => {
+            if (!OpeningWithoutAd || ForceAccessTokenPlayerType !== 'popout' ||
+                typeof text !== 'string' || !text.includes('PlaybackAccessToken')) return null;
+            let data;
+            try { data = JSON.parse(text); } catch { return null; }
+            const operations = Array.isArray(data) ? data : [data];
+            // Only live tokens: the device ID also serves the other operations of a batch.
+            // '_Template' is the request written in the page itself: a channel opened by its address or reloaded uses that one.
+            if (!operations.length || !operations.every(op => /^PlaybackAccessToken(?:_Template)?$/.test(op?.operationName) &&
+                op.variables?.playerType && op.variables.playerType !== 'picture-by-picture' && op.variables.login &&
+                op.variables.isLive === true && op.variables.isVod !== true && !op.variables.vodID)) return null;
+            if (_isNested || !/^https:\/\/(?:www\.)?twitch\.tv$/.test(location.origin)) return null;
+            const channel = operations.map(op => op.variables.login).join();
+            if (refusedOpenings.has(channel)) return null;
+            for (const op of operations) op.variables.playerType = 'embed';
+            return {channel, count:operations.length, body:JSON.stringify(data)};
+        };
+        const askWithoutOpeningAd = async (self, url, init, opening, usual) => {
+            const signal = init?.signal ?? url.signal;
+            let timer;
+            const ask = async () => {
+                const headers = new Headers(init?.headers ?? url.headers);
+                headers.delete('X-Device-Id');
+                headers.delete('Device-ID');
+                const response = await realFetch.call(self, url, { ...init, headers, body:opening.body });
+                const answer = response.ok && await response.clone().json();
+                const tokens = Array.isArray(answer) ? answer : [answer];
+                return tokens.length === opening.count && tokens.every(one => {
+                    const token = one?.data?.streamPlaybackAccessToken;
+                    return token?.signature && token.value && !JSON.parse(token.value).authorization?.forbidden;
+                }) && response;
+            };
+            try {
+                const response = await Promise.race([ask(), new Promise(resolve => { timer = setTimeout(resolve, 2500); })]);
+                if (response) return response;
+            } catch (err) {
+                if (signal?.aborted) throw err;
+            } finally { clearTimeout(timer); }
+            refusedOpenings.add(opening.channel);
+            vaftLog('Démarrage sans pub refusé par Twitch sur ' + opening.channel + ', demande habituelle', 'warn');
+            return usual();
+        };
         window.fetch = maskAsNative(function(url, init) {
             const request = typeof Request === 'function' && url instanceof Request;
             const href = typeof url === 'string' ? url : request ? url.url : url instanceof URL ? url.href : '';
@@ -5718,13 +5766,18 @@
                 }
                 if (typeof init?.body === 'string') {
                     const body = rewriteToken(init.body);
-                    if (body !== init.body) return realFetch.call(this, url, { ...init, body });
+                    const usual = () => realFetch.call(this, url, { ...init, body });
+                    const opening = withoutOpeningAd(init.body);
+                    if (opening) return askWithoutOpeningAd(this, url, init, opening, usual);
+                    if (body !== init.body) return usual();
                 } else if (request && init?.body == null && url.body && !url.bodyUsed && (init?.method || url.method).toUpperCase() === 'POST') {
                     let copy;
                     try { copy = url.clone(); } catch { return realFetch.apply(this, arguments); }
                     return copy.text().then(text => {
                         const body = rewriteToken(text);
-                        return realFetch.call(this, url, body === text ? init : { ...init, body });
+                        const usual = () => realFetch.call(this, url, body === text ? init : { ...init, body });
+                        const opening = withoutOpeningAd(text);
+                        return opening ? askWithoutOpeningAd(this, url, init, opening, usual) : usual();
                     }, () => realFetch.call(this, url, init));
                 }
             }
@@ -5866,6 +5919,10 @@
         if (localStorage.getItem('matteo12sa_untrackedReload') === 'false') {
             UntrackedReload = false;
             vaftLog('[AD DEBUG] Untracked-playlist reload disabled via localStorage');
+        }
+        if (localStorage.getItem('matteo12sa_openingWithoutAd') === 'false') {// MATTEO12SA 40.0.23
+            OpeningWithoutAd = false;
+            vaftLog('[AD DEBUG] Opening without an ad disabled via localStorage — the page token is asked as ' + ForceAccessTokenPlayerType);
         }
         if (localStorage.getItem('matteo12sa_stripVodAds') === 'false') {// MATTEO12SA 40.0.0
             StripVodAds = false;

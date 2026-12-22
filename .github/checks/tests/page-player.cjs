@@ -309,5 +309,25 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 assert.deepEqual(fake.pageErrors, []);
             } finally { await fake.close(); }
         });
+
+        await t.test('a live channel is asked without its opening ad, unless Twitch refuses or the option is off', async () => {
+            const allowed = '{"authorization":{"forbidden":false}}', refused = '{"authorization":{"forbidden":true}}';
+            for (const [value, off, expected] of [[allowed, false, ['embed']], [refused, false, ['embed', 'popout+device']], [allowed, true, ['popout+device']]]) {
+                const fake = await openPlayer(browser, off ? { before: ["localStorage.setItem('matteo12sa_openingWithoutAd', 'false');"] } : {});
+                try {
+                    const state = fake.twitch.state, from = state.gql.length;
+                    state.pageToken = value;
+                    const status = await fake.page.evaluate(() => fetch('https://gql.twitch.tv/gql', { method: 'POST',
+                        headers: { 'Client-ID': 'fixture', 'X-Device-Id': 'fixture-device', Authorization: 'OAuth fixture' },
+                        body: JSON.stringify({ operationName: 'PlaybackAccessToken', variables: { isLive: true, isVod: false, vodID: '', playerType: 'site', login: 'fixture_channel' } })
+                    }).then(async r => r.status + ' ' + (await r.json()).data.streamPlaybackAccessToken.signature, e => 'error: ' + e.message));
+                    assert.equal(status, '200 fixture');
+                    assert.deepEqual(state.gql.slice(from).map((type, i) => type + (state.gqlHeaders[from + i]['x-device-id'] ? '+device' : '')), expected);
+                    assert.ok(state.gqlAuth.slice(from).every(auth => auth === 'OAuth fixture'), 'still signed in');
+                    if (expected.length === 2) await fake.expectLine(/^Démarrage sans pub refusé par Twitch sur fixture_channel/);
+                    assert.deepEqual(fake.pageErrors, []);
+                } finally { await fake.close(); }
+            }
+        });
     });
 }

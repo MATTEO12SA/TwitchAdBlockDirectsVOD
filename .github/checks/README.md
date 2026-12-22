@@ -27,6 +27,7 @@ Sous Windows, les tests cherchent aussi Edge et Chrome. Les variables `VAFT_TEST
 ### Lire les résultats
 
 - Les tests Node couvrent la version, l’intégrité du moteur, les secours, les balises publicitaires, la VOD, les pubs côté page et les alertes.
+- `opening.test.cjs` vérifie la demande envoyée à l’ouverture d’un direct. Il couvre les refus de Twitch, l’absence de réponse, l’annulation, les rediffusions et les lecteurs intégrés. Un cas de `page-player.cjs` refait ce contrôle dans un navigateur. Pour vérifier les défauts volontaires, lancer `node mutants.cjs --node-only` avec les identifiants qui commencent par `ouverture-`.
 - Le diagnostic du démarrage est vérifié avec un pré-roll, un secours mobile en pub, une erreur du lecteur et une reprise tardive. Les tests écartent les alertes après un changement de chaîne, en pause volontaire et dans un onglet masqué.
 - Pour vérifier la deuxième lecture mobile, l’absence d’ancienne vidéo, la mesure des images et le changement de lecteur, lancer `node mutants.cjs --node-only depart-mobile depart-mobile-perime depart-image volume-detruit intervalle-mobile intervalle-mobile-retard intervalle-decale`.
 - Dans `live-table.cjs`, les quatre cas `clocked pre-roll` partagent une horloge entre toutes les qualités. Le scénario fMP4 reprend la structure de fenêtres publicitaires observées sur Twitch, avec quatre à six segments sans numéro de direct ni préchargement. Le retour progressif est simulé. Le faux serveur vérifie les listes et les requêtes. Il ne décode pas de vidéo réelle.

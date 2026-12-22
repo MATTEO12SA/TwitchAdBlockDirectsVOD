@@ -409,7 +409,7 @@ function fakeTwitch() {
             else if (failure === 204) return reply('', 'application/json', 204);
             else if (failure) return reply('{"error":"fixture"}', 'application/json', failure);
             const session = playerType === 'site' && (platform === 'android' || platform === 'ios') ? 'site-' + platform : playerType;
-            return reply(JSON.stringify({ data: { streamPlaybackAccessToken: { value: 'backup-' + session, signature: 'fixture' } } }), 'application/json');
+            return reply(JSON.stringify({ data: { streamPlaybackAccessToken: { value: state.pageToken || 'backup-' + session, signature: 'fixture' } } }), 'application/json');
         }
         if (url.href.startsWith(EDGE)) return reply('', url.pathname.endsWith('.mp4') ? 'video/mp4' : 'video/mp2t');
         state.unknown.push(url.origin + url.pathname);

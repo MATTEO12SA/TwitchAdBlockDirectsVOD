@@ -280,10 +280,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Check for late freezes through 1.5 s. Overlap a higher AVC list only for the same unused 360p or 720p mobile answer.
 //      Uncover a stale offline poster only above the confirmed playing live. Track worker-backed media by handle.
 //      Recover once if IVS ends the first segment on underflow and pauses despite the same source refilling.
+//  55. 40.0.23: ask the page's own live token as 'embed' without the device ID, so that Twitch opens the stream without
+//      an ad (idea of Purple AdBlock, Apache-2.0, not its code). Cover the request written in the page itself.
+//      Any refusal, or no answer within 2.5 s, sends the usual request. VOD, embeds and mixed batches are unchanged.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'd2a1bd75e3a89de1e3a52e42b06d2109c127faaadfa4aff37e8983a6b04d9cad');
+        '1293c0ded0730d0e9abf624bc3219171dd6ab1c6fa03f69598d7a32b3760a1fc');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
