@@ -4707,6 +4707,8 @@ test('backup with the login: it never passes a session being opened for an AVC p
     await ended.turn();
     ended.lane.generation++;
     ended.account(hevcVariant('2560x1440', 'account'));
+    await ended.turn();
+    ended.regular(null);
     assert.equal(await ended.run, false);
     assert.equal(ended.type(), undefined);
 });
