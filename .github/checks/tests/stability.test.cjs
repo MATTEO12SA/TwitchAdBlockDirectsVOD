@@ -4631,6 +4631,86 @@ test('backup with the login: no answer or a refusal leaves the search of 40.0.24
     }
 });
 
+// Found by Astra on 445fb8c: the one-second limit did not cover the wait for another session.
+function accountRace(codecs, resolution) {
+    const context = accountFixture(codecs, resolution);
+    const { scope, stream, lane, answers } = context;
+    const race = { ...context, given: false };
+    stream.BackupEncodingsM3U8Cache.mobile_feed = null;
+    answers.mobile_feed = () => new Promise(resolve => { race.regular = resolve; });
+    answers['site-account'] = () => new Promise(resolve => { race.account = resolve; });
+    scope.setTimeout = () => {};
+    race.turn = () => new Promise(resolve => setImmediate(resolve));
+    race.run = context.open().then(result => { race.given = result; return result; });
+    race.type = () => lane.backup?.playerType;
+    return race;
+}
+
+test('backup with the login: once ready in the player\'s format, it does not wait for a slow session', async () => {
+    for (const slow of ['mobile_feed', 'site', 'popout', 'embed']) {
+        const context = accountFixture();
+        const { stream, lane, answers } = context;
+        answers['site-account'] = hevcVariant('2560x1440', 'account');
+        answers.popout = answers.embed = variant('1920x1080', 60, 'web');
+        for (const type of ['popout', 'embed']) if (type !== slow) lane.backupTried.add(type);
+        stream.BackupEncodingsM3U8Cache[slow] = null;
+        let answer;
+        answers[slow] = () => new Promise(resolve => { answer = resolve; });
+        const run = context.open();
+        for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+        const chosen = lane.backup?.playerType;// before the slow session answers
+        answer?.(null);
+        assert.equal(await run, true, slow);
+        assert.equal(chosen, 'site-account', slow);
+    }
+});
+
+test('backup with the login: refused, in another codec or smaller, it does not pass a session being opened', async () => {
+    for (const answer of [null, variant('1920x1080', 60, 'account-avc'), hevcVariant('640x360', 'account-low')]) {
+        const race = accountRace();
+        await race.turn();
+        race.account(answer);
+        await race.turn();
+        assert.equal(race.given, false);
+        race.regular(hevcVariant('2560x1440', 'regular'));
+        assert.equal(await race.run, true);
+        assert.equal(race.type(), 'mobile_feed');
+    }
+});
+
+test('backup with the login: taken first, then found with an ad, the session being opened is used without a second request', async () => {
+    const race = accountRace();
+    await race.turn();
+    race.account(hevcVariant('2560x1440', 'account'));
+    await race.turn();
+    assert.equal(race.type(), 'site-account');
+    race.lane.backup = null;
+    race.stream.BackupSessionAdSince['site-account'] = race.scope.Date.now();
+    const next = race.open();
+    race.regular(hevcVariant('2560x1440', 'regular'));
+    assert.equal(await next, true);
+    assert.equal(race.type(), 'mobile_feed');
+    assert.deepEqual(race.asked, ['site-account', 'mobile_feed']);
+});
+
+test('backup with the login: it never passes a session being opened for an AVC player, nor after the break', async () => {
+    const avc = accountRace('avc1.4d', '1920x1080');
+    await avc.turn();
+    avc.account(variant('1920x1080', 60, 'account'));
+    await avc.turn();
+    assert.equal(avc.given, false);
+    avc.regular(variant('1920x1080', 60, 'regular'));
+    assert.equal(await avc.run, true);
+    assert.equal(avc.type(), 'mobile_feed');
+
+    const ended = accountRace();
+    await ended.turn();
+    ended.lane.generation++;
+    ended.account(hevcVariant('2560x1440', 'account'));
+    assert.equal(await ended.run, false);
+    assert.equal(ended.type(), undefined);
+});
+
 test('backup with the login: an AVC player does not wait for it at the end of a round', async () => {
     const context = accountFixture('avc1.4d', '1920x1080');
     const { scope, lane, answers } = context;

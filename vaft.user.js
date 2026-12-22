@@ -2564,7 +2564,25 @@
                 let master = streamInfo.BackupEncodingsM3U8Cache[playerType];
                 const age = Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0);
                 const kept = !!master && age < WarmBackupMaxAgeMs;
-                if (!kept) master = await openBackupSession(streamInfo, playerType, realFetch);
+                if (!kept) {
+                    const regular = openBackupSession(streamInfo, playerType, realFetch);
+                    const pending = account >= 0 && !lane.backupTried.has('site-account') && streamInfo.BackupOpening.get('site-account');
+                    if (pending && ['hevc', 'av1'].includes(videoCodecFamily(want.Codecs))) {
+                        // A slow session must not hide the one with the login once that one is ready (found and fixed by
+                        // Astra). Only an exact match may pass in front.
+                        const ready = Symbol();
+                        master = await Promise.race([regular, pending.then(() => ready, () => ready)]);
+                        if (master === ready) {
+                            if (!active()) return false;
+                            if (sameFormat('site-account') && takeAccount()) {
+                                // It may still carry an ad: the session being opened stays eligible, without a second request.
+                                lane.backupTried.delete(playerType);
+                                return true;
+                            }
+                            master = await regular;
+                        }
+                    } else master = await regular;
+                }
                 if (!active()) return false;
                 if (!master) {
                     vaftLog('[AD DEBUG] Live table: no ' + playerType + ' session');

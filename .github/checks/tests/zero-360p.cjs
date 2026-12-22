@@ -313,6 +313,19 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             });
         }
 
+        await t.test('a slow backup does not hide the one with the login, already ready: no change of codec', async () => {
+            const { fake, state, reloads } = await signedIn({ setup: state => { state.slowTokens = { popout: 4000 }; } });
+            try {
+                state.mainAds = true;
+                const started = Date.now();
+                const { type } = await backupGiven(fake);
+                assert.equal(type, 'site-account');
+                assert.ok(Date.now() - started < 3000, 'given before the slow answer');
+                assert.deepEqual(await reloads(), []);
+                assert.deepEqual(fake.pageErrors, []);
+            } finally { await fake.close(); }
+        });
+
         for (const [name, setup] of [
             ['refused', state => { state.fail.account = 403; }],
             ['carries the ad too', state => { state.backupAds = true; state.backupAdsTypes = ['site-account']; }],

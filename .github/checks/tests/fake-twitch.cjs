@@ -408,11 +408,11 @@ function fakeTwitch() {
             if (failure === 'slow') await wait(7000);
             else if (failure === 204) return reply('', 'application/json', 204);
             else if (failure) return reply('{"error":"fixture"}', 'application/json', failure);
-            // 40.0.25: accountDelayMs / fail.account = delay / HTTP status of the Android site token asked with the login.
+            // 40.0.25: fail.account = HTTP status of the Android site token asked with the login. slowTokens = delay by session.
             const account = playerType === 'site' && platform === 'android' && !!headers['authorization'];
-            if (account && state.accountDelayMs) await wait(state.accountDelayMs);
             if (account && state.fail.account) return reply('{"error":"fixture"}', 'application/json', state.fail.account);
             const session = account ? 'site-account' : playerType === 'site' && (platform === 'android' || platform === 'ios') ? 'site-' + platform : playerType;
+            if (state.slowTokens?.[session]) await wait(state.slowTokens[session]);
             return reply(JSON.stringify({ data: { streamPlaybackAccessToken: { value: state.pageToken?.(playerType) || 'backup-' + session, signature: 'fixture' } } }), 'application/json');
         }
         if (url.href.startsWith(EDGE)) return reply('', url.pathname.endsWith('.mp4') ? 'video/mp4' : 'video/mp2t');

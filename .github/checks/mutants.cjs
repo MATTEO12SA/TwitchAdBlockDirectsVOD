@@ -24,6 +24,10 @@ const MUTANTS = [
     ['compte-attente-avc','un lecteur AVC attend le compte pour rien', [["opening && left > 0 && ['hevc', 'av1'].includes(videoCodecFamily(want.Codecs))","opening && left > 0"]], ['tests/stability.test.cjs']],
     ['compte-redemande','un refus du compte est redemandé à chaque tour', [["Date.now() - streamInfo.AccountAskedAt >= 10000","Date.now() - streamInfo.AccountAskedAt >= 0"]], ['tests/stability.test.cjs']],
     ['compte-anonyme','le secours avec le compte part sans le compte', [["if (withLogin || !BackupAsOwnViewer ||","if (!BackupAsOwnViewer ||"]], ['tests/stability.test.cjs']],
+    ['compte-derriere-lent','le secours avec le compte, déjà prêt, attend un secours lent', [["if (pending && ['hevc', 'av1'].includes(videoCodecFamily(want.Codecs))) {","if (false) {"]], ['tests/stability.test.cjs']],
+    ['compte-course-avc','un lecteur AVC prend le compte devant un secours en cours', [["if (pending && ['hevc', 'av1'].includes(videoCodecFamily(want.Codecs))) {","if (pending) {"]], ['tests/stability.test.cjs']],
+    ['compte-course-basse','le compte passe devant avec une qualité plus basse', [["if (sameFormat('site-account') && takeAccount()) {","if (takeAccount()) {"]], ['tests/stability.test.cjs']],
+    ['compte-course-oubli','le secours en cours est abandonné quand celui du compte a une pub', [["                                lane.backupTried.delete(playerType);\n                                return true;","                                return true;"]], ['tests/stability.test.cjs']],
     ['compte-web','le secours avec le compte est demandé comme la page', [["withLogin || playerType == 'autoplay'","playerType == 'autoplay'"]], ['tests/stability.test.cjs']],
     ['ouverture-type','le direct est encore demandé avec le type qui reçoit la pub', [["for (const op of operations) op.variables.playerType = 'embed';",""]], ['tests/opening.test.cjs']],
     ['ouverture-appareil','l’identifiant de l’appareil part avec la demande', [["headers.delete('X-Device-Id');",""]], ['tests/opening.test.cjs']],
@@ -390,7 +394,7 @@ const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
     stability: [
-        'compte-au-lancement','compte-sans-connexion','compte-devine','compte-devant','compte-attente-longue','compte-attente-avc','compte-redemande','compte-anonyme','compte-web',
+        'compte-au-lancement','compte-sans-connexion','compte-devine','compte-devant','compte-attente-longue','compte-attente-avc','compte-redemande','compte-anonyme','compte-web','compte-derriere-lent','compte-course-avc','compte-course-basse','compte-course-oubli',
         '360p-devant','annonce-direct-refusee','avance-minuscule','avance-sans-reserve',
         'console-lancement-repete','console-lancement-suspect','console-attente-tue',
         'console-type-invente','console-type-ouverture','console-type-simule','hors-page-reserve','hors-page-decodeur',
