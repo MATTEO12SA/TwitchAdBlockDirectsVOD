@@ -28,7 +28,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 - **Moins de pubs au lancement.** Le script demande le direct à Twitch d’une façon qui évite souvent la pub d’ouverture. Si Twitch refuse, il reprend la demande habituelle.
 - **Départ plus rapide sur Edge.** Le lecteur de Twitch peut recevoir la vidéo sans attendre la page, souvent occupée juste après le clic. Chrome utilise déjà ce mode.
-- **Console plus claire.** Elle indique si une pub est détectée au lancement, si une pub a été bloquée et si l’image a pu attendre.
+- **Console plus claire.** Elle indique le type de pub (pré-roll ou mid-roll), si la pub a été bloquée et si l’image a pu attendre.
 - **Écran noir au démarrage.** Le script peut retirer l’affiche « hors ligne » restée devant le direct et relancer une image figée après une pub.
 - **Retour en HD.** Le lecteur peut démarrer en 360p si cette piste revient en premier. Le script continue de chercher la HD et préserve ta préférence de qualité.
 
@@ -166,36 +166,41 @@ Le [journal des versions](.github/CHANGELOG.md) décrit les autres réglages.
 
 Sur Twitch, appuie sur **F12**, ouvre **Console** et saisis **`TAB40`** dans le champ de filtre. Le nom du fichier contient aussi MATTEO12SA et peut apparaître dans les erreurs d’autres services.
 
-Si une pub au lancement retarde le direct, laisse l’onglet visible. Copie les lignes **Démarrage lent** et **Vidéo en mouvement** avec la version du script. En cas d’écran noir persistant, la première alerte suffit. Le diagnostic reste dans ta console.
+Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes **Démarrage lent** et **Vidéo en mouvement** avec la version du script. En cas d’écran noir persistant, la première alerte suffit. Le diagnostic reste dans ta console.
 
 **Exemple de démarrage lent.** Si le flux est trouvé à 30 099 ms et que la vidéo avance à 30 444 ms, le lecteur a mis 345 ms à afficher le direct après la recherche. L’essentiel des 30 secondes s’est écoulé avant qu’un flux soit disponible. Si l’image se fige ensuite, précise aussi quand et pendant combien de temps.
+
+**Les types de pub.** Un **pré-roll** passe au lancement du direct ou de la rediffusion. Un **mid-roll** passe au milieu. Un **post-roll** passe à la fin d’une rediffusion.
 
 | Ligne | Ce que ça veut dire |
 |---|---|
 | `Twitch Ad Block 40.0.24 chargé` | La version 40.0.24 est active. |
-| `Aucune pub détectée au lancement de …` | La première liste vidéo envoyée par Twitch ne contient que du direct. |
-| `Lancement sans pub impossible sur …` | Twitch a refusé, mal répondu ou trop tardé. Le script a envoyé la demande habituelle. Une pub peut apparaître au lancement. Il cherche alors un flux de secours. |
+| `Aucun pré-roll détecté sur …` | La première liste vidéo envoyée par Twitch ne contient que du direct. |
+| `Lancement sans pré-roll impossible sur …` | Twitch a refusé, mal répondu ou trop tardé. Le script a envoyé la demande habituelle. Un pré-roll peut arriver. Il cherche alors un flux de secours. |
 | `Erreur du lecteur : retour au mode vidéo habituel demandé pour 24 h` | Le script coupe le départ rapide sur Edge pendant une journée. Si le lecteur refuse la vidéo, la page se recharge une fois. |
-| `Liste du secours mobile reçue pour …` | Violentmonkey a reçu la liste vidéo mobile. Celle-ci peut encore contenir une pub. |
+| `Flux de secours mobile_feed : liste vidéo reçue pour …` | Violentmonkey a reçu la liste vidéo mobile. Celle-ci peut encore contenir une pub. |
 | `Différé temporaire` | Le lecteur a reçu une vidéo récente de la même émission. |
 | `Retour au direct … flux disponible` | Le direct est disponible. La lecture peut mettre un instant à le rejoindre. |
 | `Démarrage lent … recherche des secours en cours` | Après trois secondes, la recherche d’un flux du direct continue. |
 | `Démarrage lent … aucun secours utilisable au premier essai` | La première recherche a échoué. Si le script a observé une pub sur le flux mobile, il l’indique. |
 | `Démarrage lent … flux trouvé … mouvement non confirmé` | Le lecteur a reçu une liste de vidéos. Le script précise si des données manquent, si les images se figent ou si le navigateur signale une erreur. |
 | `Aucun flux de secours sans pub pour l'instant…` | Tous les secours essayés sont indisponibles ou en pub. La pub reste bloquée et l’image peut attendre le retour du direct. |
-| `Pub détectée sur … (au lancement)` ou `(pendant le direct)` | Twitch envoie une pub. |
-| `Pub bloquée, flux de secours : mobile_feed en 1080p` | Le script a transmis des segments du direct au lecteur, ici en 1080p. L’affichage de la vidéo reste à confirmer. |
+| `Pub détectée sur … (pré-roll)` ou `(mid-roll)` | Twitch envoie une pub. Sans type indiqué par Twitch, une pub arrivée en plein direct s’affiche sans parenthèses. |
+| `Pub bloquée (mid-roll), flux de secours : mobile_feed en 1080p` | Le script a transmis des segments du direct au lecteur, ici en 1080p. L’affichage de la vidéo reste à confirmer. |
 | `Pub bloquée … qualité réduite pour l'instant` | Le premier flux sans pub trouvé est en basse qualité. Par défaut, le script continue de chercher la HD. |
-| `Vidéo en mouvement sur …` | Le lecteur a présenté des images qui avancent. Le délai part du clic sur la chaîne si le script l’a vu, sinon de la détection de la pub. |
-| `Fin de la pub (durée de la coupure 37 s) · pub bloquée, flux de secours envoyé au lecteur` | La coupure a été suivie pendant 37 secondes. Le lecteur a reçu des segments du direct à la place de la pub. |
+| `Flux de secours de meilleure qualité : mobile_feed en 1080p` | Le script a trouvé un flux de secours de meilleure qualité que le premier. |
+| `Vidéo en mouvement sur …` | Le lecteur a présenté des images qui avancent. Le délai part du clic sur la chaîne si le script l’a vu, sinon de la détection du pré-roll. |
+| `Fin de la pub (mid-roll, coupure de 37 s) · pub bloquée, flux de secours envoyé au lecteur` | La coupure a été suivie pendant 37 secondes. Le lecteur a reçu des segments du direct à la place de la pub. |
 | `Fin de la pub … secours absent à un moment : l'image a pu attendre` | La pub a été retirée, mais il a manqué une vidéo pour la remplacer à un moment de la coupure. |
-| `Retour au direct sans rechargement (retard 1.4 s)` | Le lecteur a repris sans se recharger, à 1,4 seconde du direct. |
+| `Retour au direct sans rechargement (retard 1,4 s)` | Le lecteur a repris sans se recharger, à 1,4 seconde du direct. |
+| `Image figée : saut de 2,5 s dans la vidéo déjà chargée` | Le lecteur attendait devant un trou. Le script l’a placé juste après. |
 | `Rechargement du lecteur (passage en AVC pendant la pub, léger)` | Le lecteur change de format. D’autres motifs peuvent apparaître, par exemple un retard sur le direct ou une erreur du lecteur. |
 | `Numérotation du direct absente : numéros pris dans la playlist, flux de secours recalés sur l'heure` | Twitch n’a pas numéroté la vidéo : le script la numérote lui-même, sans rechargement. |
 | `Pub en incrustation empêchée sur …` | La pub qui rétrécit le stream est retirée. |
 | `Pubs fixes refusées à la source (dont la pub à la pause)` | Les pubs fixes sont refusées. |
-| `Pub VOD bloquée (au lancement)` ou `(pendant la vidéo)` | Une demande de pub d’une rediffusion est bloquée. |
-| `Pub de VOD retirée (…)` | Une pub incrustée dans une rediffusion est retirée de la vidéo. |
+| `Pub VOD bloquée (pré-roll)` ou `(mid-roll)` | Une demande de pub d’une rediffusion est bloquée. |
+| `Pub de VOD retirée (pré-roll)`, `(mid-roll)` ou `(post-roll)` | Une pub incrustée dans une rediffusion est retirée de la vidéo. |
+| `Simulation de pub demandée…` | Tu as lancé `simulateAds(1)` pour imiter une pub. `simulateAds(0)` l’arrête. |
 
 Les messages suivants peuvent aussi apparaître dans la console. À eux seuls, ils ne permettent pas de conclure que le script a un problème.
 

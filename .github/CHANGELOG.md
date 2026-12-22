@@ -28,10 +28,13 @@ L’idée vient de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adbl
 
 ### Console plus claire
 
-- Un direct ouvert sans pub l’indique : `Aucune pub détectée au lancement de …`. Avant, rien ne s’affichait.
+- Un direct ouvert sans pub l’indique : `Aucun pré-roll détecté sur …`. Avant, rien ne s’affichait.
 - La fin d’une pub donne le résultat. Soit un flux de secours a été envoyé au lecteur, soit l’image a pu attendre parce qu’il en manquait un.
+- Le type de pub, pré-roll ou mid-roll, est écrit sur les trois lignes d’une coupure : détectée, bloquée, fin. Une pub sans type arrivée en plein direct n’est plus appelée pré-roll. Une pub imitée par `simulateAds` est signalée comme telle.
 - La ligne `Pub bloquée` précise la qualité du flux de secours.
-- « Au lancement », « pendant le direct » et « pendant la vidéo » remplacent « pré-roll » et « mid-roll ». Le nombre de segments n’apparaît plus que lors d’un démarrage lent.
+- « Image figée » n’accuse plus une pub quand le lecteur se bloque pour une autre raison.
+- `simulateAds` répond dans la console. Avant, la commande ne disait rien.
+- Le nombre de segments n’apparaît plus que lors d’un démarrage lent.
 
 Le blocage lui-même ne change pas.
 

@@ -78,7 +78,7 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
         const fake = await openPlayer(browser);
         try {
             await adBreak(fake);
-            await fake.expectLine(/pendant le direct/);
+            await fake.expectLine(/^Pub détectée sur \w+ \(mid-roll\)$/);
             await fake.expectLine(/flux de secours : mobile_feed/);
             fake.twitch.state.backupAds = true;
             await fake.expectLine(/Aucun flux de secours/, 10000);

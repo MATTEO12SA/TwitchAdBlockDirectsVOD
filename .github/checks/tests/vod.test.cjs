@@ -50,7 +50,7 @@ test('VOD module differs from the tested add-on only by its documented changes',
             "    let blockedRequests = 0;\n" +
             "    function reportBlocked(url) {\n" +
             "        try {\n" +
-            "            const placement = new URL(url, window.location.href).searchParams.get('bp') === 'midroll' ? 'pendant la vidéo' : 'au lancement';\n" +
+            "            const placement = new URL(url, window.location.href).searchParams.get('bp') === 'midroll' ? 'mid-roll' : 'pré-roll';\n" +
             "            console.log('%cTAB40 · MATTEO12SA%c %s', 'background:#9146FF;color:#fff;font-weight:bold;padding:1px 6px;border-radius:3px',\n" +
             "                'color:#22a06b', 'Pub VOD bloquée (' + placement + '), demande n° ' + (++blockedRequests));\n" +
             "        } catch {}\n" +
@@ -149,8 +149,8 @@ test('a blocked VOD request prints one tagged line, an untouched request prints 
     new r.Xhr().open('GET', makeAdUrl());
     new r.Xhr().open('GET', makeAdUrl({ bp: 'midroll' }));
     assert.deepEqual(r.logs.map(args => [args[0], args[3]]), [
-        ['%cTAB40 · MATTEO12SA%c %s', 'Pub VOD bloquée (au lancement), demande n° 1'],
-        ['%cTAB40 · MATTEO12SA%c %s', 'Pub VOD bloquée (pendant la vidéo), demande n° 2']
+        ['%cTAB40 · MATTEO12SA%c %s', 'Pub VOD bloquée (pré-roll), demande n° 1'],
+        ['%cTAB40 · MATTEO12SA%c %s', 'Pub VOD bloquée (mid-roll), demande n° 2']
     ]);
 });
 

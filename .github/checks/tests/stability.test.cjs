@@ -2557,7 +2557,7 @@ test('slow opening: one warning separates the first search, the ad on mobile and
         if(change==='mobile')assert.match(line,/pub sur mobile_feed.*différé format incompatible.*750 ms/);
         if(change==='other')assert.match(line,/pub sur un secours/);
         if(change==='unavailable')assert.doesNotMatch(line,/pub sur/);
-        if(change==='no-click')assert.match(line,/après détection de la pub/);
+        if(change==='no-click')assert.match(line,/après détection du pré-roll/);
         if(change==='before')assert.match(line,/manque de données/);
         if(change==='media-error')assert.match(line,/erreur vidéo 3/);
         assert.equal(scope.playerBufferState.openingWatch.worker,null);
@@ -3169,7 +3169,7 @@ test('pre-roll: the timing log requires motion of the current player after a mat
         for(let i=1;i<=5;i++)frame?.(0,{height:720,presentationTime:1400+i*150,mediaTime:change==='still'?2:2+i*0.15});
         for(const timer of timers)timer();
         if(change==='playing')assert.match(logs[0],/720p, 1400 ms après le clic \(flux trouvé à 1200 ms\)/);
-        else if(['no-click','old-click'].includes(change))assert.match(logs[0],/600 ms après détection de la pub/);
+        else if(['no-click','old-click'].includes(change))assert.match(logs[0],/600 ms après détection du pré-roll/);
         else if(change==='still')assert.match(logs[0],/mouvement non confirmé/);
         else assert.deepEqual(logs,[],change);
     }
@@ -5515,7 +5515,7 @@ test('after the archive, follow a new buffered live range once and respect playe
 test('console: a start without an ad is written once, never for an ad, a suspect segment, an empty or a finished list', async () => {
     const lines = async (...lists) => {
         const { scope, stream } = engine(), out = [];
-        scope.vaftLog = text => { if (/^(Aucune pub|Pub détectée)/.test(text)) out.push(text.replace(/ (?:de|sur) test.*/, '')); };
+        scope.vaftLog = text => { if (/^(Aucun pré-roll|Pub détectée)/.test(text)) out.push(text.replace(/ (?:de|sur) test.*/, '')); };
         // The search for a backup is not the subject here: no session is opened, and no timer outlives the test.
         scope.setTimeout = run => { setImmediate(run); return 1; };
         scope.clearTimeout = () => {};
@@ -5525,7 +5525,7 @@ test('console: a start without an ad is written once, never for an ad, a suspect
         for (const message of scope.messages) if (message.key === 'MissedAdAlarm') out.push('alarme');
         return out;
     };
-    const clean = 'Aucune pub détectée au lancement', suspect = '#EXTINF:2,commercial\nhttps://fixture.invalid/spot.ts\n';
+    const clean = 'Aucun pré-roll détecté', suspect = '#EXTINF:2,commercial\nhttps://fixture.invalid/spot.ts\n';
     const ad = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n' + adTag + commercial;
     assert.deepEqual(await lines(playlist(100), playlist(101)), [clean]);
     assert.deepEqual(await lines('#EXTM3U\n', playlist(100)), [clean]);
@@ -5539,6 +5539,28 @@ test('console: a start without an ad is written once, never for an ad, a suspect
     assert.deepEqual(await lines(playlist(100) + '#EXT-X-ENDLIST\n'), []);
 });
 
+test('console: every line of a break names its type, and an ad Twitch did not mark is a pre-roll only in the first list', async () => {
+    const bare = adTag.replace(/X-TV-TWITCH-AD-ROLL-TYPE="[^"]*",?/i, ''), start = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n';
+    assert.doesNotMatch(bare, /roll/i);
+    const mark = type => bare.replace('CLASS=', 'X-TV-TWITCH-AD-ROLL-TYPE="' + type + '",CLASS=');
+    for (const [lists, simulated, type] of [
+        [[start + mark('PREROLL') + commercial], 0, 'pré-roll'], [[playlist(100), start + mark('PREROLL') + commercial], 0, 'pré-roll'],
+        [[start + mark('MIDROLL') + commercial], 0, 'mid-roll'], [[playlist(100), start + mark('MIDROLL') + commercial], 0, 'mid-roll'],
+        [[start + bare + commercial], 0, 'pré-roll'], [[playlist(100), start + bare + commercial], 0, ''], [[playlist(100)], 1, 'simulée']]) {
+        const { scope, stream } = engine(), out = [];
+        scope.vaftLog = text => { if (/^(Pub détectée|Fin de la pub)/.test(text)) out.push(text); };
+        scope.setTimeout = run => { setImmediate(run); return 1; };
+        scope.clearTimeout = () => {};
+        scope.openBackupSession = async () => null;
+        scope.SimulatedAdsDepth = simulated;
+        for (const list of lists) { await scope.processPlaylist(media, list, async () => new Response(list)); scope.advance(100); }
+        stream.Retired = true;
+        scope.tableBreakEnded(stream, stream.AdBreakStartedAt + 37000);
+        assert.match(out[0], type ? new RegExp('^Pub détectée sur \\w+ \\(' + type + '\\)$') : /^Pub détectée sur \w+$/, type);
+        assert.ok(out[1].startsWith('Fin de la pub (' + (type ? type + ', ' : '') + 'coupure de 37 s)'), out[1]);
+    }
+});
+
 test('console: the end of a break says what the player was given, and when the picture may have waited', () => {
     for (const [backup, blank, wanted, level] of [[3, false, ' · pub bloquée, flux de secours envoyé au lecteur', 'ok'],
         [3, true, ' · pub bloquée, secours absent à un moment : l\'image a pu attendre', 'warn'],
@@ -5550,6 +5572,6 @@ test('console: the end of a break says what the player was given, and when the p
         if (blank) scope.tableLogBlank(stream);
         scope.advance(30000);
         scope.tableBreakEnded(stream, scope.Date.now());
-        assert.deepEqual(out.pop(), ['Fin de la pub (durée de la coupure 30 s)' + wanted, level]);
+        assert.deepEqual(out.pop(), ['Fin de la pub (mid-roll, coupure de 30 s)' + wanted, level]);
     }
 });

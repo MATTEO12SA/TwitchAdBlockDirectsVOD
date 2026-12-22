@@ -1310,9 +1310,9 @@
             if (!VodAdsLogged.has(logKey)) {
                 if (VodAdsLogged.size > 50) VodAdsLogged.clear();
                 VodAdsLogged.add(logKey);
-                const roll = { PREROLL: 'au lancement', MIDROLL: 'pendant la vidéo', POSTROLL: 'à la fin' }[served.roll];
+                const roll = { PREROLL: 'pré-roll', MIDROLL: 'mid-roll', POSTROLL: 'post-roll' }[served.roll];
                 if (native) vaftLog('VOD sans contenu après filtrage · lecture Twitch conservée pour éviter l’erreur 1000, une pub peut passer', 'warn');
-                else vaftLog('Pub de VOD retirée' + (roll ? ' (' + roll + ')' : ''), 'info');
+                else vaftLog('Pub de VOD retirée' + (roll ? ' (' + roll + ')' : ''), 'ok');
             }
             return native ? textStr : served.text;
         }
@@ -2685,7 +2685,7 @@
             lane.backupTried.delete(low.playerType);
             delete streamInfo.BackupSessionAdSince[playerType];
             streamInfo.ActiveBackupPlayerType = playerType;
-            vaftLog('Secours de meilleure qualité disponible (' + height(choice.resolution) + 'p, ' + playerType + ')', 'ok');
+            vaftLog('Flux de secours de meilleure qualité : ' + playerType + ' en ' + height(choice.resolution) + 'p', 'ok');
         } catch {
             vaftLog('[AD DEBUG] Higher-quality backup unavailable — keeping autoplay');
         } finally {
@@ -2989,7 +2989,7 @@
             }
         }
     }
-    function tableBreakStarted(streamInfo, textStr, now, nativeOpening = false) {
+    function tableBreakStarted(streamInfo, textStr, now, nativeOpening = false, opening = false) {
         streamInfo.NativeOpening = nativeOpening;
         streamInfo.BackupReads?.clear();
         streamInfo.IsShowingAd = true;
@@ -3012,7 +3012,9 @@
         streamInfo.TableBlankNumbers = 0;
         streamInfo.TableBackupTypesUsed = new Set();
         vaftLog('[AD DEBUG] Ad detected — type: ' + (streamInfo.IsMidroll ? 'midroll' : 'preroll') + ', channel: ' + streamInfo.ChannelName + ', live table (signifiers: ' + getMatchedAdSignifiers(textStr).join(', ') + ')');
-        vaftLog('Pub détectée sur ' + streamInfo.ChannelName + (streamInfo.IsMidroll ? ' (pendant le direct)' : ' (au lancement)'), 'info');
+        // MATTEO12SA 40.0.24: the type on every line of the break. An ad Twitch did not mark is a pre-roll only in the first list.
+        streamInfo.AdRoll = SimulatedAdsDepth ? 'simulée' : streamInfo.IsMidroll ? 'mid-roll' : opening || /"preroll"/i.test(textStr) ? 'pré-roll' : '';
+        vaftLog('Pub détectée sur ' + streamInfo.ChannelName + (streamInfo.AdRoll ? ' (' + streamInfo.AdRoll + ')' : ''), 'info');
     }
     function tableBreakEnded(streamInfo, now) {
         streamInfo.FirstMobile = null;
@@ -3041,7 +3043,7 @@
         vaftLog('[AD DEBUG] Live table: break over after ' + seconds + ' s; segments given from backups: ' + (streamInfo.TableBackupNumbers || 0) +
             ' (' + ([...(streamInfo.TableBackupTypesUsed || [])].join(', ') || 'none') + '), blank: ' + (streamInfo.TableBlankNumbers || 0));
         // MATTEO12SA 40.0.24: the end of a break says what the player was given instead of the ad, never what was seen.
-        vaftLog('Fin de la pub (durée de la coupure ' + seconds + ' s)' + (streamInfo.TableLoggedBlank ?
+        vaftLog('Fin de la pub (' + (streamInfo.AdRoll ? streamInfo.AdRoll + ', ' : '') + 'coupure de ' + seconds + ' s)' + (streamInfo.TableLoggedBlank ?
             ' · pub bloquée, secours absent à un moment : l\'image a pu attendre' :
             streamInfo.TableBackupNumbers ? ' · pub bloquée, flux de secours envoyé au lecteur' : ''),
             streamInfo.TableLoggedBlank ? 'warn' : streamInfo.TableBackupNumbers ? 'ok' : 'info');
@@ -3409,7 +3411,7 @@
             now - other.mainSeenAt < 6000 && !(confirmedReturn && other.returnNumber === lane.returnNumber));
         if (confirmedReturn && !otherInBreak) streamInfo.TableReturnedAt = lane.returnNumber;
         if (inBreak && !streamInfo.IsShowingAd) {
-            tableBreakStarted(streamInfo, textStr, now, openingTail);
+            tableBreakStarted(streamInfo, textStr, now, openingTail, lane.coldStart);
             if (lane.coldStart) postMessage({key:'OpeningVideoPending', channel:streamInfo.ChannelName, started:now});
         }
         else if (!inBreak && streamInfo.IsShowingAd && !otherInBreak) tableBreakEnded(streamInfo, now);
@@ -3509,7 +3511,7 @@
                 streamInfo.TableLoggedBlocked = true;
                 const low = lane.backup.playerType === 'autoplay' || lane.backup.playerType === 'page-360';
                 const height = Number(String(lane.backup.resolution).split('x')[1]);
-                vaftLog('Pub bloquée, flux de secours : ' + lane.backup.playerType + (height ? ' en ' + height + 'p' : '') +
+                vaftLog('Pub bloquée' + (streamInfo.AdRoll ? ' (' + streamInfo.AdRoll + ')' : '') + ', flux de secours : ' + lane.backup.playerType + (height ? ' en ' + height + 'p' : '') +
                     (low && !lane.backup.fastOpening ? ', qualité réduite pour l\'instant' : ''), low && !lane.backup.fastOpening ? 'warn' : 'ok');
             }
         }
@@ -3591,7 +3593,7 @@
         // Only the first list with segments counts: one with a suspect segment says nothing, and neither do the next ones.
         if (!streamInfo.CheckedOpening && parsed.segments) {
             streamInfo.CheckedOpening = true;
-            if (!parsed.hasAdSegment && !parsed.ended && parsed.firstLive) vaftLog('Aucune pub détectée au lancement de ' + streamInfo.ChannelName, 'ok');
+            if (!parsed.hasAdSegment && !parsed.ended && parsed.firstLive) vaftLog('Aucun pré-roll détecté sur ' + streamInfo.ChannelName, 'ok');
         }
         // Keep the first requests for the player itself. A break can still request help immediately.
         streamInfo.firstMediaAt ??= Date.now();
@@ -3821,8 +3823,8 @@
             if (!player?.core || (pending && player.core.worker !== source)) return;
             let reason;
             if (pending) {
-                reason = !pending.exhausted ? 'pub au lancement, recherche des secours en cours' :
-                    'pub au lancement, aucun secours utilisable au premier essai' +
+                reason = !pending.exhausted ? 'pré-roll, recherche des secours en cours' :
+                    'pré-roll, aucun secours utilisable au premier essai' +
                     (pending.mobileAd ? ', pub sur mobile_feed' : pending.adSeen ? ', pub sur un secours' : '');
                 const status = new Map([['archive','aucune archive publique correspondante'],['access','accès refusé'],
                     ['format','format incompatible'],['segments','vidéo trop ancienne ou illisible'],['gap','coupure dans la vidéo'],
@@ -3838,8 +3840,8 @@
                 reason = video.error ? 'erreur vidéo ' + video.error.code : 'le lecteur manque de données vidéo';
             }
             vaftLog('Démarrage lent sur ' + path.slice(1) + ' · ' + (Date.now() - start) +
-                (timed ? ' ms après le clic' : ' ms après détection de la pub') +
-                ' · ' + reason + (timed && pending ? ' · pub détectée à ' + (pending.started - start) + ' ms' : ''), 'warn');
+                (timed ? ' ms après le clic' : ' ms après détection du pré-roll') +
+                ' · ' + reason + (timed && pending ? ' · pré-roll détecté à ' + (pending.started - start) + ' ms' : ''), 'warn');
         }, Math.max(0, 3000 - (Date.now() - start)));
     }
     // In Chromium a worker may attach MediaSource through srcObject, leaving
@@ -3966,7 +3968,7 @@
         const timed = click && click.path === path.toLowerCase() && click.at <= data.started &&
             data.started - click.at < 20000;
         const start = timed ? click.at : data.started;
-        const origin = timed ? 'après le clic' : 'après détection de la pub';
+        const origin = timed ? 'après le clic' : 'après détection du pré-roll';
         const owner = getPlayerAndState()?.player;
         if (owner?.core?.worker !== worker) return;
         // A pre-roll can be announced before the banner. Only the worker that
@@ -4349,7 +4351,7 @@
             recoveries.push(now);
             deadPlayerState.since = 0;
             vaftLog('[AD DEBUG] Dead player (' + what + ', readyState=' + (video ? video.readyState : '?') + ', last reload ' + (sinceReload / 1000).toFixed(1) + 's ago, ad break: ' + (playerBufferState.inAdBreak ? 'yes' : 'no') + ') — replacing it [' + recoveries.length + '/2 in 10 min]');
-            vaftLog('Le lecteur est bloqué (' + what + ') : nouveau rechargement', 'warn');
+            vaftLog('Le lecteur est bloqué (' + what + ') : rechargement automatique', 'warn');
             doTwitchPlayerTask('error-recovery');
         } catch (err) {
             vaftLog('[AD DEBUG] Dead-player check failed: ' + err.message);
@@ -5136,7 +5138,7 @@
                 if (start > from + 0.25 && video.buffered.end(i) > start + 0.3) {
                     video.currentTime = start + 0.05;
                     vaftLog('[AD DEBUG] Stuck at ' + from.toFixed(1) + 's after the break (readyState ' + video.readyState + '): moving ' + (start + 0.05 - from).toFixed(1) + 's ahead, into the live video downloaded past the hole');
-                    vaftLog('Image figée après la pub : saut de ' + (start + 0.05 - from).toFixed(1) + ' s dans la vidéo déjà chargée', 'info');
+                    vaftLog('Image figée : saut de ' + (start + 0.05 - from).toFixed(1).replace('.', ',') + ' s dans la vidéo déjà chargée', 'info');
                     return true;
                 }
             }
@@ -5314,11 +5316,11 @@
                     if (reloadKind === 'post-ad') reason = 'retard inconnu après la pub';
                     vaftLog('[AD DEBUG] Latency unknown (seekable unavailable) — proceeding with reload');
                 } else if (latencySec > 7) {
-                    if (reloadKind === 'post-ad') reason = 'retard de ' + latencySec.toFixed(1) + ' s après la pub';
+                    if (reloadKind === 'post-ad') reason = 'retard de ' + latencySec.toFixed(1).replace('.', ',') + ' s après la pub';
                     vaftLog('[AD DEBUG] Player playing but ' + latencySec.toFixed(1) + 's behind live — proceeding with reload to reset latency');
                 } else {
                     vaftLog('[AD DEBUG] Skipping reload — player healthy (readyState=' + video.readyState + ', playing, latency=' + latencySec.toFixed(1) + 's)');
-                    if (reloadKind === 'post-ad') vaftLog('Retour au direct sans rechargement (retard ' + latencySec.toFixed(1) + ' s)', 'info');// MATTEO12SA 38.3.0
+                    if (reloadKind === 'post-ad') vaftLog('Retour au direct sans rechargement (retard ' + latencySec.toFixed(1).replace('.', ',') + ' s)', 'info');// MATTEO12SA 38.3.0
                     return;
                 }
             }
@@ -5637,7 +5639,7 @@
                 if (managedSessions.get(worker) !== session) return unavailable;
                 if (!session.read && !early) {
                     session.read = true;
-                    vaftLog('Liste du secours mobile reçue pour ' + mobile, 'info');
+                    vaftLog('Flux de secours mobile_feed : liste vidéo reçue pour ' + mobile, 'info');
                 }
                 return {id,status:200,body};
             }
@@ -5792,7 +5794,7 @@
                 if (signal?.aborted) throw err;
             } finally { clearTimeout(timer); }
             refusedOpenings.add(opening.channel);
-            vaftLog('Lancement sans pub impossible sur ' + opening.channel + ' : demande habituelle envoyée', 'warn');
+            vaftLog('Lancement sans pré-roll impossible sur ' + opening.channel + ' : demande habituelle envoyée, un pré-roll peut arriver', 'warn');
             return usual();
         };
         window.fetch = maskAsNative(function(url, init) {
@@ -6056,10 +6058,11 @@
     };
     window.simulateAds = (depth) => {
         if (depth === undefined || depth < 0) {
-            vaftLog('Ad depth parameter required (0 = no simulated ad, 1+ = use backup player for given depth)');
+            vaftLog('Il manque un nombre : simulateAds(1) imite une pub, simulateAds(0) arrête', 'warn');
             return;
         }
         postTwitchWorkerMessage('SimulateAds', depth);
+        vaftLog(depth > 0 ? 'Simulation de pub demandée, simulateAds(0) l\'arrête' : 'Arrêt de la simulation de pub demandé', 'info');
     };
 })(typeof unsafeWindow === 'undefined' ? window : unsafeWindow);
 
@@ -6125,7 +6128,7 @@
     let blockedRequests = 0;
     function reportBlocked(url) {
         try {
-            const placement = new URL(url, window.location.href).searchParams.get('bp') === 'midroll' ? 'pendant la vidéo' : 'au lancement';
+            const placement = new URL(url, window.location.href).searchParams.get('bp') === 'midroll' ? 'mid-roll' : 'pré-roll';
             console.log('%cTAB40 · MATTEO12SA%c %s', 'background:#9146FF;color:#fff;font-weight:bold;padding:1px 6px;border-radius:3px',
                 'color:#22a06b', 'Pub VOD bloquée (' + placement + '), demande n° ' + (++blockedRequests));
         } catch {}

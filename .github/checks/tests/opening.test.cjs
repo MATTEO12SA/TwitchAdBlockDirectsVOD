@@ -37,7 +37,7 @@ function page({ answer = () => json(token()), origin = 'https://www.twitch.tv', 
     return { scope, sent, lines, worker, timers,
         ask: (body, init = {}) => scope.fetch(gql, { method: 'POST', headers, body: JSON.stringify(body), ...init }),
         asked: () => sent.map(row => row.types.join() + (row.device ? '+device' : '')),
-        refused: () => lines.filter(text => text.startsWith('Lancement sans pub impossible')) };
+        refused: () => lines.filter(text => text.startsWith('Lancement sans pré-roll impossible')) };
 }
 
 test('a live channel is asked once as embed, without the device ID and still signed in', async () => {

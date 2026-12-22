@@ -287,12 +287,12 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      copy of its configuration. A worker crash or a player error brings the video back to the page for a day. On an
 //      error 3000 or 4000 the page is reloaded once, because Twitch keeps the same player on a player reload.
 //      Such a video has no currentSrc: the two opening helpers and the missed-ad report know it by its handle.
-//  57. 40.0.24: console lines in plain words. A start without a known ad and what the player was given in each
+//  57. 40.0.24: console lines that name the ad: pre-roll, mid-roll, simulated, or no type when Twitch gives none. A start without a known ad and what the player was given in each
 //      break are written, and nothing that was not measured. The counts of segments stay in the lines of a slow start.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '2ab62ab6d596974181fbb6796c7a0587dfd3a898098ad53af40d90738b25e84c');
+        '53c4e75475d8f8b461d7b492b6304f81533b108cdaca670606fc33be15915b24');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -970,7 +970,7 @@ test('a VOD served like a live stream: its stitched ads are removed with true nu
     assert.doesNotMatch(untracked(dvr, preroll), /Amazon/, 'a variant of a VOD master');
     assert.deepEqual(posted, [], 'no reload for a VOD');
     assert.ok(vm.runInContext('AdSegmentCache', context).has(segment('vod-ad-0')));
-    assert.deepEqual(logs, ['Pub de VOD retirée (au lancement)']);
+    assert.deepEqual(logs, ['Pub de VOD retirée (pré-roll)']);
     const titled = preroll.replaceAll(',live\n', ',VOD Chapter 1\n');
     assert.deepEqual(uris(strip(titled).text),uris(served.text),'a content title is not an ad');
     const noMarkers = titled.replace(/^#EXT-X-DATERANGE:.*\n/gm,'');
