@@ -5775,17 +5775,20 @@
         const askWithoutOpeningAd = async (self, url, init, opening, usual) => {
             const signal = init?.signal ?? url.signal;
             let timer;
-            const ask = async () => {
-                const headers = new Headers(init?.headers ?? url.headers);
-                headers.delete('X-Device-Id');
-                headers.delete('Device-ID');
-                const response = await realFetch.call(self, url, { ...init, headers, body:opening.body });
+            const opens = async response => {
                 const answer = response.ok && await response.clone().json();
                 const tokens = Array.isArray(answer) ? answer : [answer];
                 return tokens.length === opening.count && tokens.every(one => {
                     const token = one?.data?.streamPlaybackAccessToken;
                     return token?.signature && token.value && !JSON.parse(token.value).authorization?.forbidden;
-                }) && response;
+                });
+            };
+            const ask = async () => {
+                const headers = new Headers(init?.headers ?? url.headers);
+                headers.delete('X-Device-Id');
+                headers.delete('Device-ID');
+                const response = await realFetch.call(self, url, { ...init, headers, body:opening.body });
+                return await opens(response) && response;
             };
             try {
                 const response = await Promise.race([ask(), new Promise(resolve => { timer = setTimeout(resolve, 2500); })]);
@@ -5794,11 +5797,13 @@
                 if (signal?.aborted) throw err;
             } finally { clearTimeout(timer); }
             const usualAnswer = await usual();
-            // A lost connection or a Twitch failure also fails the usual request: not a refusal, so the next try asks without the ad again.
-            if (usualAnswer.ok) {
+            // A lost connection or a Twitch failure also fails the usual request: not a refusal, so the next try asks without
+            // the ad again. A copy is read, without making the player wait (Astra's review).
+            opens(usualAnswer).then(works => {
+                if (!works) return;
                 refusedOpenings.add(opening.channel);
                 vaftLog('Lancement sans pré-roll impossible sur ' + opening.channel + ' : demande habituelle envoyée, un pré-roll peut arriver', 'warn');
-            }
+            }, () => {});
             return usualAnswer;
         };
         window.fetch = maskAsNative(function(url, init) {

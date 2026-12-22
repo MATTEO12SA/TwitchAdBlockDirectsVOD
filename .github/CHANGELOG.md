@@ -8,6 +8,8 @@ Juste après un clic, la page de Twitch est occupée pendant environ deux second
 
 Lors d’un essai connecté sur six chaînes, avec les deux changements de cette version, la lecture continue a commencé 1,3 seconde plus tôt en médiane qu’avec la demande de la 40.0.21. Aucun arrêt n’a été observé. Chaque visite a duré 11 secondes.
 
+Le gain varie selon la chaîne et le PC. Mesuré seul, avec un compte, sur huit chaînes sans pub, ce mode a fait partir la vidéo plus tôt à chaque fois, de 0,6 seconde en médiane. L’écart allait de presque rien à 1,6 seconde. Dans un navigateur ralenti et sans compte, la 40.0.24 est partie plus tôt que la 40.0.21 dans 15 comparaisons sur 20.
+
 La vidéo est aussi plus proche du direct et garde moins d’avance, une à deux secondes dans cet essai. Une connexion instable peut donc se remarquer plus vite. Pour laisser Twitch décider, mettre `matteo12sa_videoOutsidePage` à `false`, puis recharger la page.
 
 Si le lecteur refuse la vidéo (erreur 3000 ou 4000), le script recharge la page une fois et revient au mode habituel pendant 24 heures. Il y revient aussi quand le lecteur plante. Pour réessayer plus tôt, supprimer `matteo12sa_videoInPageUntil` du stockage local. Rien ne change sur les autres navigateurs ni dans les lecteurs intégrés à d’autres sites.

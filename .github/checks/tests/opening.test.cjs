@@ -40,6 +40,9 @@ function page({ answer = () => json(token()), origin = 'https://www.twitch.tv', 
         refused: () => lines.filter(text => text.startsWith('Lancement sans pré-roll impossible')) };
 }
 
+// The refusal is noted from a copy of the usual answer, which the player never waits for.
+const noted = async () => { for (let i = 0; i < 20; i++) await new Promise(setImmediate); };
+
 test('a live channel is asked once as embed, without the device ID and still signed in', async () => {
     const p = page(), response = await p.ask(live());
     assert.deepEqual(p.asked(), ['embed']);
@@ -86,8 +89,10 @@ test('any refusal sends the usual request, then that channel alone stops trying'
     for (const [name, refuse] of Object.entries(refusals)) {
         const p = page({ answer: row => row.types[0] === 'embed' ? refuse() : json(token()) });
         assert.equal((await p.ask(live())).status, 200, name);
+        await noted();
         await p.ask(live());
         await p.ask(live('other'));
+        await noted();
         assert.deepEqual(p.asked(), ['embed', 'popout+device', 'popout+device', 'embed', 'popout+device'], name);
         assert.equal(p.refused().length, 2, name);
     }
@@ -97,16 +102,46 @@ test('a failure of both requests is not a refusal: the next try asks without the
     let down = true;
     const lost = page({ answer: () => { if (down) throw new TypeError('network'); return json(token()); } });
     await assert.rejects(lost.ask(live()), { message: 'network' });
+    await noted();
     down = false;
     await lost.ask(live());
     assert.deepEqual(lost.asked(), ['embed', 'popout+device', 'embed'], 'connection back');
-    let status = 503;
-    const broken = page({ answer: () => json(token(), status) });
-    assert.equal((await broken.ask(live())).status, 503, 'the player gets the real answer');
-    status = 200;
-    await broken.ask(live());
-    assert.deepEqual(broken.asked(), ['embed', 'popout+device', 'embed'], 'Twitch back');
-    assert.deepEqual([...lost.refused(), ...broken.refused()], []);
+    const failed = { errors: [{ message: 'test' }], data: { streamPlaybackAccessToken: null } };
+    const failures = {
+        'HTTP 503 twice': [() => json(token(), 503), () => json(token(), 503)],
+        'an error in the usual answer': [() => json({}, 503), () => json(failed)],
+        'an error in both answers': [() => json(failed), () => json(failed)],
+        'an unreadable usual answer': [() => json(failed), () => new Response('<html>')]
+    };
+    for (const [name, [first, usual]] of Object.entries(failures)) {
+        let broken = true;
+        const p = page({ answer: row => !broken ? json(token()) : row.types[0] === 'embed' ? first() : usual() });
+        const response = await p.ask(live()), expected = usual();
+        await noted();
+        assert.deepEqual([response.status, await response.text()], [expected.status, await expected.text()], name + ': the player gets the real answer');
+        broken = false;
+        await p.ask(live());
+        await noted();
+        assert.deepEqual(p.asked(), ['embed', 'popout+device', 'embed'], name);
+        assert.deepEqual(p.refused(), [], name);
+    }
+    assert.deepEqual(lost.refused(), []);
+});
+
+test('the usual answer goes to the player before the script has read its copy', async () => {
+    let end;
+    const slow = () => new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(token())));
+        end = () => controller.close();
+    } }));
+    const p = page({ answer: row => row.types[0] === 'embed' ? json({}, 403) : slow() });
+    const response = await Promise.race([p.ask(live()), noted()]);
+    assert.ok(response, 'the player waits for the copy');
+    assert.deepEqual(p.refused(), [], 'copy still open');
+    end();
+    assert.equal((await response.json()).data.streamPlaybackAccessToken.signature, 'fixture');
+    await noted();
+    assert.equal(p.refused().length, 1);
 });
 
 test('without an answer after 2.5 s the usual request goes out and the late answer is dropped', async () => {
