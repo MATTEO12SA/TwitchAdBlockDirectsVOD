@@ -248,6 +248,91 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
             } finally { await fake.close(); }
         });
 
+        // 40.0.25: an HEVC 1440p player, signed in. Only the backup asked with the login has 1440p, as Twitch does.
+        const signedIn = async ({ storage = {}, user = 42, setup = null } = {}) => {
+            const fake = await openFakeTwitch(browser, script, { storage: { matteo12sa_debug: '1', ...storage } });
+            await showIdentity(fake);
+            const state = fake.twitch.state;
+            state.enhanced = true;
+            state.enhancedBackups = ['site-account'];
+            if (setup) setup(state);
+            const usher = new URL(USHER);
+            usher.searchParams.set('token', JSON.stringify({ hide_ads: false, show_ads: true, user_id: user }));
+            await fake.useMaster(usher.href);
+            await fake.useVariant('-1440p60.');
+            for (let i = 0; i < 3; i++) {
+                assert.ok(allLive((await fake.poll()).text), 'the live is playing before the break');
+                await fake.pause(200);
+            }
+            const accountTokens = () => backupTokens(state).filter(r => r.type === 'site' && r.platform === 'android');
+            const reloads = async () => (await fake.messages(0)).filter(m => m.key === 'ReloadPlayer').map(m => m.kind);
+            return { fake, state, accountTokens, reloads };
+        };
+
+        await t.test('a signed-in 1440p player keeps its format in a break: the backup asked with the login, no reload', async () => {
+            const { fake, state, accountTokens, reloads } = await signedIn();
+            try {
+                assert.deepEqual(accountTokens(), [], 'never asked outside a break');
+                state.mainAds = true;
+                const { got, type } = await backupGiven(fake);
+                assert.equal(type, 'site-account');
+                assert.match(got.url, /-1440p60\./, 'the player stays on its own quality');
+                assert.ok(segments(got.text).every(u => !u.includes('/ad-')), got.text);
+                await fake.expectLine(/^Pub bloquée(?: \([^)]+\))?, flux de secours : site-account en 1440p$/);
+                const asked = accountTokens();
+                assert.equal(asked.length, 1, 'asked once');
+                assert.equal(asked[0].headers.authorization, PAGE.Authorization);
+                assert.equal(asked[0].headers['client-integrity'], PAGE['Client-Integrity']);
+                // The login goes to this request only. The others stay those of another viewer.
+                for (const r of backupTokens(state)) if (r.headers.authorization) assert.equal(r.type + '/' + r.platform, 'site/android');
+                // Its playback session is its own, not the page's.
+                assert.ok(state.usher.filter(u => u.backup).every(u => u.session !== 'fixturepagesession'));
+                state.mainAds = false;
+                assert.notEqual(await fake.pollUntilBreakEnds(), null);
+                assert.ok((await reloads()).every(kind => kind === 'post-ad'), 'no change of codec: ' + await reloads());
+                // Nothing about the identity in the console.
+                assert.ok(!fake.consoleLines.some(l => l.includes('fixture-viewer') || l.includes('fixture-integrity')));
+                assert.deepEqual(fake.pageErrors, []);
+            } finally { await fake.close(); }
+        });
+
+        for (const [name, options] of [
+            ['switched off (matteo12sa_accountBackup = false)', { storage: { matteo12sa_accountBackup: 'false' } }],
+            ['a viewer who is not signed in, even with a header', { user: null }],
+        ]) {
+            await t.test(name + ': no backup with the login, the player goes to AVC as in 40.0.24', async () => {
+                const { fake, state, accountTokens, reloads } = await signedIn(options);
+                try {
+                    state.mainAds = true;
+                    await fake.poll();
+                    await fake.expectLine(/for a hevc player — it is reloaded in AVC/, 6000);
+                    assert.equal((await reloads())[0], 'codec-avc');
+                    assert.deepEqual(accountTokens(), []);
+                    assert.deepEqual(fake.pageErrors, []);
+                } finally { await fake.close(); }
+            });
+        }
+
+        for (const [name, setup] of [
+            ['refused', state => { state.fail.account = 403; }],
+            ['carries the ad too', state => { state.backupAds = true; state.backupAdsTypes = ['site-account']; }],
+        ]) {
+            await t.test('the backup with the login ' + name + ': the search goes on, the player moves to AVC and plays', async () => {
+                const { fake, state, accountTokens, reloads } = await signedIn({ setup });
+                try {
+                    state.mainAds = true;
+                    await fake.poll();
+                    await fake.expectLine(/for a hevc player — it is reloaded in AVC/, 6000);
+                    assert.equal(accountTokens().length, 1);
+                    assert.equal((await reloads())[0], 'codec-avc');
+                    await fake.useVariant('-chunked.');
+                    const { type } = await backupGiven(fake);
+                    assert.equal(type, 'mobile_feed');
+                    assert.deepEqual(fake.pageErrors, []);
+                } finally { await fake.close(); }
+            });
+        }
+
         await t.test('switched off (matteo12sa_warmBackups = false): no backup is opened before the break', async () => {
             const fake = await open({ storage: { matteo12sa_warmBackups: 'false' }, warm: false });
             try {

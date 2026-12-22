@@ -4484,6 +4484,164 @@ for (const [fault, failures] of [['network', 1], ['504', 1], ['network', 2], ['5
     });
 }
 
+// MATTEO12SA 40.0.25: the backup asked with the viewer's login.
+const HEVC = 'hev1.1.6.L150.B0';
+const hevcVariant = (resolution, url) => variant(resolution, 60, url).replace('avc1.4d', HEVC);
+function accountFixture(codecs = HEVC, resolution = '2560x1440') {
+    const context = backupFixture(codecs);
+    const { scope, stream, lane } = context;
+    stream.Urls[media].Resolution = resolution;
+    scope.BackupPlayerTypes = ['mobile_feed', 'site', 'popout', 'embed'];
+    scope.AuthorizationHeader = 'OAuth fixture';
+    stream.SignedIn = true;
+    lane.coldStart = false;
+    context.asked = [];
+    context.open = () => scope.tableOpenBackup(stream, lane, scope.fetch, lane.generation);
+    // Each session is asked through this one door. answers[type]: its master, or a function that gives it later.
+    context.answers = {};
+    scope.openBackupSession = (info, type) => {
+        const old = info.BackupOpening.get(type);
+        if (old) return old;
+        context.asked.push(type);
+        const request = (async () => {
+            const answer = context.answers[type];
+            const text = typeof answer === 'function' ? await answer() : answer;
+            if (!text) return null;
+            info.BackupEncodingsM3U8Cache[type] = '#EXTM3U\n' + text;
+            info.BackupSessionStartedAt[type] = scope.Date.now();
+            return info.BackupEncodingsM3U8Cache[type];
+        })();
+        info.BackupOpening.set(type, request);
+        request.finally(() => info.BackupOpening.delete(type));
+        return request;
+    };
+    return context;
+}
+
+test('backup with the login: only for a signed-in viewer, in a break of a live already playing', () => {
+    const { scope, stream, lane } = accountFixture();
+    const has = () => scope.tableBackupTypes(stream, lane).includes('site-account');
+    assert.ok(has());
+    // Behind every regular type, in front of the 360p one.
+    scope.PreferLowQualityBackup = true;
+    assert.deepEqual(Array.from(scope.tableBackupTypes(stream, lane)).slice(-2), ['site-account', 'autoplay']);
+    for (const [change, undo] of [
+        [() => { lane.coldStart = true; }, () => { lane.coldStart = false; }],
+        [() => { stream.SignedIn = false; }, () => { stream.SignedIn = true; }],
+        [() => { scope.AuthorizationHeader = undefined; }, () => { scope.AuthorizationHeader = 'OAuth fixture'; }],
+        [() => { scope.AccountBackup = false; }, () => { scope.AccountBackup = true; }],
+        // Every backup already carries the page's identity then.
+        [() => { scope.BackupAsOwnViewer = false; }, () => { scope.BackupAsOwnViewer = true; }],
+    ]) {
+        change();
+        assert.ok(!has(), String(change));
+        undo();
+        assert.ok(has());
+    }
+});
+
+test('backup with the login: Twitch\'s own token says who is signed in, a header alone does not', async () => {
+    for (const [token, expected] of [[{ user_id: 42, hide_ads: false }, true], [{ user_id: null, hide_ads: false }, false], [{ hide_ads: false }, false]]) {
+        const { scope } = engine();
+        scope.StreamInfos = Object.create(null);
+        scope.AuthorizationHeader = 'OAuth fixture';
+        const url = new URL(master);
+        url.searchParams.set('token', JSON.stringify(token));
+        scope.fetch = async () => new Response('#EXTM3U\n' + variant('1920x1080', 60, 'https://fixture.invalid/hd.m3u8'));
+        scope.hookWorkerFetch();
+        await (await scope.fetch(url.href)).text();
+        assert.equal(scope.StreamInfos.test.SignedIn, expected, JSON.stringify(token));
+    }
+});
+
+test('backup with the login: one Android site request with the page identity, never first as another viewer', async () => {
+    const { scope } = engine();
+    const calls = [];
+    scope.gqlRequest = async ({ variables:v }, ownViewer) => { calls.push([v.login, v.playerType, v.platform, ownViewer]); return new Response('', { status:403 }); };
+    await scope.getAccessToken('test', 'site-account');
+    assert.deepEqual(calls, [['test', 'site', 'android', false]]);
+    assert.equal(scope.AnonymousRefusedAt['site-account'], undefined);
+});
+
+test('backup with the login: a session already open in the player\'s format goes first and nothing is asked', async () => {
+    const context = accountFixture('avc1.4d', '1920x1080');
+    assert.equal(await context.open(), true);
+    assert.equal(context.lane.backup.playerType, 'mobile_feed');
+    assert.deepEqual(context.asked, []);
+});
+
+test('backup with the login: it keeps the 1440p HEVC that the other backups do not have', async () => {
+    for (const ready of [true, false]) {
+        const context = accountFixture();
+        const { stream, lane, answers, asked, scope } = context;
+        const own = hevcVariant('2560x1440', 'account') + variant('1920x1080', 60, 'account-avc');
+        if (ready) {
+            stream.BackupEncodingsM3U8Cache['site-account'] = '#EXTM3U\n' + own;
+            stream.BackupSessionStartedAt['site-account'] = scope.Date.now();
+        } else answers['site-account'] = own;
+        answers.popout = answers.embed = variant('1920x1080', 60, 'web');
+        assert.equal(await context.open(), true);
+        assert.equal(lane.backup.playerType, 'site-account');
+        assert.equal(lane.backup.url, 'account');
+        assert.equal(lane.backup.resolution, '2560x1440');
+        assert.ok(stream.TableSpent.has('site-account'), 'spent: opened again for the next break');
+        // Opened beside the others: at most one of them was asked meanwhile.
+        assert.ok(asked.filter(type => type !== 'site-account').length <= (ready ? 0 : 1), asked.join());
+    }
+});
+
+test('backup with the login: another backup that is ready never waits for it', async () => {
+    const context = accountFixture('avc1.4d', '1920x1080');
+    const { stream, lane, answers, asked } = context;
+    lane.backupTried.add('mobile_feed');// it carried an ad
+    stream.BackupEncodingsM3U8Cache.site = null;
+    answers['site-account'] = () => new Promise(() => {});// no answer at all
+    answers.site = variant('1920x1080', 60, 'web');
+    assert.equal(await context.open(), true);
+    assert.equal(lane.backup.playerType, 'site');
+    assert.deepEqual(asked, ['site-account', 'site']);
+});
+
+test('backup with the login: no answer or a refusal leaves the search of 40.0.24, one second later at most', async () => {
+    for (const mode of ['refused', 'silent', 'avc-only']) {
+        const context = accountFixture();
+        const { scope, stream, lane, answers, asked } = context;
+        const waits = [];
+        scope.setTimeout = (fn, ms) => { waits.push(ms); scope.advance(ms); queueMicrotask(fn); };
+        answers.popout = answers.embed = () => { scope.advance(300); return variant('1920x1080', 60, 'web'); };
+        answers['site-account'] = mode === 'silent' ? () => new Promise(() => {}) : mode === 'refused' ? null : variant('1920x1080', 60, 'account-avc');
+        assert.equal(await context.open(), false, mode);
+        assert.equal(lane.backup, null);
+        // The player may still go to AVC, as before.
+        assert.ok(lane.codecMissing >= 4, mode + ' ' + lane.codecMissing);
+        assert.deepEqual(waits, mode === 'silent' ? [400] : [], mode);
+        // The next round, four seconds later, does not ask a refused session again.
+        lane.backupTried.clear();
+        scope.advance(4000);
+        lane.mainSeenAt = scope.Date.now();
+        await context.open();
+        assert.equal(asked.filter(type => type === 'site-account').length, 1, mode);
+        if (mode !== 'refused') continue;
+        lane.backupTried.clear();
+        scope.advance(7000);
+        lane.mainSeenAt = scope.Date.now();
+        await context.open();
+        assert.equal(asked.filter(type => type === 'site-account').length, 2, 'asked again after ten seconds');
+        assert.ok(!stream.BackupEncodingsM3U8Cache['site-account']);
+    }
+});
+
+test('backup with the login: an AVC player does not wait for it at the end of a round', async () => {
+    const context = accountFixture('avc1.4d', '1920x1080');
+    const { scope, lane, answers } = context;
+    const waits = [];
+    scope.setTimeout = (fn, ms) => { waits.push(ms); queueMicrotask(fn); };
+    for (const type of ['mobile_feed', 'site', 'popout', 'embed']) lane.backupTried.add(type);
+    answers['site-account'] = () => new Promise(() => {});
+    assert.equal(await context.open(), false);
+    assert.deepEqual(waits, []);
+});
+
 test('a valid answer with an ad between two failures: they are not in a row, the session is kept', async () => {
     const { scope, stream, lane } = backupFixture();
     lane.mainEdge = 100;

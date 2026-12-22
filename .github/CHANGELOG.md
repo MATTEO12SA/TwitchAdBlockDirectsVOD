@@ -1,5 +1,21 @@
 # Journal des versions
 
+## 40.0.25 — en préparation
+
+### Garder le 1440p pendant une pub
+
+Sur certaines chaînes, Twitch réserve le 1440p en HEVC aux personnes connectées. Le script demandait ses flux de secours sans le compte. Il ne recevait donc que du 1080p en AVC. Le lecteur devait changer de format au début puis à la fin de la pub, avec une courte pause à chaque fois.
+
+Pendant une pub en plein direct, le script demande maintenant aussi un secours avec la connexion de la page. Si ce flux est sans pub et dans le bon format, le lecteur garde sa qualité et ne se recharge pas.
+
+Ce secours ne passe jamais devant un flux déjà prêt dans le format du lecteur. Il est demandé en parallèle des autres. Un lecteur en HEVC ou AV1 l’attend une seconde au plus avant de passer en AVC. S’il est refusé, absent ou contient une pub, la recherche continue comme dans la 40.0.24.
+
+Rien ne change sans compte, au lancement d’un direct et dans les rediffusions. Pour ne plus utiliser le compte, mettre `matteo12sa_accountBackup` à `false`, puis recharger Twitch.
+
+Ce changement est vérifié avec un faux Twitch. L’essai sur de vraies pubs avec un compte reste à faire.
+
+L’idée vient de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0). Son code n’a pas été copié.
+
 ## 40.0.24 — 22 décembre 2026
 
 ### Départ plus rapide sur Edge

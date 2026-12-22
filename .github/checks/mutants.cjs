@@ -16,6 +16,15 @@ const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/
 // occurrence number, the text must appear exactly once. Files tried first (optional): the file that shows the bug quickest
 // (40.0.0: the table is the only engine, every file runs it): the others come after, in their usual order.
 const MUTANTS = [
+    ['compte-au-lancement','le secours avec le compte est demandé au lancement et peut ramener son pré-roll', [["streamInfo.SignedIn && AuthorizationHeader && lane && !lane.coldStart) {","streamInfo.SignedIn && AuthorizationHeader && lane) {"]], ['tests/stability.test.cjs']],
+    ['compte-sans-connexion','le secours avec le compte est demandé sans compte', [["BackupAsOwnViewer && streamInfo.SignedIn && AuthorizationHeader","BackupAsOwnViewer && AuthorizationHeader"]], ['tests/stability.test.cjs']],
+    ['compte-devine','tout le monde est pris pour une personne connectée', [["streamInfo.SignedIn = !!tokenInfo.user_id;","streamInfo.SignedIn = true;"]], ['tests/stability.test.cjs']],
+    ['compte-devant','le secours avec le compte passe devant un secours déjà prêt', [["if (index === account || !sameFormat(playerType)) {","if (true) {"]], ['tests/stability.test.cjs']],
+    ['compte-attente-longue','le lecteur attend le compte plus d’une seconde', [["streamInfo.AccountAskedAt + 1000 - Date.now()","streamInfo.AccountAskedAt + 10000 - Date.now()"]], ['tests/stability.test.cjs']],
+    ['compte-attente-avc','un lecteur AVC attend le compte pour rien', [["opening && left > 0 && ['hevc', 'av1'].includes(videoCodecFamily(want.Codecs))","opening && left > 0"]], ['tests/stability.test.cjs']],
+    ['compte-redemande','un refus du compte est redemandé à chaque tour', [["Date.now() - streamInfo.AccountAskedAt >= 10000","Date.now() - streamInfo.AccountAskedAt >= 0"]], ['tests/stability.test.cjs']],
+    ['compte-anonyme','le secours avec le compte part sans le compte', [["if (withLogin || !BackupAsOwnViewer ||","if (!BackupAsOwnViewer ||"]], ['tests/stability.test.cjs']],
+    ['compte-web','le secours avec le compte est demandé comme la page', [["withLogin || playerType == 'autoplay'","playerType == 'autoplay'"]], ['tests/stability.test.cjs']],
     ['ouverture-type','le direct est encore demandé avec le type qui reçoit la pub', [["for (const op of operations) op.variables.playerType = 'embed';",""]], ['tests/opening.test.cjs']],
     ['ouverture-appareil','l’identifiant de l’appareil part avec la demande', [["headers.delete('X-Device-Id');",""]], ['tests/opening.test.cjs']],
     ['ouverture-par-adresse','une chaîne ouverte par son adresse garde sa pub', [["/^PlaybackAccessToken(?:_Template)?$/","/^PlaybackAccessToken$/"]], ['tests/opening.test.cjs']],
@@ -381,6 +390,7 @@ const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
     stability: [
+        'compte-au-lancement','compte-sans-connexion','compte-devine','compte-devant','compte-attente-longue','compte-attente-avc','compte-redemande','compte-anonyme','compte-web',
         '360p-devant','annonce-direct-refusee','avance-minuscule','avance-sans-reserve',
         'console-lancement-repete','console-lancement-suspect','console-attente-tue',
         'console-type-invente','console-type-ouverture','console-type-simule','hors-page-reserve','hors-page-decodeur',

@@ -4,7 +4,7 @@
 
 Ce script pour [Violentmonkey](https://violentmonkey.github.io/get-it/) filtre les publicités sur Twitch. En direct, il cherche un autre flux de la même chaîne pendant la coupure. En rediffusion, il bloque les demandes publicitaires reconnues et retire les segments de pub identifiés dans la vidéo.
 
-**Version 40.0.24** · [Licence MIT](LICENSE) · [![Tests du script sur main](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml)
+**Version 40.0.25** · [Licence MIT](LICENSE) · [![Tests du script sur main](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml)
 
 ## Installation
 
@@ -49,8 +49,10 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 
 Violentmonkey utilise `unsafeWindow` pour accéder au lecteur et `GM_xmlhttpRequest` pour demander le flux mobile à `gql.twitch.tv` et `ttvnw.net` sans les cookies du compte. Le diagnostic reste dans la console du navigateur.
 
+Pendant une pub en plein direct, si tu es connecté, le script peut aussi demander un flux de secours à `gql.twitch.tv` avec la connexion de la page. Elle n’est envoyée qu’à Twitch et n’apparaît pas dans la console.
+
 - La préparation du secours peut demander une liste de lecture supplémentaire, même sans pub. Elle ne télécharge aucun morceau vidéo à l’avance.
-- En HEVC ou AV1, souvent en 1440p, le lecteur peut passer en AVC pendant la pub. Chaque changement de format peut interrompre brièvement la lecture.
+- En HEVC ou AV1, souvent en 1440p, le script cherche d’abord un secours dans le même format. S’il n’en trouve pas, le lecteur passe en AVC pendant la pub. Chaque changement de format peut interrompre brièvement la lecture.
 - Les formats de pub évoluent. Les longues sessions, certaines chaînes en 1440p et les pubs en cours de VOD nécessitent encore des vérifications sur Twitch.
 
 </details>
@@ -116,6 +118,16 @@ localStorage.setItem(
 )
 ```
 
+**Ne plus demander de secours avec ton compte**
+
+```js
+localStorage.setItem(
+  'matteo12sa_' +
+  'accountBackup',
+  'false'
+)
+```
+
 **Laisser Twitch réduire la qualité des onglets en arrière-plan**
 
 ```js
@@ -174,7 +186,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.24 chargé` | La version 40.0.24 est active. |
+| `Twitch Ad Block 40.0.25 chargé` | La version 40.0.25 est active. |
 | `Aucun pré-roll détecté sur …` | La première liste vidéo envoyée par Twitch ne contient que du direct. |
 | `Lancement sans pré-roll impossible sur …` | Twitch a refusé, mal répondu ou trop tardé. Le script a envoyé la demande habituelle. Un pré-roll peut arriver. Il cherche alors un flux de secours. |
 | `Erreur du lecteur : retour au mode vidéo habituel demandé pour 24 h` | Le script coupe le départ rapide sur Edge pendant une journée. Si le lecteur refuse la vidéo, la page se recharge une fois. |
@@ -187,6 +199,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 | `Aucun flux de secours sans pub pour l'instant…` | Tous les secours essayés sont indisponibles ou en pub. La pub reste bloquée et l’image peut attendre le retour du direct. |
 | `Pub détectée sur … (pré-roll)` ou `(mid-roll)` | Twitch envoie une pub. Sans type indiqué par Twitch, une pub arrivée en plein direct s’affiche sans parenthèses. |
 | `Pub bloquée (mid-roll), flux de secours : mobile_feed en 1080p` | Le script a transmis des segments du direct au lecteur, ici en 1080p. L’affichage de la vidéo reste à confirmer. |
+| `Pub bloquée … flux de secours : site-account en 1440p` | Le secours a été demandé avec ton compte. Il garde ici la qualité et le format du lecteur. |
 | `Pub bloquée … qualité réduite pour l'instant` | Le premier flux sans pub trouvé est en basse qualité. Par défaut, le script continue de chercher la HD. |
 | `Flux de secours de meilleure qualité : mobile_feed en 1080p` | Le script a trouvé un flux de secours de meilleure qualité que le premier. |
 | `Vidéo en mouvement sur …` | Le lecteur a présenté des images qui avancent. Le délai part du clic sur la chaîne si le script l’a vu, sinon de la détection du pré-roll. |
@@ -234,7 +247,7 @@ Projet indépendant fondé sur le script vaft de [pixeltris/TwitchAdSolutions](h
 - Certaines corrections s’inspirent de [Helli24/TwitchAdSolutions](https://github.com/Helli24/TwitchAdSolutions) et [xBandaku/TwitchAdSolutions](https://github.com/xBandaku/TwitchAdSolutions) (licence MIT).
 - Le refus des pubs fixes reprend l’approche de [scamorza/TwitchAdBlock](https://github.com/scamorza/TwitchAdBlock) et [0rpi/twitch-adblock-userscript](https://github.com/0rpi/twitch-adblock-userscript) (licence MIT).
 - Les flux de secours demandés comme un autre spectateur et la table des numéros du direct s’inspirent du travail de scamorza.
-- Le lancement sans pub reprend une idée de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0), sans son code.
+- Le lancement sans pub et le secours demandé avec le compte reprennent deux idées de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0), sans son code.
 
 Chaque reprise est signalée dans le [journal des versions](.github/CHANGELOG.md). [Crédits d’origine de VideoAdBlockForTwitch](https://github.com/muleyo/VideoAdBlockForTwitch/blob/145921a822e830da62d39e36e8aafb8ef22c7be6/README.md#credits) · [Licence MIT](LICENSE)
 

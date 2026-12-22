@@ -289,10 +289,14 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Such a video has no currentSrc: the two opening helpers and the missed-ad report know it by its handle.
 //  57. 40.0.24: console lines that name the ad: pre-roll, mid-roll, simulated, or no type when Twitch gives none. A start without a known ad and what the player was given in each
 //      break are written, and nothing that was not measured. The counts of segments stay in the lines of a slow start.
+//  58. 40.0.25: in a break of a live already playing, ask one more backup with the viewer's own login (Android site
+//      session), so that an HEVC or AV1 player keeps its format. Opened beside the others, never in front of one that is
+//      ready in the player's format, waited for one second at most, and only before a change of codec.
+//      Idea of Purple AdBlock, Apache-2.0, not its code.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'e77cd4f3f50befc17fd96d01150d461010fa2f100fd7865b455eee5979d81606');
+        'b99402bfecff72ab5fe458f6a664f7566b7dd24f611a3fd259a0fd6096e69e60');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

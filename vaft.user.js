@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.24
+// @version      40.0.25
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.24';
+    const MATTEO12SA_VERSION = '40.0.25';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -154,6 +154,7 @@
         // TwitchAdSolutions 68.5.126, MIT licence, for tokens without the login): since December 2026 Twitch decides the ad
         // when a session is created, for the viewer who asks; a backup asked with the page's identity got that viewer's ad.
         scope.BackupAsOwnViewer = true;// backup tokens asked as a viewer of their own, each backup master a session of its own, see getAccessToken
+        scope.AccountBackup = true;// MATTEO12SA 40.0.25: in a break of a live already playing, a backup asked with the viewer's own login, see tableBackupTypes
         scope.WarmBackupTypes = ['mobile_feed', 'site'];// idle warm-ups are master-only, see keepBackupsReady
         scope.WarmBackupCheckMs = 30 * 1000;// how often a missing or old one is opened again outside a break
         scope.WarmBackupMaxAgeMs = 8 * 60 * 1000;// a backup opened ahead this long ago is opened again
@@ -229,6 +230,8 @@
             BackupSessionAdSince: Object.create(null),// MATTEO12SA: per player type, since when its cached session carries ads
             AllBackupsAdLaden: false,// MATTEO12SA: this break's last round of backups found each one with an ad (tablePollBackup)
             ViewerAdFree: false,// MATTEO12SA 38.5.0: Twitch's token says this viewer gets no ad on this channel
+            SignedIn: false,// MATTEO12SA 40.0.25: Twitch's token names a signed-in viewer
+            AccountAskedAt: 0,// MATTEO12SA 40.0.25: when the backup with the viewer's login was last asked
             WarmBackupCheckedAt: 0,// MATTEO12SA 38.5.0: last check of the backups opened ahead, see keepBackupsReady
             WarmBackupBusy: false,// MATTEO12SA 38.5.0: a check is running
             LastPlayerReload: 0,
@@ -463,6 +466,7 @@
                     NativeAdEnd = ${NativeAdEnd};
                     BackupPlayerTypes = ${JSON.stringify(BackupPlayerTypes)};// MATTEO12SA 38.5.0: without mobile_feed when switched off
                     BackupAsOwnViewer = ${BackupAsOwnViewer};
+                    AccountBackup = ${AccountBackup};
                     MobileManager = ${typeof GM_xmlhttpRequest === 'function' && !_isNested && BackupAsOwnViewer};
                     OpeningArchive = ${OpeningArchive && !_isNested && BackupAsOwnViewer};
                     WarmBackupTypes = ${JSON.stringify(WarmBackupTypes)};
@@ -962,6 +966,7 @@
                                         const tokenInfo = JSON.parse(parsedUrl.searchParams.get('token') || '{}');
                                         streamInfo.ViewerAdFree = tokenInfo.hide_ads === true || tokenInfo.show_ads === false;
                                         streamInfo.MayShowAds = !streamInfo.ViewerAdFree && (tokenInfo.hide_ads === false || tokenInfo.show_ads === true);
+                                        streamInfo.SignedIn = !!tokenInfo.user_id;
                                     } catch {}
                                     const lines = encodingsM3u8.split(/\r?\n/).map(line => line.trimEnd());
                                     const enhanced = new Set(), videoGroups = new Set(), removedGroups = new Set();
@@ -2122,6 +2127,13 @@
             types[0] === 'mobile_feed' && popout > 0 && SimulatedAdsDepth === 0) {
             types.splice(popout + 1, 0, 'site-android', 'site-ios');
         }
+        // MATTEO12SA 40.0.25: Twitch keeps the best quality of some channels (1440p in HEVC) for signed-in viewers, so a
+        // backup asked as a viewer of its own cannot have it, and the player had to change codec at both ends of the ad.
+        // The Android site session asked with the viewer's login (idea of Purple AdBlock, Apache-2.0, not its code).
+        // Never for a player without a picture: there the login may bring the viewer's own pre-roll.
+        if (AccountBackup && BackupAsOwnViewer && streamInfo.SignedIn && AuthorizationHeader && lane && !lane.coldStart) {
+            types.push('site-account');
+        }
         if (includeLow) types.push('autoplay');
         return types;
     }
@@ -2498,11 +2510,55 @@
             }
             // Replay the responses once through the full validation below.
         }
+        // MATTEO12SA 40.0.25: the session with the viewer's login is opened beside the others and taken as soon as it is
+        // ready. It never holds back a session that is already open in the player's own format.
+        const cached = playerType => Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0) < WarmBackupMaxAgeMs ?
+            streamInfo.BackupEncodingsM3U8Cache[playerType] : null;
+        const sameFormat = playerType => {
+            const master = cached(playerType);
+            return !!master && tablePickVariant(master, want)?.resolution === want.Resolution;
+        };
+        const account = types.indexOf('site-account');
+        const takeAccount = () => {
+            if (account < 0 || lane.backupTried.has('site-account')) return false;
+            const master = cached('site-account');
+            if (!master) {
+                // Asked once, then again only after 10 s: a refusal must not send a request per type.
+                if (Date.now() - streamInfo.AccountAskedAt >= 10000) {
+                    streamInfo.AccountAskedAt = Date.now();
+                    openBackupSession(streamInfo, 'site-account', realFetch).catch(() => {});
+                }
+                return false;
+            }
+            lane.backupTried.add('site-account');
+            const variant = tablePickVariant(master, want);
+            if (!variant) {
+                lane.codecMissing++;
+                vaftLog('[AD DEBUG] Live table: site-account has no ' + videoCodecFamily(want.Codecs) + ' variant');
+                return false;
+            }
+            return use({ playerType:'site-account', variant, index:account, kept:true,
+                age:Date.now() - streamInfo.BackupSessionStartedAt['site-account'] });
+        };
         for (let index = 0; index < types.length; index++) {
             const playerType = types[index];
             if (!active()) return false;
             if (fallback && playerType === 'autoplay') break;
             if (lane.backupTried.has(playerType)) continue;
+            if (index === account || !sameFormat(playerType)) {
+                if (takeAccount()) return true;
+            }
+            if (index === account) {
+                // Without it an HEVC or AV1 player is reloaded in AVC: worth waiting for, one second after it was asked at most.
+                const opening = streamInfo.BackupOpening.get('site-account');
+                const left = streamInfo.AccountAskedAt + 1000 - Date.now();
+                if (opening && left > 0 && ['hevc', 'av1'].includes(videoCodecFamily(want.Codecs))) {
+                    await Promise.race([opening.catch(() => {}), new Promise(resolve => setTimeout(resolve, left))]);
+                    if (!active()) return false;
+                    if (takeAccount()) return true;
+                }
+                continue;
+            }
             lane.backupTried.add(playerType);
             try {
                 let master = streamInfo.BackupEncodingsM3U8Cache[playerType];
@@ -3623,6 +3679,7 @@
     // Request a playback access token from Twitch GQL using the given player type
     function getAccessToken(channelName, playerType) {
         const mobileSite = playerType === 'site-android' || playerType === 'site-ios';
+        const withLogin = playerType === 'site-account';// MATTEO12SA 40.0.25, see tableBackupTypes
         const body = {
             operationName: 'PlaybackAccessToken',
             variables: {
@@ -3630,9 +3687,9 @@
                 login: channelName,
                 isVod: false,
                 vodID: "",
-                playerType: mobileSite ? 'site' : playerType,
+                playerType: mobileSite || withLogin ? 'site' : playerType,
                 // MATTEO12SA 38.5.0: mobile_feed belongs to the Android app, and is asked for as it.
-                platform: mobileSite ? playerType.slice(5) : playerType == 'autoplay' || playerType == 'mobile_feed' ? 'android' : 'web'
+                platform: mobileSite ? playerType.slice(5) : withLogin || playerType == 'autoplay' || playerType == 'mobile_feed' ? 'android' : 'web'
             },
             extensions: {
                 persistedQuery: {
@@ -3647,7 +3704,7 @@
         // that way (an answer other than 200, no token in it, or a token that may not watch: a stream for subscribers only),
         // this type's token is asked again as before, with the page's identity, and so for 10 min. A network error or a
         // time-out is not asked again: the search goes on with the next type, as before.
-        if (!BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0) < 10 * 60 * 1000) return gqlRequest(body, false);
+        if (withLogin || !BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0) < 10 * 60 * 1000) return gqlRequest(body, false);
         return gqlRequest(body, true).then(async response => {
             const text = response.status === 200 ? await response.text() : '';
             let json = null;
@@ -6024,6 +6081,10 @@
         if (localStorage.getItem('matteo12sa_backupAsOwnViewer') === 'false') {
             BackupAsOwnViewer = false;
             vaftLog('[AD DEBUG] BackupAsOwnViewer disabled via localStorage — backup tokens carry the page identity and its playback session, as in 38.4.0');
+        }
+        if (localStorage.getItem('matteo12sa_accountBackup') === 'false') {// MATTEO12SA 40.0.25
+            AccountBackup = false;
+            vaftLog('[AD DEBUG] Backup with the viewer\'s login disabled via localStorage — the other backups only, as in 40.0.24');
         }
         if (localStorage.getItem('matteo12sa_warmBackups') === 'false') {
             WarmBackupTypes = [];
