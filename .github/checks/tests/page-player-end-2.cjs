@@ -4,6 +4,7 @@
 // names what 38.2.0 did failed on 38.2.0; the guards pin the cases that keep the reload of 38.2.0.
 // Second half of its tests; the first is page-player-end.cjs.
 const { test } = require('node:test');
+const CHANNEL = new URL(require('./fake-twitch.cjs').USHER).pathname.split('/').pop().replace('.m3u8', '');
 const { assert, script, chromium, testBrowsers, openFakeTwitch, segments, playerPage, player, drive, until, COLD, openPlayer, FULL_RELOAD, breakThenEnd, endAndCollect, logged } = require('./page-player-common.cjs');
 
 for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
@@ -45,6 +46,26 @@ for (const [name, executablePath] of testBrowsers({ firstOnly: true })) {
                 } finally { await fake.close(); }
             });
         }
+
+        // 40.0.25, seen on Twitch's player (23 Dec 2026): back from the recording a few seconds before the end of the ad, the
+        // player still held 13 s of it when the check came, and was reloaded for its delay. The return does it with one move.
+        await t.test('the end of the ad while the player returns from the recording: one move to the live, no reload', async () => {
+            const fake = await openPlayer(browser, debug);
+            try {
+                const at = await fake.page.evaluate(() => window.__player.time);
+                await drive(fake, { latency: 13.6, ranges: [[0, at + 14]] });
+                await fake.postAsEngine({ key: 'ArchiveReturn', channel: CHANNEL, midroll: true });
+                await fake.postAsEngine({ key: 'ReloadPlayer', kind: 'post-ad', keepPlace: true });
+                await fake.pause(1200);
+                assert.deepEqual((await player(fake)).setSrc, [], fake.consoleLines.join('\n'));
+                await drive(fake, { ranges: [[0, at + 17]], latency: 1.5 });
+                await fake.pause(1200);
+                const seeks = await fake.page.evaluate(() => window.__player.seeks.slice());
+                assert.deepEqual(seeks, [at + 15.5], fake.consoleLines.join('\n'));
+                assert.deepEqual((await player(fake)).setSrc, []);
+                assert.deepEqual(fake.pageErrors, []);
+            } finally { await fake.close(); }
+        });
 
         // The end of an ad still listed after its marker left (A41): its segments are blanked; a player that downloaded
         // them has holes in its video and keeps the reload.

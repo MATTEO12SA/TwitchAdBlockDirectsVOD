@@ -616,6 +616,12 @@
                             vaftLog('[AD DEBUG] Skipping post-ad reload: player already restarted during this break');
                             return;
                         }
+                        // MATTEO12SA 40.0.25: back from the recording just before the end of the ad, the player is still late and
+                        // was reloaded for it. The return under way brings it to the live; the check comes only if it cannot.
+                        if (e.data.kind === 'post-ad' && followArchiveReturn.run?.worker === this) {
+                            followArchiveReturn.run.check = {keepPlace:e.data.keepPlace === true};
+                            return;
+                        }
                         // MATTEO12SA 38.2.0: offline, nothing is reloaded and no untracked-reload allowance is spent.
                         if (!skipRepairOffline() && (e.data.kind !== 'untracked-ads' || allowUntrackedReload(Date.now()))) {// MATTEO12SA
                             // MATTEO12SA: the first main range can arrive just after the numbered break ends.
@@ -3464,9 +3470,15 @@
                 postMessage({key:'ArchiveRewind', channel, seconds:(d.from - at) / 1000 + 17});
             }
             again(Math.max(1400, Math.min(8500, 10300 - list.age)));
-        })().catch(error => {
+        })().catch(async error => {
+            const reason = error?.message, unanswered = await stream.OpeningArchiveInfo === null;
             if (!current()) return;
-            if (d.variant && !['access','http','gap'].includes(error?.message) && d.retries++ < 2) return again(1200);
+            // One lost answer must not leave the picture still for the whole ad: asked again, twice at most. A refusal is final.
+            if (!['access','http','gap','format','cancelled'].includes(reason) && (reason !== 'archive' || unanswered) && d.retries++ < 2) {
+                if (unanswered) stream.OpeningArchiveInfo = null;
+                if (!d.variant) stream.OpeningArchiveMaster = null;
+                return again(1200);
+            }
             d.failed = true;
             vaftLog('[AD DEBUG] Archive during the mid-roll unavailable (' + (error?.message || 'network') + '), the search for a clean backup continues');
         }).finally(() => { d.busy = false; });
@@ -3708,7 +3720,9 @@
             streamInfo.TableHeld = true;
         }
         if (allowBlank && tableMoveToAvc(streamInfo, lane, 'blank video')) allowBlank = false;
-        const before = lane.servedTo, delayed = streamInfo.ArchiveServed && !lane.coldStart;
+        // Another quality looked at once without the ad does not end the stay on the recording: the one being played goes on.
+        const before = lane.servedTo, delayed = streamInfo.ArchiveServed && !lane.coldStart &&
+            (lane.breakActive || !streamInfo.IsShowingAd || lane.breakArchive?.last != null);
         const out = tableServe(streamInfo, lane, t, allowBlank);
         const late = held && (!out || out.hi <= before) && breakArchiveWindow(streamInfo, lane, t);
         if (late) {
@@ -4347,11 +4361,16 @@
         };
         id = video.requestVideoFrameCallback(frame);
     }
+    // The small player, the detached one and the moderator view play a channel whose name is not the page's address.
+    function playsChannel(owner, channel) {
+        return location.pathname.toLowerCase() === '/' + channel ||
+            !!owner.core?.state?.path?.split('?')[0].toLowerCase().endsWith('/' + channel + '.m3u8');
+    }
     // MATTEO12SA 40.0.25: every backup of a mid-roll carries an ad and Twitch's recording of the live is a few seconds late. The
     // player still holds the last seconds it played: it goes back in them, never further than what is downloaded.
     function rewindForArchive(worker, {channel, seconds}) {
         const owner = getPlayerAndState()?.player;
-        if (owner?.core?.worker !== worker || location.pathname.toLowerCase() !== '/' + channel || !(seconds > 0 && seconds < 40)) return;
+        if (owner?.core?.worker !== worker || !playsChannel(owner, channel) || !(seconds > 0 && seconds < 40)) return;
         const video = owner.getHTMLVideoElement?.();
         // Twitch's player pauses the video itself when it runs dry: only its own state tells a pause by the viewer.
         if (!video?.isConnected || owner.isPaused?.() || video.ended || video.seeking) return;
@@ -4372,24 +4391,30 @@
     // MATTEO12SA 40.0.25: after a mid-roll also in a hidden tab, where the script itself took the player back.
     function followArchiveReturn(worker, channel, midroll = false) {
         const owner = getPlayerAndState()?.player;
-        if (owner?.core?.worker !== worker || location.pathname.toLowerCase() !== '/' + channel) return;
+        const here = () => midroll ? playsChannel(owner, channel) : location.pathname.toLowerCase() === '/' + channel;
+        if (owner?.core?.worker !== worker || !here()) return;
         const video = owner.getHTMLVideoElement?.();
         const click = playerBufferState.openingClick, start = Date.now();
-        if (!video?.isConnected || video.paused || video.ended) return;
+        // Twitch's player pauses the video itself when it runs dry: after a mid-roll only its own state tells the viewer's pause.
+        const stopped = () => !video.isConnected || video.ended || (midroll ? !!owner.isPaused?.() : video.paused);
+        if (!video || stopped()) return;
         const end = () => video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
         const previous = end();
         // Twitch's player downloads nothing while it holds more than about 15 s: after a mid-roll the live can come 20 s later.
-        const limit = midroll ? 25000 : 6000, run = followArchiveReturn.run = {};
+        const limit = midroll ? 25000 : 6000, run = followArchiveReturn.run = {worker:midroll ? worker : null};
         const check = () => {
-            if (run !== followArchiveReturn.run || location.pathname.toLowerCase() !== '/' + channel || click !== playerBufferState.openingClick ||
+            if (run !== followArchiveReturn.run) return;
+            followArchiveReturn.run = null;
+            // After a mid-roll the volume or a click on the player does not cancel the return: only a pause does.
+            if (!here() || click !== playerBufferState.openingClick ||
                 getPlayerAndState()?.player !== owner || owner.core?.worker !== worker ||
-                owner.getHTMLVideoElement?.() !== video || !video.isConnected || video.ended || video.paused ||
-                (!midroll && isPageHidden()) || playerBufferState.userPausedByInput || playerBufferState.lastUserInputAt > start) return;
+                owner.getHTMLVideoElement?.() !== video || stopped() || playerBufferState.userPausedByInput ||
+                (!midroll && (isPageHidden() || playerBufferState.lastUserInputAt > start))) return;
             const edge = end();
             // Ad and archive timestamps can leave a hole right as the old
             // buffer runs out. Waiting for readyState 3 then waits forever.
             if (!video.seeking && video.readyState < 3 && edge > previous + 0.5 && jumpPastHole(owner, true)) return;
-            if (!video.seeking && video.readyState >= 3 && edge > previous + 0.5) {
+            if (!video.seeking && !video.paused && video.readyState >= 3 && edge > previous + 0.5) {
                 const keep = owner.isLiveLowLatency?.() === false ? 3.6 : 1.5;
                 if (edge - video.currentTime > (midroll ? keep + 2 : 7) && video.buffered.start(video.buffered.length - 1) <= edge - keep) {
                     try { video.currentTime = edge - keep; } catch {}
@@ -4397,7 +4422,10 @@
                 }
                 if (video.currentTime > previous + 0.3) return;
             }
-            if (Date.now() - start < limit) setTimeout(check, 250);
+            if (Date.now() - start < limit) {
+                followArchiveReturn.run = run;
+                setTimeout(check, 250);
+            } else if (run.check) doTwitchPlayerTask('post-ad', run.check);
         };
         setTimeout(check, 250);
     }

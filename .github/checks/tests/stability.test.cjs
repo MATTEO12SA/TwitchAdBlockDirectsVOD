@@ -5884,15 +5884,16 @@ function midrollArchive({lag = 6000, change = '', ad = '"MIDROLL"'} = {}) {
         const due = T + (last - 99) * 2000;
         if (scope.Date.now() < due) scope.advance(due - scope.Date.now());
         if (none && stream.IsShowingAd) { stream.AllBackupsAdLaden = true; scope.tableLane(stream, urlOf(height)).roundFoundNothing = true; }
-        const text = await scope.processPlaylist(urlOf(height), list(last, height, adFrom), get);
+        const text = await scope.processPlaylist(urlOf(height), list(last, height, adFrom), u => (m.net || get)(u));
         await settle();
         const seq = Number(/#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(text)?.[1]);
         const files = [...text.matchAll(/#EXTINF:[^\n]*\n(\S+)/g)].map(m => m[1]);
         return {text, seq, end:seq + files.length - 1, files, recording:files.filter(f => f.includes('cloudfront')).map(f => f.split('/').slice(-2).join('/'))};
     };
     const lane = height => scope.tableLane(stream, urlOf(height || 1080));
-    return {scope, stream, lane, poll, queries, fetched, settle, url:urlOf(1080), get, search,
-        sent:key => scope.messages.filter(m => m.key === key)};
+    const m = {scope, stream, lane, poll, queries, fetched, settle, url:urlOf(1080), get, search,
+        sent:key => scope.messages.filter(sent => sent.key === key)};
+    return m;
 }
 const noAd = out => assert.doesNotMatch(out.text, /fixture\.invalid\/ad-/, 'the ad never reaches the player');
 
@@ -6118,5 +6119,133 @@ test('the page goes back only in the video it holds, never past it, and not for 
         scope.rewindForArchive(worker, {channel:'test', seconds:mode === 'wrong' ? NaN : 15});
         assert.equal(video.currentTime, wanted ?? start, mode);
         assert.equal(lines.length, wanted === null ? 0 : 1, mode);
+    }
+});
+
+// Second review of 40.0.25: each test below failed on 071ed6e.
+test('mid-roll, one lost answer while the recording is looked up does not leave the picture still for the whole ad', async () => {
+    for (const lost of ['which', 'token', 'master']) {
+        const m = midrollArchive(), ask = m.scope.gqlRequest, read = m.get;
+        let left = 1;
+        const timers = [];
+        m.scope.setTimeout = (run, ms) => { timers.push([m.scope.Date.now() + ms, run]); return timers.length; };
+        m.scope.gqlRequest = async (body, ...rest) => {
+            if (lost === (body.query ? 'which' : 'token') && left-- > 0) throw Error('FetchRequest timed out');
+            return ask(body, ...rest);
+        };
+        m.net = async u => lost === 'master' && archiveFixtureRequest(u) === 'master' && left-- > 0 ? new Response('', {status:504}) : read(u);
+        for (let n = 98; n <= 100; n++) await m.poll(n);
+        let recorded = 0;
+        for (let n = 101; n <= 125; n++) {
+            recorded += (await m.poll(n, {adFrom:101})).recording.length > 0;
+            for (const timer of timers.splice(0)) if (timer[0] <= m.scope.Date.now() + 2000) { timer[1](); await m.settle(); }
+        }
+        assert.ok(recorded > 0, lost + ' lost once: no recording in the whole ad');
+    }
+});
+
+test('mid-roll, another quality looked at once without the ad does not end the stay on the recording', async () => {
+    const m = midrollArchive();
+    for (let n = 98; n <= 100; n++) await m.poll(n);
+    const ids = [];
+    let last = null;
+    for (let n = 101; n <= 122; n++) {
+        if (n === 112) noAd(await m.poll(n, {height:720, none:false}));
+        const out = await m.poll(n, {adFrom:101});
+        noAd(out);
+        if (!out.recording.length) continue;
+        for (const file of out.recording) { const id = parseInt(file.split('/')[1]); if (!ids.includes(id)) ids.push(id); }
+        assert.ok(!last || out.end >= last.end);
+        last = out;
+    }
+    assert.deepEqual(ids, ids.map((_, k) => ids[0] + k), 'nothing skipped: ' + ids);
+    assert.equal(m.sent('ArchiveRewind').length, 1, 'the player goes back once');
+    assert.equal(m.sent('ArchiveReturn').length, 0, 'the ad is not over');
+    // The player really moves to that quality: the return to the live comes, once the other one has not been read for 6 s.
+    const moved = [];
+    for (let n = 123; n <= 128; n++) moved.push(await m.poll(n, {height:720, none:false}));
+    assert.ok(moved[0].seq > last.end, moved[0].seq + ' ' + last.end);
+    assert.equal(m.stream.IsShowingAd, false);
+    assert.equal(m.sent('ArchiveReturn').length, 1);
+});
+
+test('after a mid-roll, the volume or a player out of video does not leave the viewer late, a real pause does', () => {
+    for (const [mode, wanted] of [['volume', 34.5], ['dry', 44.5], ['dry-start', 44.5], ['pause', 30], ['paused-start', 30]]) {
+        const {scope} = engine(), worker = {};
+        let timer, ranges = [[0, 34]], paused = false;
+        const video = {currentTime:30, readyState:4, isConnected:true, paused:false, buffered:{get length() { return ranges.length; }, start:i => ranges[i][0], end:i => ranges[i][1]}};
+        const player = {core:{worker}, isPaused:() => paused, getHTMLVideoElement:() => video};
+        Object.assign(scope, {location:new URL('https://www.twitch.tv/test'), playerBufferState:{}, getPlayerAndState:() => ({player}),
+            isPageHidden:() => false, setTimeout:run => { timer = run; }});
+        // Twitch's player pauses the video itself once it has nothing left; only its own state tells the viewer's pause.
+        const dry = () => { video.currentTime = 34; video.readyState = 2; video.paused = true; };
+        if (mode === 'dry-start') dry();
+        if (mode === 'paused-start') paused = video.paused = true;
+        scope.followArchiveReturn(worker, 'test', true);
+        const tick = () => { const run = timer; timer = null; run?.(); };
+        tick();
+        scope.advance(1000);
+        if (mode === 'volume') scope.playerBufferState.lastUserInputAt = scope.Date.now();
+        if (mode === 'pause') paused = video.paused = true;
+        if (mode === 'dry') dry();
+        tick();
+        ranges = [[0, mode.startsWith('dry') ? 46 : 36]];
+        if (mode.startsWith('dry')) {
+            tick();
+            assert.equal(video.currentTime, 34, 'nothing is moved while the player fills up again');
+            Object.assign(video, {readyState:4, paused:false});
+        }
+        tick();
+        assert.equal(video.currentTime, wanted, mode);
+    }
+});
+
+test('the check at the end of the ad waits for a return already under way, and comes if that return could not be made', () => {
+    // Seen on Twitch's player, 23 Dec 2026: a backup without an ad 7 s before the end, then a reload for a delay of 13.6 s.
+    for (const mode of ['jump', 'late', 'paused', 'none']) {
+        const {scope} = engine(), worker = {}, tasks = [];
+        let timer, end = 34;
+        const video = {currentTime:20, readyState:4, isConnected:true, paused:false, buffered:{length:1, start:() => 0, end:() => end}};
+        const player = {core:{worker}, isPaused:() => video.paused, getHTMLVideoElement:() => video};
+        Object.assign(scope, {location:new URL('https://www.twitch.tv/test'), playerBufferState:{}, getPlayerAndState:() => ({player}),
+            isPageHidden:() => false, setTimeout:run => { timer = run; }, doTwitchPlayerTask:(kind, more) => tasks.push([kind, more])});
+        scope.followArchiveReturn(worker, 'test', true);
+        assert.equal(scope.followArchiveReturn.run.worker, worker);
+        if (mode !== 'none') scope.followArchiveReturn.run.check = {keepPlace:true};
+        const tick = () => { const run = timer; timer = null; run?.(); };
+        tick();
+        assert.equal(scope.followArchiveReturn.run.worker, worker, 'still under way');
+        if (mode === 'jump') end = 36;
+        if (mode === 'paused') video.paused = true;
+        if (mode === 'late' || mode === 'none') scope.advance(25000);
+        tick();
+        assert.equal(timer, null, mode);
+        assert.equal(scope.followArchiveReturn.run, null, 'over, ' + mode);
+        assert.equal(video.currentTime, mode === 'jump' ? 34.5 : 20, mode);
+        assert.deepEqual(tasks.map(([kind, more]) => [kind, more.keepPlace]), mode === 'late' ? [['post-ad', true]] : [], mode);
+    }
+    const {scope} = engine(), worker = {};
+    const video = {currentTime:3, isConnected:true, buffered:{length:1, start:() => 0, end:() => 12}};
+    Object.assign(scope, {location:new URL('https://www.twitch.tv/test'), playerBufferState:{}, setTimeout:() => {},
+        getPlayerAndState:() => ({player:{core:{worker}, getHTMLVideoElement:() => video}})});
+    scope.followArchiveReturn(worker, 'test');
+    assert.equal(scope.followArchiveReturn.run.worker, null, 'a pre-roll keeps its own check');
+});
+
+test('mid-roll in the small player, the popout or the moderator view: back into the recording and to the live as on the channel page', () => {
+    for (const [pathname, playing, wanted] of [['/test', 'test', 27], ['/test/', 'test', 27], ['/directory', 'test', 27], ['/popout/test/player', 'test', 27],
+        ['/moderator/test', 'test', 27], ['/', 'test', 27], ['/other', 'other', 40], ['/directory', 'other', 40], ['/directory', null, 40]]) {
+        const {scope} = engine(), worker = {};
+        let timer, end = 42;
+        const video = {isConnected:true, paused:false, seeking:false, readyState:4, currentTime:40, buffered:{length:1, start:() => 0, end:() => end}};
+        const player = {core:{worker, state:{path:playing && 'https://usher.ttvnw.net/api/v2/channel/hls/' + playing + '.m3u8?x=/test.m3u8'}}, isPaused:() => false, getHTMLVideoElement:() => video};
+        Object.assign(scope, {location:{pathname}, playerBufferState:{}, getPlayerAndState:() => ({player}), isPageHidden:() => false, setTimeout:run => { timer = run; }});
+        scope.rewindForArchive(worker, {channel:'test', seconds:15});
+        assert.equal(video.currentTime, wanted, 'back, ' + pathname + ' ' + playing);
+        video.currentTime = 40;
+        scope.followArchiveReturn(worker, 'test', true);
+        end = 48;
+        timer?.();
+        assert.equal(video.currentTime, wanted === 40 ? 40 : 46.5, 'live, ' + pathname + ' ' + playing);
     }
 });
