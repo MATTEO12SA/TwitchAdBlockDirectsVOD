@@ -4589,7 +4589,9 @@ test('a request given up leaves only the end of its signed address in the detail
     scope.vaftLog = text => lines.push(text);
     scope.setTimeout = fn => { queueMicrotask(fn); return 0; };
     const silent = (url, { signal }) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
-    const list = await scope.fetchPlaylistWithin(silent, 'https://a.playlist.ttvnw.net/v1/playlist/' + signed + '.m3u8?token=test', 4000);
+    // Never wait for ever: without its time limit, the request must fail here and not hold the whole file.
+    const list = await Promise.race([scope.fetchPlaylistWithin(silent, 'https://a.playlist.ttvnw.net/v1/playlist/' + signed + '.m3u8?token=test', 4000),
+        new Promise(resolve => setImmediate(() => setImmediate(resolve, { status:'no answer' })))]);
     assert.equal(list.status, 504);
     assert.equal(lines.length, 1);
     assert.match(lines[0], /No answer in 4 s, request given up: \w{13}\.m3u8$/);
