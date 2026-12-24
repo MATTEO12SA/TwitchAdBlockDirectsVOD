@@ -246,11 +246,16 @@ const MUTANTS = [
     ["avance-message-perdu", "la page ne lit pas la consigne de ne pas avancer", [["keepPlace:e.data.keepPlace === true, opening", "keepPlace:false, opening"]]],
     ["qualite-annoncee-fausse", "la console annonce 360p quand le flux de secours donne une autre qualité", [["(height ? ' en ' + height + 'p' : '')", "' en 360p'"]]],
     // 38.5.0, "zero 360p" (zero-360p.cjs).
+    ['embed-avec-appareil', 'le secours embed est demandé avec un identifiant d\'appareil, donc souvent avec une pub', [["if (ownViewer && body.variables?.playerType === 'embed') delete headers['X-Device-Id'];", '']], ['tests/stability.test.cjs']],
+    ['differe-faux-retour', 'un dernier morceau du direct pendant la pub est pris pour le retour au direct', [['(!inBreak || out.used.newBackup || lane.returnNumber !== null)', 'true']], ['tests/stability.test.cjs']],
+    ['differe-retour-arriere', 'la fin de la pub déplace quelqu\'un qui est revenu en arrière dans le direct', [["if (getPlayerAndState()?.state?.props?.content?.type === 'vod') return false;", '']], ['tests/stability.test.cjs']],
+    ['compte-coupe', 'le réglage sans compte redemande quand même un secours avec la connexion', [['if (!AccountBackup) return new Response', 'if (false) return new Response']], ['tests/stability.test.cjs']],
     ['secours-avec-identite', 'les jetons de secours sont demandés avec l\'identité de la page (comme la 38.4.0)', [['if (withLogin || !BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0)', 'if (true || Date.now() - (AnonymousRefusedAt[playerType] || 0)']]],
     ['secours-compte-envoye', 'le compte de la page part avec les jetons demandés comme un spectateur à part', [["'X-Device-Id': BackupDeviceID,", "'X-Device-Id': BackupDeviceID,\n            'Authorization': AuthorizationHeader,"]]],
     ['secours-meme-seance', 'les flux de secours gardent la séance de lecture de la page', [["        if (BackupAsOwnViewer) {\n            urlInfo.searchParams.set('play_session_id',", "        if (false) {\n            urlInfo.searchParams.set('play_session_id',"]]],
     ['refus-sans-repli', 'un jeton refusé au spectateur à part n\'est pas redemandé avec l\'identité de la page', [['            return gqlRequest(body, false);\n        });', '            return new Response(text, { status: response.status || 500 });\n        });']]],
     ['refus-jeton-interdit-accepte', 'un jeton qui ne peut pas regarder (direct pour abonnés) est gardé', [['if (spat && !forbidden) {', 'if (spat) {']]],
+    ['journal-adresse', 'le journal détaillé écrit une adresse signée entière', [["String(url).split('?')[0].slice(-18)", "String(url).split('?')[0]"]], ['tests/stability.test.cjs']],
     ['refus-tous-types', 'un refus pour un type fait passer tous les types à l\'identité de la page', [['            AnonymousRefusedAt[playerType] = Date.now();', "            for (const type of [...BackupPlayerTypes, 'autoplay']) AnonymousRefusedAt[type] = Date.now();"]]],
     ['mobile-feed-en-web', 'mobile_feed est demandé comme le site web, pas comme l\'application Android', [["playerType == 'autoplay' || playerType == 'mobile_feed' ? 'android' : 'web'", "playerType == 'autoplay' ? 'android' : 'web'"]]],
     ['mobile-feed-retire', 'mobile_feed n\'est plus un flux de secours de la pub', [["            'mobile_feed',//Source, Android app\n", '']]],
@@ -325,6 +330,7 @@ const MUTANTS = [
     ['vod-titre', 'un titre de chapitre est pris pour une publicité', [["ad: /^(?:Amazon|DCM)", "ad: title === 'VOD Chapter 1' || /^(?:Amazon|DCM)"]]],
     ['vod-contexte', 'le filtre est installé dans le gestionnaire au lieu de la page', [['window.XMLHttpRequest || globalThis.XMLHttpRequest', 'globalThis.XMLHttpRequest']]],
     ['depart-mobile', 'le retour du mobile attend la fin de toutes les recherches', [['if (mobile) revisit(master, variant)', 'if (false) revisit(master, variant)']], ['tests/stability.test.cjs']],
+    ['gestionnaire-adresse', 'une page hostile fait demander n’importe quelle adresse au gestionnaire', [['            if (!isManagerAddress(url)) return reject();\n', '']], ['tests/stability.test.cjs']],
     ['mobile-origine', 'le gestionnaire accepte une liste vidéo non annoncée', [['!session.urls.has(variant)', 'false']], ['tests/stability.test.cjs']],
     ['archive-emission', 'un enregistrement différent remplace le direct', [['vod?.broadcast?.id !== live.id', 'false']], ['tests/stability.test.cjs']],
     ['archive-bloquee', 'le différé prêt attend la fin de la recherche', [['            lane.finishOpening?.();\n        };\n        load().catch(error', '            if (lane.mobileAd) lane.finishOpening?.();\n        };\n        load().catch(error']]],
@@ -400,7 +406,8 @@ const MUTANTS = [
     // VOD module.
     ['vod-rien-bloque', 'plus aucune pub VOD n\'est bloquée', [['if (params.get(\'rt\') !== \'vast3\' || !', 'if (true || params.get(\'rt\') !== \'vast3\' || !']]],
     ['vod-midroll-oublie', 'les mid-rolls VOD passent', [['![\'preroll\', \'midroll\'].includes(params.get(\'bp\'))', '![\'preroll\'].includes(params.get(\'bp\'))']]],
-    ['vod-trop-large', 'le filtre VOD touche aussi le direct', [['[\'ARCHIVE\', \'HIGHLIGHT\'].includes(details?.v)', 'true']]],
+    ['vod-trop-large', 'le filtre VOD touche aussi le direct', [['[\'ARCHIVE\', \'HIGHLIGHT\', \'UPLOAD\', \'PREMIERE_UPLOAD\', \'PAST_PREMIERE\'].includes(details?.v)', 'true']]],
+    ['vod-videos-importees', 'la pub des vidéos importées passe', [['\'UPLOAD\', \'PREMIERE_UPLOAD\', \'PAST_PREMIERE\'].includes(details?.v)', '\'PREMIERE_UPLOAD\', \'PAST_PREMIERE\'].includes(details?.v)']]],
     // 40.0.0: a VOD served like a live stream to a logged-in viewer (stripVodAds, untrackedPlaylist).
     ['vod-incrustee-passe', 'la pub incrustée d\'une VOD servie comme un direct n\'est plus retirée (et le lecteur est rechargé)', [['if (VodPlaylists.has(path) || path.includes(\'/v1/vod/\')) {', 'if (false) {']], ['tests/engine.test.cjs']],
     ['vod-incrustee-maitre-oublie', 'les variantes d\'un maître de VOD ne sont plus retenues', [['if (line.startsWith(\'https://\')) VodPlaylists.add(', 'if (false) VodPlaylists.add(']], ['tests/engine.test.cjs']],
@@ -422,7 +429,7 @@ const allFiles = args.includes('--all-files');
 const quick = !only.length && !allFiles && !args.includes('--full');
 const groups = {
     stability: [
-        'differe-retour','differe-lecteur-plein','differe-retard-garde','differe-place','differe-numeros','differe-qualites','differe-retour-double','differe-attente','differe-trou','differe-sans-recul','differe-blanc','differe-simule','differe-devant','differe-perime','differe-coupure','differe-tardif','differe-lecteur-vide','differe-lecteur-a-sec','differe-onglet-cache','differe-reponse-perdue','differe-question-perdue','differe-refus-insiste','differe-regard','differe-volume','differe-retour-a-sec','differe-mini-lecteur','differe-controle-oublie',
+        'differe-retour','differe-lecteur-plein','differe-retard-garde','differe-place','differe-numeros','differe-qualites','differe-retour-double','differe-attente','differe-trou','differe-sans-recul','differe-blanc','differe-simule','differe-devant','differe-perime','differe-coupure','differe-tardif','differe-lecteur-vide','differe-lecteur-a-sec','differe-onglet-cache','differe-reponse-perdue','differe-question-perdue','differe-refus-insiste','differe-regard','differe-volume','differe-retour-a-sec','differe-mini-lecteur','differe-controle-oublie','embed-avec-appareil','differe-faux-retour','differe-retour-arriere','compte-coupe','journal-adresse','gestionnaire-adresse',
         'compte-au-lancement','compte-sans-connexion','compte-devine','compte-devant','compte-attente-longue','compte-attente-avc','compte-redemande','compte-anonyme','compte-web','compte-derriere-lent','compte-course-avc','compte-course-basse','compte-course-oubli',
         '360p-devant','annonce-direct-refusee','avance-minuscule','avance-sans-reserve',
         'console-lancement-repete','console-lancement-suspect','console-attente-tue',
@@ -482,7 +489,7 @@ const groups = {
         'ouverture-panne-retenue','ouverture-statut-seul','ouverture-lecteur-attend',
         'ouverture-vod','ouverture-lecteur-integre','ouverture-lot-incomplet','ouverture-corps-lu'],
     outside: ['hors-page-jamais','hors-page-config','hors-page-integre','hors-page-impossible','hors-page-refus-twitch','hors-page-en-boucle','hors-page-boucle-page','console-24h-promis'],
-    vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-trop-large','vod-contexte'],
+    vod: ['vod-rien-bloque', 'vod-midroll-oublie', 'vod-videos-importees','vod-trop-large','vod-contexte'],
     'client-ads': ['pub-pause-passe', 'gestionnaire-accepte'],
     alarm: ['alarme-etiquette-muette', 'alarme-apres-pub', 'alarme-retrecie-muette','alarme-retard','alarme-visite','hors-page-rapport']
 };

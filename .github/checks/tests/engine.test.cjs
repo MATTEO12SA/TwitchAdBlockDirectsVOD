@@ -299,10 +299,17 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      late. Its numbers are above any already given, its last segment is declared 2 s long so that the player asks
 //      again in time. A clean backup or the page's live takes over at the live edge. No recording: blank video as before.
 //      Idea of Purple AdBlock, Apache-2.0, not its code.
+//  60. 40.0.25: 'embed' is asked without a device ID, as a viewer of its own. With one, Twitch can open every backup
+//      session on an ad at the same time (24 Dec 2026, no account: on 14 of 30 channels with it, on none without).
+//  61. 40.0.25: the account setting switched off also stops the older request with the login after a refusal. The detailed
+//      journal keeps only the end of a playlist address. A request made through the userscript manager checks its address
+//      last, with plain comparisons.
+//  62. 40.0.25: on the recording, only a new piece of a clean backup or the page's own live after the ad is the return to
+//      the live. A viewer who goes back in the live keeps that place.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'd6d88a97dbd22c6165a4df4ea93b66bcfe03821d758eb646c7cb30b3c0ce031f');
+        '96791f490f20b68bc1ad8215d3d5db9c22c8f024a346945b8b758a1de17d5cf7');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

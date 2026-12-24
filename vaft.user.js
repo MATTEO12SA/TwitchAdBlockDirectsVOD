@@ -1088,7 +1088,7 @@
             return { status: response.status, body };
         } catch (err) {
             if (!err || err.name !== 'AbortError') throw err;
-            vaftLog('[AD DEBUG] No answer in ' + (ms / 1000) + ' s, request given up: ' + String(url).split('?')[0]);
+            vaftLog('[AD DEBUG] No answer in ' + (ms / 1000) + ' s, request given up: ' + String(url).split('?')[0].slice(-18));// the end only: the path of a playlist is signed
             return { status: 504, body: '', timedOut: true };// distinguish an abort from an HTTP 504
         } finally {
             clearTimeout(timer);
@@ -3409,7 +3409,7 @@
         if (!d || d.generation !== lane.generation || Date.now() >= d.expiry) {
             // A player reloaded in AVC during the ad reads a list without any live number yet: Twitch's own positions place it.
             const edge = lane.mainEdge ?? (stream.TableOffset != null && lane.mainMs !== null ? lane.mainMs - stream.TableOffset : null);
-            if (!BreakArchive || !BackupAsOwnViewer || stream.ViewerAdFree || !stream.IsMidroll || SimulatedAdsDepth ||
+            if (!BreakArchive || !BackupAsOwnViewer || lane.returnNumber != null || stream.ViewerAdFree || !stream.IsMidroll || SimulatedAdsDepth ||
                 !lane.breakActive || !(lane.roundFoundNothing || stream.AllBackupsAdLaden || stream.ArchiveServed) ||
                 lane.backup?.lastLive != null || edge === null ||
                 lane.rawServedTo !== null || !/^[a-z0-9_]{1,25}$/.test(channel) || !want ||
@@ -3729,7 +3729,9 @@
             postMessage({ key: 'UpdateAdBlockBanner', channel: streamInfo.ChannelName, liveTable: true, isMidroll: true, hasAds: true, isStrippingAdSegments: false, activeBackupPlayerType: null, allBackupsAdLaden: !!streamInfo.AllBackupsAdLaden });
             return late;
         }
-        if (delayed && out && !(out.hi <= before)) {
+        // In a break, numbers above the last one given are no return by themselves: a new piece of a clean backup or of the
+        // page's own live is. Without this the player went to the live, back to the recording, then to the live again.
+        if (delayed && out && !(out.hi <= before) && (!inBreak || out.used.newBackup || lane.returnNumber !== null)) {
             // Back for good, or until the next ad of this break: every quality starts again above the numbers it gave.
             streamInfo.ArchiveServed = false;
             streamInfo.ArchiveNumbers = null;
@@ -3938,6 +3940,7 @@
             if (spat && !forbidden) {
                 return new Response(text, { status: 200, headers: { 'Content-Type': 'application/json' } });
             }
+            if (!AccountBackup) return new Response('', { status: 403 });// MATTEO12SA 40.0.25: switched off, the login never serves a backup
             AnonymousRefusedAt[playerType] = Date.now();
             vaftLog('[AD DEBUG] Backup token (' + playerType + ') refused to a viewer of its own (' + (forbidden ? 'may not watch' : 'HTTP ' + response.status) + ') — asked with the page identity, and so for 10 min');
             return gqlRequest(body, false);
@@ -3984,6 +3987,9 @@
             ...(ClientVersion && {'Client-Version': ClientVersion}),
             ...(ClientSession && {'Client-Session-Id': ClientSession})
         };
+        // MATTEO12SA 40.0.25: 'embed' goes without a device ID, like the page's own request (see askWithoutOpeningAd). With one,
+        // Twitch can open every backup session on an ad at the same time, and the picture waits for its end (22 Dec 2026).
+        if (ownViewer && body.variables?.playerType === 'embed') delete headers['X-Device-Id'];
         return workerRequest({url:'https://gql.twitch.tv/gql', openingChannel,
             options:{method:'POST', body:JSON.stringify(body), headers, ...(openingChannel && {credentials:'omit',redirect:'error'})}});
     }
@@ -4363,6 +4369,8 @@
     }
     // The small player, the detached one and the moderator view play a channel whose name is not the page's address.
     function playsChannel(owner, channel) {
+        // Going back in a live plays its recording, in the same player and on the same page: that place is the viewer's.
+        if (getPlayerAndState()?.state?.props?.content?.type === 'vod') return false;
         return location.pathname.toLowerCase() === '/' + channel ||
             !!owner.core?.state?.path?.split('?')[0].toLowerCase().endsWith('/' + channel + '.m3u8');
     }
@@ -5932,6 +5940,22 @@
     // the userscript manager. Keep privileges here. A worker cannot specify
     // a request body, headers, an arbitrary endpoint or a different channel.
     const managedSessions = new WeakMap();
+    // The page shares this script's built-in functions and can replace them (a Set whose has() always says yes).
+    // This request has more rights than the page: its address is checked last, with plain comparisons only.
+    function isManagerAddress(url) {
+        if (url === 'https://gql.twitch.tv/gql') return true;
+        if (typeof url !== 'string') return false;
+        const start = 'https://', end = '.ttvnw.net';
+        let at = 0, host = '';
+        for (; at < start.length; at++) if (url[at] !== start[at]) return false;
+        for (; at < url.length && url[at] !== '/'; at++) {
+            const c = url[at];
+            if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c !== '-' && c !== '.') return false;
+            host += c;
+        }
+        for (let i = 1; i <= end.length; i++) if (host[host.length - i] !== end[end.length - i]) return false;
+        return at < url.length;
+    }
     async function managerMobile(worker, {id, mobile, variant, ms, early}, prepare = false) {
         const unavailable = {id, status:503, body:''};
         const current = () => typeof GM_xmlhttpRequest === 'function' && !_isNested &&
@@ -5940,6 +5964,7 @@
                 location.pathname.toLowerCase() === '/' + mobile);
         if (typeof mobile !== 'string' || !/^[a-z0-9_]{1,25}$/.test(mobile) || !current()) return unavailable;
         const request = (url, body, timeout) => new Promise((resolve, reject) => {
+            if (!isManagerAddress(url)) return reject();
             GM_xmlhttpRequest({
                 url, method:body ? 'POST' : 'GET', anonymous:true, redirect:'error', timeout,
                 headers:body ? {'Client-ID':'kimne78kx3ncx6brgo4mv6wki5h1ko','User-Agent':'node'} : {'User-Agent':'node'},
@@ -6451,7 +6476,9 @@
             const details = JSON.parse(detailsText);
             const slots = JSON.parse(slotsText);
             return details?.delivery_type === 'csai' && details?.adunit === 'web_csai' &&
-                ['ARCHIVE', 'HIGHLIGHT'].includes(details?.v) && Array.isArray(slots) && slots.length === 1 &&
+                // Twitch puts the video's own type here, unfiltered: every kind of recording asks for the same ad.
+                ['ARCHIVE', 'HIGHLIGHT', 'UPLOAD', 'PREMIERE_UPLOAD', 'PAST_PREMIERE'].includes(details?.v) &&
+                Array.isArray(slots) && slots.length === 1 &&
                 slots[0]?.id === 'twitch-player-ui' && slots[0]?.mt === 'v';
         } catch {
             return false;

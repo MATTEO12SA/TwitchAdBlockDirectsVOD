@@ -43,7 +43,10 @@ test('VOD module differs from the tested add-on only by its documented changes',
         ["            if (getVodId(new URL(params.get('u'))) !== vodId) return false;\n",
             "            if (getTwitchPagePath(new URL(params.get('u'))) !== pagePath) return false;\n"],
         // 37.0.8: highlights carry the same request with another content type.
-        ["details?.v === 'ARCHIVE'", "['ARCHIVE', 'HIGHLIGHT'].includes(details?.v)"],
+        // Then uploaded videos and premieres: Twitch's page writes the video's type there as it is.
+        ["                details?.v === 'ARCHIVE' && Array.isArray(slots)",
+            "                // Twitch puts the video's own type here, unfiltered: every kind of recording asks for the same ad.\n" +
+            "                ['ARCHIVE', 'HIGHLIGHT', 'UPLOAD', 'PREMIERE_UPLOAD', 'PAST_PREMIERE'].includes(details?.v) &&\n                Array.isArray(slots)"],
         // 38.0.3: one tagged console line per blocked request. The interception itself is untouched.
         ["    const originalOpen = XMLHttpRequest.prototype.open;\n",
             "    // One console line per blocked request, with the same tag as the live engine.\n" +
@@ -111,7 +114,7 @@ const passthroughCases = [
     ['foreign page URL', 'GET', makeAdUrl({ u: 'https://other.example/videos/123456789' })],
     ['invalid page URL', 'GET', makeAdUrl({ u: 'invalid' })],
     ['live content', 'GET', makeAdUrl({ pj: JSON.stringify({ delivery_type: 'csai', adunit: 'web_csai', v: 'LIVE' }) })],
-    ['unvalidated content type', 'GET', makeAdUrl({ pj: JSON.stringify({ delivery_type: 'csai', adunit: 'web_csai', v: 'UPLOAD' }) })],
+    ['unvalidated content type', 'GET', makeAdUrl({ pj: JSON.stringify({ delivery_type: 'csai', adunit: 'web_csai', v: 'WATCH_PARTY' }) })],
     ['missing content type', 'GET', makeAdUrl({ pj: JSON.stringify({ delivery_type: 'csai', adunit: 'web_csai' }) })],
     ['unknown insertion type', 'GET', makeAdUrl({ pj: JSON.stringify({ delivery_type: 'unknown', adunit: 'web_csai', v: 'ARCHIVE' }) })],
     ['malformed JSON', 'GET', makeAdUrl({ pj: '{' })],
@@ -166,11 +169,13 @@ test('a console that cannot log never prevents the VOD interception', () => {
 const channelPage = 'https://www.twitch.tv/fixture_channel';
 const withContent = v => JSON.stringify({ delivery_type: 'csai', adunit: 'web_csai', v });
 for (const placement of ['preroll', 'midroll']) {
-    test(`${placement}: a highlight is handled like an archive`, () => {
-        const r = realm(); r.run(vodSource);
-        new r.Xhr().open('GET', makeAdUrl({ bp: placement, pj: withContent('HIGHLIGHT') }));
-        assert.ok(r.calls[0].args[1].startsWith('data:'));
-    });
+    for (const content of ['HIGHLIGHT', 'UPLOAD', 'PREMIERE_UPLOAD', 'PAST_PREMIERE']) {
+        test(`${placement}: ${content} is handled like an archive`, () => {
+            const r = realm(); r.run(vodSource);
+            new r.Xhr().open('GET', makeAdUrl({ bp: placement, pj: withContent(content) }));
+            assert.ok(r.calls[0].args[1].startsWith('data:'));
+        });
+    }
 
     for (const content of ['ARCHIVE', 'HIGHLIGHT']) {
         test(`${placement}: ${content} replayed on a channel page is handled`, () => {

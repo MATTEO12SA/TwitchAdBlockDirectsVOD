@@ -4540,6 +4540,26 @@ test('backup with the login: only for a signed-in viewer, in a break of a live a
     }
 });
 
+test('backup with the login switched off: a refused backup is never asked again with the page identity', async () => {
+    for (const on of [true, false]) {
+        const { scope } = engine();
+        const asked = [];
+        scope.AccountBackup = on;
+        scope.gqlRequest = async (body, ownViewer) => { asked.push(ownViewer); return new Response('', { status:403 }); };
+        for (let i = 0; i < 2; i++) assert.equal((await scope.getAccessToken('test', 'site')).status, 403);
+        assert.deepEqual(asked, on ? [true, false, false] : [true, true]);
+    }
+});
+
+test('a backup asked as embed goes without a device ID, every other type keeps the one of its own viewer', async () => {
+    const { scope } = engine();
+    const sent = [];
+    scope.workerRequest = async ({ options }) => { sent.push([JSON.parse(options.body).variables.playerType, 'X-Device-Id' in options.headers]); return new Response('', { status:200 }); };
+    scope.AccountBackup = false;
+    for (const type of ['mobile_feed', 'site', 'popout', 'embed']) await scope.getAccessToken('test', type);
+    assert.deepEqual(sent, [['mobile_feed', true], ['site', true], ['popout', true], ['embed', false]]);
+});
+
 test('backup with the login: Twitch\'s own token says who is signed in, a header alone does not', async () => {
     for (const [token, expected] of [[{ user_id: 42, hide_ads: false }, true], [{ user_id: null, hide_ads: false }, false], [{ hide_ads: false }, false]]) {
         const { scope } = engine();
@@ -4561,6 +4581,18 @@ test('backup with the login: one Android site request with the page identity, ne
     await scope.getAccessToken('test', 'site-account');
     assert.deepEqual(calls, [['test', 'site', 'android', false]]);
     assert.equal(scope.AnonymousRefusedAt['site-account'], undefined);
+});
+
+test('a request given up leaves only the end of its signed address in the detailed journal', async () => {
+    const { scope } = engine();
+    const lines = [], signed = 'fixture'.repeat(20);
+    scope.vaftLog = text => lines.push(text);
+    scope.setTimeout = fn => { queueMicrotask(fn); return 0; };
+    const silent = (url, { signal }) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    const list = await scope.fetchPlaylistWithin(silent, 'https://a.playlist.ttvnw.net/v1/playlist/' + signed + '.m3u8?token=test', 4000);
+    assert.equal(list.status, 504);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /No answer in 4 s, request given up: \w{13}\.m3u8$/);
 });
 
 test('backup with the login: a session already open in the player\'s format goes first and nothing is asked', async () => {
@@ -5295,6 +5327,14 @@ test('mobile manager reuses the clicked master and serves only its Twitch varian
     scope.location.pathname='/changed';
     assert.equal((await read(mediaUrl)).status,503);
     assert.equal(calls.length,3);
+    // 40.0.25: the page shares the built-ins. One replaced by a hostile script must not open another address.
+    scope.location.pathname='/test';
+    vm.runInContext('Set.prototype.has = () => true',scope);
+    for(const address of ['http://192.0.2.1/','https://ttvnw.net.fixture.invalid/a.m3u8','https://user@a.ttvnw.net/a.m3u8','https://a.ttvnw.net:8443/a.m3u8']) {
+        assert.equal((await read(address)).status,503,address);
+    }
+    assert.equal(calls.length,3);
+    assert.equal((await read(mediaUrl)).status,200);
 });
 
 test('public archive rejects stale, ended, interrupted, malformed and advertising lists', () => {
@@ -5869,10 +5909,10 @@ function midrollArchive({lag = 6000, change = '', ad = '"MIDROLL"'} = {}) {
         return new Response('#EXTM3U\n' + (change === 'dirty' ? '#EXT-X-DISCONTINUITY\n' : '') + Array.from({length:count}, (_, k) => '#EXTINF:10,\n' + k + '.ts\n').join(''));
     };
     const at = n => '#EXT-X-PROGRAM-DATE-TIME:' + new Date(T + (n - 100) * 2000).toISOString() + '\n';
-    const list = (last, height, adFrom = Infinity) => {
+    const list = (last, height, adFrom = Infinity, announced = adFrom) => {
         const first = last - 5, numbered = first < adFrom;
         return '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:' + (first + 1000) + '\n' +
-            (last >= adFrom ? '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="' + new Date(T + (adFrom - 100) * 2000).toISOString() +
+            (last >= announced ? '#EXT-X-DATERANGE:ID="stitched-ad-1",CLASS="twitch-stitched-ad",START-DATE="' + new Date(T + (adFrom - 100) * 2000).toISOString() +
                 '",DURATION=60,X-TV-TWITCH-AD-ROLL-TYPE=' + ad + '\n' : '') +
             (numbered ? '#EXT-X-TWITCH-LIVE-SEQUENCE:' + first + '\n' : '') + Array.from({length:6}, (_, k) => first + k).map(n =>
             (n === adFrom && n > first ? '#EXT-X-DISCONTINUITY\n' : '') + at(n) + (n >= adFrom ? '#EXTINF:2,Amazon|fixture\nhttps://fixture.invalid/ad-' :
@@ -5880,11 +5920,11 @@ function midrollArchive({lag = 6000, change = '', ad = '"MIDROLL"'} = {}) {
     };
     const settle = async () => { for (let k = 0; k < 12; k++) await new Promise(resolve => setImmediate(resolve)); };
     // The player's request for one quality, `last` being the last moment the page lists, 2 s per number.
-    const poll = async (last, {height = 1080, adFrom, none = true} = {}) => {
+    const poll = async (last, {height = 1080, adFrom, announced, none = true} = {}) => {
         const due = T + (last - 99) * 2000;
         if (scope.Date.now() < due) scope.advance(due - scope.Date.now());
         if (none && stream.IsShowingAd) { stream.AllBackupsAdLaden = true; scope.tableLane(stream, urlOf(height)).roundFoundNothing = true; }
-        const text = await scope.processPlaylist(urlOf(height), list(last, height, adFrom), u => (m.net || get)(u));
+        const text = await scope.processPlaylist(urlOf(height), list(last, height, adFrom, announced), u => (m.net || get)(u));
         await settle();
         const seq = Number(/#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(text)?.[1]);
         const files = [...text.matchAll(/#EXTINF:[^\n]*\n(\S+)/g)].map(m => m[1]);
@@ -5939,6 +5979,28 @@ test('mid-roll, an ad on every backup: the recording carries on where the live s
     const next = await m.poll(127);
     assert.equal(next.end, out.end + 1);
     assert.equal(m.sent('ArchiveReturn').length, 1);
+});
+
+test('mid-roll, the last live segment arriving after the player went back is not the return to the live', async () => {
+    const m = midrollArchive();
+    let out;
+    for (let n = 98; n <= 100; n++) out = await m.poll(n);
+    // Twitch announces the ad while one live segment is still to come. The player has already gone back when it arrives.
+    const ad = {adFrom:102, announced:100};
+    for (let k = 0; k < 12 && !m.sent('ArchiveRewind').length; k++) { m.scope.advance(500); out = await m.poll(100, ad); }
+    assert.equal(m.sent('ArchiveRewind').length, 1);
+    assert.equal(out.recording.length, 0, 'the recording is not there yet');
+    let recorded = 0;
+    for (let n = 101; n <= 125; n++) {
+        out = await m.poll(n, ad);
+        noAd(out);
+        if (out.recording.length) recorded++;
+        assert.equal(m.sent('ArchiveReturn').length, 0, 'the ad is not over at ' + n);
+    }
+    assert.ok(recorded > 15, 'then the recording: ' + recorded);
+    assert.equal(m.sent('ArchiveRewind').length, 1, 'the player goes back once');
+    await m.poll(126);
+    assert.equal(m.sent('ArchiveReturn').length, 1, 'and comes back once');
 });
 
 test('mid-roll, the recording is asked for as soon as the search finds nothing, not at the player\'s next request', async () => {
@@ -6197,6 +6259,27 @@ test('after a mid-roll, the volume or a player out of video does not leave the v
         }
         tick();
         assert.equal(video.currentTime, wanted, mode);
+    }
+});
+
+test('after a mid-roll, a viewer who goes back in the live keeps the place chosen in the recording', () => {
+    for (const type of ['live', 'vod']) {
+        const {scope} = engine(), worker = {}, content = {type:'live'};
+        let timer, ranges = [[270, 304]];
+        const video = {currentTime:300, readyState:4, isConnected:true, paused:false, buffered:{length:1, start:i => ranges[i][0], end:i => ranges[i][1]}};
+        const player = {core:{worker}, isPaused:() => false, getHTMLVideoElement:() => video};
+        Object.assign(scope, {location:new URL('https://www.twitch.tv/test'), playerBufferState:{}, isPageHidden:() => false,
+            getPlayerAndState:() => ({player, state:{props:{content}}}), setTimeout:run => { timer = run; }});
+        scope.followArchiveReturn(worker, 'test', true);
+        // Twitch's slider changes the content of the same player; the address of the page stays the channel's.
+        content.type = type;
+        video.currentTime = 3601;
+        ranges = [[3600, 3632]];
+        timer();
+        assert.equal(video.currentTime, type === 'vod' ? 3601 : 3630.5, type);
+        video.currentTime = 3625;
+        scope.rewindForArchive(worker, {channel:'test', seconds:15});
+        assert.equal(video.currentTime, type === 'vod' ? 3625 : 3617, type);
     }
 });
 
