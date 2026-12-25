@@ -306,10 +306,15 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      last, with plain comparisons.
 //  62. 40.0.25: on the recording, only a new piece of a clean backup or the page's own live after the ad is the return to
 //      the live. A viewer who goes back in the live keeps that place.
+//  63. 40.0.26: blank video waits up to 12 s, not 6, while a clean backup moves on: Twitch's list of an ad runs ahead of the
+//      live, and blanks given up to its edge put the backup out of reach for the rest of the ad.
+//  64. 40.0.26: a mid-roll in the small player, the popout (player.twitch.tv) or the moderator view gets Twitch's recording as on the
+//      channel page. The page refused both requests whenever its address was not the channel's. An opening keeps that rule.
+//  65. 40.0.26: a reload by the script puts the sound back only in a player that had it.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '96791f490f20b68bc1ad8215d3d5db9c22c8f024a346945b8b758a1de17d5cf7');
+        'f2927f4f27c59e27ebfa696af301481cbc362969ac575545712e5dea593e1acd');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

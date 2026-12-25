@@ -3982,6 +3982,41 @@ test('a codec reload cannot leave a temporary 1080p or 360p setting if the tab c
     }
 });
 
+test('a reload puts the sound back only in a player that had it',()=>{
+    // start: muted before the reload; own: by the script itself; soft: a light reload; user: the viewer's own choice.
+    for(const [name,{muted,own,soft,user},silent] of [
+        ['silent since the page opened',{muted:true},true],
+        ['the same, light reload',{muted:true,soft:true},true],
+        ['it had sound',{muted:false},false],
+        ['the same, light reload',{muted:false,soft:true},false],
+        ['muted by the script for a reload still under way',{muted:true,own:true},false],
+        ['muted by the viewer during the reload',{muted:false,user:true},true]]){
+        const {scope,v,core}=readyPlayer(),{player,state}=scope.getPlayerAndState(),timers=[];
+        v.muted=muted;
+        v.volume=1;
+        v.paused=false;
+        v.addEventListener=v.removeEventListener=()=>{};
+        scope.skipRepairOffline=()=>false;
+        scope.iosSoftReload=!!soft;
+        scope.localStorageHookFailed=false;
+        scope.localStorage={getItem:()=>null,setItem:()=>{},removeItem:()=>{}};
+        scope.playerBufferState.lastOwnMuted=own?true:undefined;
+        scope.setTimeout=(run,ms)=>timers.push([ms,run]);
+        core.state.quality={group:'1080p60'};
+        player.isAutoQualityMode=()=>false;
+        player.play=()=>{};
+        // Twitch opens the new picture silent, whatever it was before.
+        state.setSrc=()=>{v.muted=true;};
+        scope.getPlayerAndState=()=>({player,state});
+        scope.doTwitchPlayerTask('early');
+        if(user)scope.playerBufferState.userMuteIntent=true;
+        const last=timers.filter(([ms])=>ms===3000);
+        assert.equal(last.length,1,name);
+        last[0][1]();
+        assert.equal(v.muted,silent,name);
+    }
+});
+
 test('a late opening cannot reload another live or an earlier visit on the same worker',()=>{
     for(const mode of ['same','away','new-click','revisit','paused']){
         const {scope,click,core}=readyPlayer(mode==='away'?'away':mode==='paused'?'paused':'same');
@@ -4064,6 +4099,8 @@ function readyPlayer(change='same'){
     const {scope}=engine(), events={}, plays=[];
     const click={path:'/test',at:scope.Date.now()};
     scope.location.pathname=change==='away'?'/other':'/test';
+    scope.playerForMonitoringBuffering=null;
+    scope.getPlayerVideoElement=()=>v;
     scope.isPageHidden=()=>change==='hidden';
     scope.document={querySelector:()=>change==='overlay'?{}:null,addEventListener:(k,f)=>{events[k]=f;}};
     scope.playerBufferState={openingClick:click,lastUserInputAt:change==='input'?click.at+1:0,
@@ -5892,7 +5929,7 @@ function midrollArchive({lag = 6000, change = '', ad = '"MIDROLL"'} = {}) {
     scope.URLSearchParams = URLSearchParams;
     scope.setTimeout = () => 0;
     scope.clearTimeout = () => {};
-    const search = scope.tablePollBackup;
+    const search = scope.tablePollBackup, request = scope.gqlRequest;
     scope.tablePollBackup = (_, lane) => { lane.backupPolling = lane.backupDelivered = true; };
     scope.keepBackupsReady = () => {};
     scope.gqlRequest = async (body, anon, channel) => {
@@ -5933,7 +5970,7 @@ function midrollArchive({lag = 6000, change = '', ad = '"MIDROLL"'} = {}) {
         return {text, seq, end:seq + files.length - 1, files, recording:files.filter(f => f.includes('cloudfront')).map(f => f.split('/').slice(-2).join('/'))};
     };
     const lane = height => scope.tableLane(stream, urlOf(height || 1080));
-    const m = {scope, stream, lane, poll, queries, fetched, settle, url:urlOf(1080), get, search,
+    const m = {scope, stream, lane, poll, queries, fetched, settle, url:urlOf(1080), get, search, request,
         sent:key => scope.messages.filter(sent => sent.key === key)};
     return m;
 }
@@ -6114,6 +6151,26 @@ test('mid-roll, a clean backup in the middle of the ad takes over from the recor
     assert.ok(second && second.seq > late[2].end + 2);
     assert.equal(m.sent('ArchiveRewind').length, 2);
     assert.deepEqual(m.queries.map(q => q[0]), ['which', 'token'], 'nothing asked twice in the same ad');
+});
+
+test('mid-roll, blank video waits while a clean backup is catching up, and no longer than 12 s', async () => {
+    // Twitch's list of an ad runs ahead of the live: a clean backup can need 8 s to reach the number the player waits for.
+    for (const moving of [true, false]) {
+        const m = midrollArchive({change:'closed'}), lane = m.lane(), start = m.scope.Date.now();
+        for (let n = 98; n <= 100; n++) await m.poll(n);
+        const from = m.scope.Date.now();
+        let first = null;
+        for (let n = 101; n <= 110 && first === null; n++) {
+            m.stream.AllBackupsAdLaden = lane.roundFoundNothing = false;
+            // Three numbers behind what the player needs, and one more each time, or stopped.
+            lane.backup = {playerType:'site', resolution:'1920x1080', url:'https://fixture.invalid/b', lastLive:moving ? n - 4 : 96,
+                advancedAt:moving ? m.scope.Date.now() : start};
+            const out = await m.poll(n, {adFrom:101, none:false});
+            if (out.files.some(f => f.includes('/ad-'))) first = (m.scope.Date.now() - from) / 1000;
+        }
+        assert.ok(first !== null, 'the wait has an end');
+        assert.ok(moving ? first >= 12 && first < 15 : first >= 6 && first < 9, (moving ? 'moving ' : 'stopped ') + first + ' s');
+    }
 });
 
 test('mid-roll, the ad ends while the recording is still being looked for: the place is kept and the console says the picture may have waited', async () => {
@@ -6317,8 +6374,40 @@ test('the check at the end of the ad waits for a return already under way, and c
     assert.equal(scope.followArchiveReturn.run.worker, null, 'a pre-roll keeps its own check');
 });
 
+test('mid-roll in the small player, the popout or the moderator view: the page lets the worker ask for the recording', async () => {
+    const popout = 'https://player.twitch.tv/?channel=test&parent=twitch.tv&player=popout';// seen on Twitch, 25 Dec 2026
+    for (const [address, playing, wanted, nested] of [['/test', 'test', true], ['/test/', 'test', true], ['/directory', 'test', true], [popout, 'test', true],
+        ['/moderator/test', 'test', true], ['/', 'test', true], ['/other', 'other', false], ['/directory', 'other', false], ['/directory', null, false],
+        [popout, 'other', false], [popout, 'test', false, true], ['https://clips.twitch.tv/test', 'test', false]]) {
+        // The shipped path of a request: worker, page, Twitch, and back.
+        const m = midrollArchive(), {scope} = m, ask = scope.gqlRequest, page = engine().scope;
+        page._isNested = !!nested;
+        page.location = new URL(address, 'https://www.twitch.tv');
+        page.getPlayerAndState = () => ({player:{core:{state:{path:playing && 'https://usher.ttvnw.net/api/v2/channel/hls/' + playing + '.m3u8?x=1'}}}});
+        page.realFetch = async (url, options) => {
+            assert.equal(options.credentials, 'omit');
+            return new Response(JSON.stringify(await (await ask(JSON.parse(options.body), true, 'test')).json()));
+        };
+        scope.gqlRequest = m.request;
+        scope.pendingFetchRequests = new Map();
+        scope.postMessage = message => {
+            scope.messages.push(message);
+            if (message.key === 'FetchRequest') page.handleWorkerFetchRequest(structuredClone(message.value)).then(answer =>
+                scope.pendingFetchRequests.get(answer.id).resolve(new Response(answer.body, {status:answer.status})));
+        };
+        for (let n = 98; n <= 100; n++) await m.poll(n);
+        let recorded = 0;
+        for (let n = 101; n <= 125; n++) recorded += (await m.poll(n, {adFrom:101})).recording.length > 0;
+        assert.equal(recorded > 0, wanted, address + ' ' + playing + ' ' + recorded);
+        // An opening is asked for on the channel page only: the page would not follow its return to the live elsewhere.
+        const opening = await page.handleWorkerFetchRequest({id:'1', openingChannel:'test', url:'https://gql.twitch.tv/gql',
+            options:{method:'POST', body:'{"query":"x"}', credentials:'omit'}});
+        assert.equal(opening.status, address === '/test' ? 200 : 403, 'opening, ' + address);
+    }
+});
+
 test('mid-roll in the small player, the popout or the moderator view: back into the recording and to the live as on the channel page', () => {
-    for (const [pathname, playing, wanted] of [['/test', 'test', 27], ['/test/', 'test', 27], ['/directory', 'test', 27], ['/popout/test/player', 'test', 27],
+    for (const [pathname, playing, wanted] of [['/test', 'test', 27], ['/test/', 'test', 27], ['/directory', 'test', 27],
         ['/moderator/test', 'test', 27], ['/', 'test', 27], ['/other', 'other', 40], ['/directory', 'other', 40], ['/directory', null, 40]]) {
         const {scope} = engine(), worker = {};
         let timer, end = 42;

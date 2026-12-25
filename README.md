@@ -4,7 +4,7 @@
 
 Ce script pour [Violentmonkey](https://violentmonkey.github.io/get-it/) filtre les publicités sur Twitch. En direct, il cherche un autre flux de la même chaîne pendant la coupure. En rediffusion, il bloque les demandes publicitaires reconnues et retire les segments de pub identifiés dans la vidéo.
 
-**Version 40.0.25** · [Licence MIT](LICENSE) · [![Tests du script sur main](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml)
+**Version 40.0.26** · [Licence MIT](LICENSE) · [![Tests du script sur main](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml)
 
 ## Installation
 
@@ -203,7 +203,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.25 chargé` | La version 40.0.25 est active. |
+| `Twitch Ad Block 40.0.26 chargé` | La version 40.0.26 est active. |
 | `Aucun pré-roll détecté sur …` | La première liste vidéo envoyée par Twitch ne contient que du direct. |
 | `Lancement sans pré-roll impossible sur …` | Twitch a refusé, mal répondu ou trop tardé. Le script a envoyé la demande habituelle. Un pré-roll peut arriver. Il cherche alors un flux de secours. |
 | `Erreur du lecteur : retour au mode vidéo habituel demandé pour 24 h` | Le script coupe le départ rapide sur Edge pendant une journée. Si le lecteur refuse la vidéo, la page se recharge une fois. |

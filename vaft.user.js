@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.25
+// @version      40.0.26
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.25';
+    const MATTEO12SA_VERSION = '40.0.26';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -3705,7 +3705,10 @@
         // Blank video only once no backup can give the next numbers: every type carries an ad, none is being looked for,
         // or nothing came for 6 s.
         const t = Date.now();
-        let allowBlank = inBreak && (!!streamInfo.AllBackupsAdLaden || !!lane.roundFoundNothing || (!lane.backup && !lane.backupPolling) || lane.top === null || t - lane.progressAt >= 6000);
+        // While a clean backup moves on, twice that: in an ad Twitch's list runs 3 segments ahead of the live, so the backup needs up
+        // to 8 s to reach the next number, and blanks given meanwhile, up to the page's edge, put it out of reach again.
+        const fed = lane.backup?.lastLive != null && t - lane.backup.advancedAt < 6000;
+        let allowBlank = inBreak && (!!streamInfo.AllBackupsAdLaden || !!lane.roundFoundNothing || (!lane.backup && !lane.backupPolling) || lane.top === null || t - lane.progressAt >= (fed ? 12000 : 6000));
         // MATTEO12SA 40.0.25: every backup carries an ad: the archive before any blank video.
         let held = inBreak && prepareBreakArchive(streamInfo, lane, realFetch);
         if (held && !lane.lastText && !lane.breakArchive.queue.length) {
@@ -3990,7 +3993,7 @@
         // MATTEO12SA 40.0.25: 'embed' goes without a device ID, like the page's own request (see askWithoutOpeningAd). With one,
         // Twitch can open every backup session on an ad at the same time, and the picture waits for its end (22 Dec 2026).
         if (ownViewer && body.variables?.playerType === 'embed') delete headers['X-Device-Id'];
-        return workerRequest({url:'https://gql.twitch.tv/gql', openingChannel,
+        return workerRequest({url:'https://gql.twitch.tv/gql', openingChannel, midroll:!!StreamInfos[openingChannel]?.IsMidroll,
             options:{method:'POST', body:JSON.stringify(body), headers, ...(openingChannel && {credentials:'omit',redirect:'error'})}});
     }
     function workerRequest(fetchRequest, ms = 15000) {
@@ -5756,6 +5759,11 @@
                 'early': 'récupération du lecteur après une pub'
             })[reloadKind] || 'lecture bloquée';
             vaftLog('Rechargement du lecteur (' + why + ', ' + (hardReload ? 'complet' : 'léger') + ')', 'info');
+            // The sound is put back only in a player that had it: one silent since it opened (Twitch's own mute, no click
+            // on the page yet) stays silent. The script's own mute of a reload still under way counts as sound.
+            const ownVideo = getOwnPlayerVideo();
+            const hadSound = !ownVideo || !ownVideo.muted || playerBufferState.lastOwnMuted === true ||
+                (playerBufferState.vaftEverUnmuted && RecoverFromSilentMute);
             // Pre-mute through hard reload to hide the MediaSource-teardown audio click.
             // New MSE initialization crosses a discontinuity boundary that produces an
             // audible pop on first frames. Restored on `canplay` (audio decodable) with a
@@ -5909,7 +5917,7 @@
                         // Twitch writes video-muted as '{"default":true}' when user muted via UI;
                         // Chrome autoplay policy can mute even if user didn't (no LS signal).
                         const userIntendedMute = localStorage.getItem(lsKeyMuted)?.includes('"default":true');
-                        if (playerVideo && playerVideo.muted && !userIntendedMute && !playerBufferState.userMuteIntent) {// MATTEO12SA: and not muted by the user
+                        if (playerVideo && playerVideo.muted && hadSound && !userIntendedMute && !playerBufferState.userMuteIntent) {// MATTEO12SA: and not muted by the user
                             setMutedByScript(playerVideo, false);// MATTEO12SA: stamped, so trackUserInput does not take it for the user's
                         }
                         // Only a large drift on the same live player warrants a seek. Never change playbackRate.
@@ -6019,8 +6027,11 @@
         } catch { return unavailable; }
     }
     async function handleWorkerFetchRequest(fetchRequest) {
-        if (fetchRequest.openingChannel && (_isNested || !/^https:\/\/(?:www\.)?twitch\.tv$/.test(location.origin) ||
-            location.pathname.toLowerCase() !== '/' + fetchRequest.openingChannel)) return {id:fetchRequest.id, status:403, body:''};
+        const channel = fetchRequest.openingChannel;
+        // A mid-roll is also watched in the small player, the moderator view or the popout, a window of player.twitch.tv (see playsChannel).
+        const site = fetchRequest.midroll ? /^https:\/\/(?:(?:www|player)\.)?twitch\.tv$/ : /^https:\/\/(?:www\.)?twitch\.tv$/;
+        const here = () => fetchRequest.midroll ? playsChannel(getPlayerAndState()?.player || {}, channel) : location.pathname.toLowerCase() === '/' + channel;
+        if (channel && (_isNested || !site.test(location.origin) || !here())) return {id:fetchRequest.id, status:403, body:''};
         // 5s AbortController timeout. The worker uses this path for GQL requests
         // (access tokens). Without a timeout, a hung GQL endpoint
         // would block the worker's backup-search loop indefinitely (until browser's
