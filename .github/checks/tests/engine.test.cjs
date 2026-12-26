@@ -289,10 +289,32 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      Such a video has no currentSrc: the two opening helpers and the missed-ad report know it by its handle.
 //  57. 40.0.24: console lines that name the ad: pre-roll, mid-roll, simulated, or no type when Twitch gives none. A start without a known ad and what the player was given in each
 //      break are written, and nothing that was not measured. The counts of segments stay in the lines of a slow start.
+//  58. 40.0.25: in a break of a live already playing, ask one more backup with the viewer's own login (Android site
+//      session), so that an HEVC or AV1 player keeps its format. Opened beside the others, never in front of one that is
+//      ready in the player's format, waited for one second at most, and only before a change of codec.
+//      For an HEVC or AV1 player it passes a session still being opened, once ready in the same format (found by Astra).
+//      Idea of Purple AdBlock, Apache-2.0, not its code.
+//  59. 40.0.25: in a mid-roll where every backup carries an ad, carry on with Twitch's public recording of the same live,
+//      asked without the login. The player first goes back about 10 s in the video it holds, because the recording is
+//      late. Its numbers are above any already given, its last segment is declared 2 s long so that the player asks
+//      again in time. A clean backup or the page's live takes over at the live edge. No recording: blank video as before.
+//      Idea of Purple AdBlock, Apache-2.0, not its code.
+//  60. 40.0.25: 'embed' is asked without a device ID, as a viewer of its own. With one, Twitch can open every backup
+//      session on an ad at the same time (24 Dec 2026, no account: on 14 of 30 channels with it, on none without).
+//  61. 40.0.25: the account setting switched off also stops the older request with the login after a refusal. The detailed
+//      journal keeps only the end of a playlist address. A request made through the userscript manager checks its address
+//      last, with plain comparisons.
+//  62. 40.0.25: on the recording, only a new piece of a clean backup or the page's own live after the ad is the return to
+//      the live. A viewer who goes back in the live keeps that place.
+//  63. 40.0.26: blank video waits up to 12 s, not 6, while a clean backup moves on: Twitch's list of an ad runs ahead of the
+//      live, and blanks given up to its edge put the backup out of reach for the rest of the ad.
+//  64. 40.0.26: a mid-roll in the small player, the popout (player.twitch.tv) or the moderator view gets Twitch's recording as on the
+//      channel page. The page refused both requests whenever its address was not the channel's. An opening keeps that rule.
+//  65. 40.0.26: a reload by the script puts the sound back only in a player that had it.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'e77cd4f3f50befc17fd96d01150d461010fa2f100fd7865b455eee5979d81606');
+        'f2927f4f27c59e27ebfa696af301481cbc362969ac575545712e5dea593e1acd');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

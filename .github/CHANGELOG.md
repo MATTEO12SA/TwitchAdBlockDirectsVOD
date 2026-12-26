@@ -1,5 +1,55 @@
 # Journal des versions
 
+## 40.0.26 — 26 décembre 2026
+
+Cette version contient aussi toute la 40.0.25, qui n’a pas été publiée seule. Elle est installée depuis le 25 décembre dans Edge avec un compte, sans problème signalé. Le comportement pendant une vraie pub en plein direct n’a pas été mesuré.
+
+Trois corrections trouvées pendant le contrôle général du 24 décembre. Elles sont vérifiées avec un faux Twitch. La deuxième est aussi essayée avec le vrai lecteur et une pub imitée de 26 secondes : 22 secondes d’arrêt avec la 40.0.25 dans la fenêtre à part, aucun arrêt avec cette version. Dans le mini-lecteur, un arrêt de 13 secondes est resté inexpliqué sur huit essais.
+
+- **Un secours redevenu propre sert plus vite.** Pendant un mid-roll, la liste de Twitch a quelques secondes d’avance sur le direct. Le script donnait alors une vidéo vide au bout de 6 secondes, et le secours sans pub ne rattrapait plus son retard. Il attend maintenant jusqu’à 12 secondes si ce secours avance. Sur quatre coupures enregistrées puis rejouées, 388 morceaux du direct sur 490 arrivent au lecteur, au lieu de 151.
+- **L’enregistrement public marche aussi hors de la page de la chaîne.** Dans le mini-lecteur, la fenêtre à part (`player.twitch.tv`) et la vue de modération, la page refusait cette demande. L’image attendait donc la fin du mid-roll.
+- **Le son ne revient plus tout seul.** Un lecteur muet depuis son ouverture reste muet après un rechargement fait par le script. S’il avait du son, le son revient comme avant.
+
+## 40.0.25 — en test le 24 décembre 2026, incluse dans la 40.0.26
+
+### Garder le 1440p pendant une pub
+
+Sur certaines chaînes, Twitch réserve le 1440p en HEVC aux personnes connectées. Le script demandait ses flux de secours sans le compte. Il ne recevait donc que du 1080p en AVC. Le lecteur devait changer de format au début puis à la fin de la pub, avec une courte pause à chaque fois.
+
+Pendant une pub en plein direct, le script demande maintenant aussi un secours avec la connexion de la page. Si ce flux est sans pub et dans le bon format, le lecteur garde sa qualité et ne se recharge pas.
+
+Ce secours ne passe jamais devant un flux déjà prêt dans le format du lecteur. Il est demandé en parallèle des autres. Un lecteur en HEVC ou AV1 l’attend une seconde au plus avant de passer en AVC. S’il est refusé, absent ou contient une pub, la recherche continue comme dans la 40.0.24.
+
+Rien ne change sans compte, au lancement d’un direct et dans les rediffusions. Pour ne plus utiliser le compte, mettre `matteo12sa_accountBackup` à `false`, puis recharger Twitch. Ce réglage coupe aussi l’ancienne demande avec le compte, faite quand Twitch refuse un secours sans compte.
+
+Ce changement est vérifié avec un faux Twitch. L’essai sur de vraies pubs avec un compte reste à faire.
+
+### Continuer la vidéo quand tous les secours ont une pub
+
+En plein direct, Twitch met parfois une pub sur toutes les sources à la fois. L’image restait alors arrêtée jusqu’à la fin de la pub.
+
+Twitch enregistre beaucoup de chaînes pendant le direct, et cet enregistrement public n’a pas de pub. Il a quelques secondes de retard. Le lecteur recule donc d’une dizaine de secondes dans la vidéo qu’il a déjà, puis le script lui donne la suite avec l’enregistrement. Dès qu’un flux du direct est libre, le lecteur revient au direct et saute les secondes de retard.
+
+Le script ne le fait que si aucun secours n’est sans pub. L’enregistrement est demandé sans le compte. S’il est absent, réservé aux abonnés ou arrêté, l’image attend comme avant.
+
+Essayé avec le vrai lecteur de Twitch, sans compte et avec une pub imitée de 26 secondes sur toutes les sources. Aucun arrêt sur trois chaînes, puis un retour à 2 secondes du direct au plus. Lors d’un seul essai côte à côte sur la même chaîne, la 40.0.24 s’est arrêtée 11,5 secondes et une copie presque finale de cette version ne s’est pas arrêtée. Une pause d’une à deux secondes reste possible si le lecteur a peu d’avance au début de la pub. Une vraie pub reste à observer.
+
+Pour ne pas utiliser l’enregistrement pendant une pub en plein direct, mettre `matteo12sa_archiveMidroll` à `false`, puis recharger Twitch.
+
+Les deux idées viennent de [Purple AdBlock](https://github.com/arthurbolsoni/Purple-adblock) (licence Apache-2.0). Son code n’a pas été copié.
+
+### Trouver plus vite un secours sans pub
+
+Twitch peut mettre une pub au début de chaque nouveau flux de secours. L’image attend alors qu’un flux se libère. L’un des types de secours évite cette pub quand il est demandé sans identifiant d’appareil. Le script le demande maintenant ainsi.
+
+Mesure faite sans compte le 24 décembre 2026 sur 30 chaînes : ce secours commençait par une pub 14 fois sur 30 avec l’identifiant, et jamais sans. L’effet pendant une vraie pub en plein direct reste à observer.
+
+### Autres corrections
+
+- La pub fixe est aussi refusée dans les vidéos mises en ligne et les premières. Avant, seules les rediffusions et les moments forts étaient couverts. La demande a été lue dans le code de Twitch, pas encore vue en vrai.
+- Le journal détaillé n’écrit plus l’adresse complète d’une liste vidéo.
+- Le script vérifie une dernière fois l’adresse de chaque demande confiée à Violentmonkey.
+
 ## 40.0.24 — 22 décembre 2026
 
 ### Départ plus rapide sur Edge

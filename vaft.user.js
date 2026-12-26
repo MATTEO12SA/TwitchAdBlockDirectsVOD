@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.24
+// @version      40.0.26
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.24';
+    const MATTEO12SA_VERSION = '40.0.26';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -154,11 +154,13 @@
         // TwitchAdSolutions 68.5.126, MIT licence, for tokens without the login): since December 2026 Twitch decides the ad
         // when a session is created, for the viewer who asks; a backup asked with the page's identity got that viewer's ad.
         scope.BackupAsOwnViewer = true;// backup tokens asked as a viewer of their own, each backup master a session of its own, see getAccessToken
+        scope.AccountBackup = true;// MATTEO12SA 40.0.25: in a break of a live already playing, a backup asked with the viewer's own login, see tableBackupTypes
         scope.WarmBackupTypes = ['mobile_feed', 'site'];// idle warm-ups are master-only, see keepBackupsReady
         scope.WarmBackupCheckMs = 30 * 1000;// how often a missing or old one is opened again outside a break
         scope.WarmBackupMaxAgeMs = 8 * 60 * 1000;// a backup opened ahead this long ago is opened again
         scope.MobileManager = false;
         scope.OpeningArchive = true;
+        scope.BreakArchive = true;// MATTEO12SA 40.0.25: in a mid-roll, Twitch's own recording of the live once every backup carries an ad, see prepareBreakArchive
         scope.ManagedMedia = new Map();
         scope.FullQualityFirst = true;// autoplay (360p) stays behind every full-quality type: each poll of a break checks full quality first
         scope.BackupDeviceID = null;// worker side: the backup viewer's own device ID, made once
@@ -229,6 +231,8 @@
             BackupSessionAdSince: Object.create(null),// MATTEO12SA: per player type, since when its cached session carries ads
             AllBackupsAdLaden: false,// MATTEO12SA: this break's last round of backups found each one with an ad (tablePollBackup)
             ViewerAdFree: false,// MATTEO12SA 38.5.0: Twitch's token says this viewer gets no ad on this channel
+            SignedIn: false,// MATTEO12SA 40.0.25: Twitch's token names a signed-in viewer
+            AccountAskedAt: 0,// MATTEO12SA 40.0.25: when the backup with the viewer's login was last asked
             WarmBackupCheckedAt: 0,// MATTEO12SA 38.5.0: last check of the backups opened ahead, see keepBackupsReady
             WarmBackupBusy: false,// MATTEO12SA 38.5.0: a check is running
             LastPlayerReload: 0,
@@ -440,7 +444,8 @@
                     tableOpenBackup, tableMoveToAvc, tableOpeningObsolete, tableFindOpeningAvc,
                     tableWantsBackup, tableCheckQuality, tableBackupHasAd, tablePollBackup,
                     tableBreakStarted, tableBreakEnded, tableLogBlank, tableStripped,
-                    tableWaitingPlaylist, archiveTail, prepareOpeningArchive, openingArchiveWindow,
+                    tableWaitingPlaylist, archiveTail, archiveBody, askArchive, findArchive, prepareOpeningArchive, openingArchiveWindow,
+                    prepareBreakArchive, breakArchiveWindow,
                     serveLiveTable, checkSilentBreak, processPlaylist, hookWorkerFetch, declareOptions,
                     getAccessToken, backupMasterUrl, keepBackupsReady, gqlRequest, workerRequest,
                     parseAttributes, fetchPlaylistWithin, getServerTimeFromM3u8,
@@ -463,8 +468,10 @@
                     NativeAdEnd = ${NativeAdEnd};
                     BackupPlayerTypes = ${JSON.stringify(BackupPlayerTypes)};// MATTEO12SA 38.5.0: without mobile_feed when switched off
                     BackupAsOwnViewer = ${BackupAsOwnViewer};
+                    AccountBackup = ${AccountBackup};
                     MobileManager = ${typeof GM_xmlhttpRequest === 'function' && !_isNested && BackupAsOwnViewer};
                     OpeningArchive = ${OpeningArchive && !_isNested && BackupAsOwnViewer};
+                    BreakArchive = ${BreakArchive && !_isNested && BackupAsOwnViewer};
                     WarmBackupTypes = ${JSON.stringify(WarmBackupTypes)};
                     FullQualityFirst = ${FullQualityFirst};
                     ForceAccessTokenPlayerType = ${JSON.stringify(ForceAccessTokenPlayerType)};
@@ -585,8 +592,10 @@
                         watchOpeningDelay(this, e.data);
                     } else if (e.data.key === 'OpeningVideoReady') {
                         observeOpeningVideo(this, e.data);
+                    } else if (e.data.key === 'ArchiveRewind') {
+                        rewindForArchive(this, e.data);
                     } else if (e.data.key === 'ArchiveReturn') {
-                        followArchiveReturn(this, e.data.channel);
+                        followArchiveReturn(this, e.data.channel, e.data.midroll === true);
                     } else if (e.data.key === 'SilentBreakStatus') {
                         const watch = playerBufferState.silentBreak;
                         if (watch?.worker === this && watch.id === e.data.id) {
@@ -605,6 +614,12 @@
                         // post-ad. The new instance may still have no latency estimate.
                         if (e.data.kind === 'post-ad' && alreadyRestartedBreak(playerBufferState, this)) {
                             vaftLog('[AD DEBUG] Skipping post-ad reload: player already restarted during this break');
+                            return;
+                        }
+                        // MATTEO12SA 40.0.25: back from the recording just before the end of the ad, the player is still late and
+                        // was reloaded for it. The return under way brings it to the live; the check comes only if it cannot.
+                        if (e.data.kind === 'post-ad' && followArchiveReturn.run?.worker === this) {
+                            followArchiveReturn.run.check = {keepPlace:e.data.keepPlace === true};
                             return;
                         }
                         // MATTEO12SA 38.2.0: offline, nothing is reloaded and no untracked-reload allowance is spent.
@@ -962,6 +977,7 @@
                                         const tokenInfo = JSON.parse(parsedUrl.searchParams.get('token') || '{}');
                                         streamInfo.ViewerAdFree = tokenInfo.hide_ads === true || tokenInfo.show_ads === false;
                                         streamInfo.MayShowAds = !streamInfo.ViewerAdFree && (tokenInfo.hide_ads === false || tokenInfo.show_ads === true);
+                                        streamInfo.SignedIn = !!tokenInfo.user_id;
                                     } catch {}
                                     const lines = encodingsM3u8.split(/\r?\n/).map(line => line.trimEnd());
                                     const enhanced = new Set(), videoGroups = new Set(), removedGroups = new Set();
@@ -1072,7 +1088,7 @@
             return { status: response.status, body };
         } catch (err) {
             if (!err || err.name !== 'AbortError') throw err;
-            vaftLog('[AD DEBUG] No answer in ' + (ms / 1000) + ' s, request given up: ' + String(url).split('?')[0]);
+            vaftLog('[AD DEBUG] No answer in ' + (ms / 1000) + ' s, request given up: ' + String(url).split('?')[0].slice(-18));// the end only: the path of a playlist is signed
             return { status: 504, body: '', timedOut: true };// distinguish an abort from an HTTP 504
         } finally {
             clearTimeout(timer);
@@ -1777,8 +1793,12 @@
             lane.holeAt = null;
         }
         const resume = lane.rawServedTo !== null;
+        // MATTEO12SA 40.0.25: the last number the archive took during a mid-roll. The live stream comes back above it.
+        const delayed = lane.breakArchive?.last ?? null;
         let start;
-        if (resume) {
+        if (delayed !== null) {
+            start = nextAbove(delayed);
+        } else if (resume) {
             // After the page's own playlist was given (an opening ad with nothing else): numbers above all it gave, at
             // positions after its own.
             let floor = Math.max(lane.servedTo ?? -Infinity, lane.rawLiveTo ?? -Infinity);
@@ -1829,6 +1849,13 @@
             lane.offset = lane.archiveLast + 1 - lo;
             lane.archiveCut = lo;
             lane.archiveLast = null;
+        }
+        if (delayed !== null) {
+            // At the live edge at once, with the change of source written before it.
+            lo = hi;
+            if (!lane.breakArchive.cuts) lane.discSeq++;
+            lane.archiveCut = lo;
+            lane.breakArchive = null;
         }
         if (resume) {
             if (lane.offset == null) lane.offset = lane.rawServedTo + 1 - lo;
@@ -1918,7 +1945,7 @@
                 lane.discSeq = Math.max(lane.discSeq ?? 0, lane.rawDomain + (continues ? 0 : 1));
             }
             lane.rawServedTo = lane.rawLiveTo = lane.rawDomain = lane.rawLastLive = null;
-        } else if (lane.servedTo !== null && lo > lane.servedTo) {
+        } else if (lane.archiveCut !== lo && lane.servedTo !== null && lo > lane.servedTo) {
             // A change of stream, a cut the stream itself wrote before lo, or a new MAP (Astra's review: the same stream
             // can restart its encoder across the hole). One cut at most: lane.cuts is a set, and lo is new only once.
             const prevSource = lane.pick.get(lane.servedTo), firstSource = lane.pick.get(lo);
@@ -2121,6 +2148,13 @@
         if (lane?.coldStart && lane.openingAds && !streamInfo.IsMidroll && streamInfo.ResolutionList.length &&
             types[0] === 'mobile_feed' && popout > 0 && SimulatedAdsDepth === 0) {
             types.splice(popout + 1, 0, 'site-android', 'site-ios');
+        }
+        // MATTEO12SA 40.0.25: Twitch keeps the best quality of some channels (1440p in HEVC) for signed-in viewers, so a
+        // backup asked as a viewer of its own cannot have it, and the player had to change codec at both ends of the ad.
+        // The Android site session asked with the viewer's login (idea of Purple AdBlock, Apache-2.0, not its code).
+        // Never for a player without a picture: there the login may bring the viewer's own pre-roll.
+        if (AccountBackup && BackupAsOwnViewer && streamInfo.SignedIn && AuthorizationHeader && lane && !lane.coldStart) {
+            types.push('site-account');
         }
         if (includeLow) types.push('autoplay');
         return types;
@@ -2498,17 +2532,79 @@
             }
             // Replay the responses once through the full validation below.
         }
+        // MATTEO12SA 40.0.25: the session with the viewer's login is opened beside the others and taken as soon as it is
+        // ready. It never holds back a session that is already open in the player's own format.
+        const cached = playerType => Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0) < WarmBackupMaxAgeMs ?
+            streamInfo.BackupEncodingsM3U8Cache[playerType] : null;
+        const sameFormat = playerType => {
+            const master = cached(playerType);
+            return !!master && tablePickVariant(master, want)?.resolution === want.Resolution;
+        };
+        const account = types.indexOf('site-account');
+        const takeAccount = () => {
+            if (account < 0 || lane.backupTried.has('site-account')) return false;
+            const master = cached('site-account');
+            if (!master) {
+                // Asked once, then again only after 10 s: a refusal must not send a request per type.
+                if (Date.now() - streamInfo.AccountAskedAt >= 10000) {
+                    streamInfo.AccountAskedAt = Date.now();
+                    openBackupSession(streamInfo, 'site-account', realFetch).catch(() => {});
+                }
+                return false;
+            }
+            lane.backupTried.add('site-account');
+            const variant = tablePickVariant(master, want);
+            if (!variant) {
+                lane.codecMissing++;
+                vaftLog('[AD DEBUG] Live table: site-account has no ' + videoCodecFamily(want.Codecs) + ' variant');
+                return false;
+            }
+            return use({ playerType:'site-account', variant, index:account, kept:true,
+                age:Date.now() - streamInfo.BackupSessionStartedAt['site-account'] });
+        };
         for (let index = 0; index < types.length; index++) {
             const playerType = types[index];
             if (!active()) return false;
             if (fallback && playerType === 'autoplay') break;
             if (lane.backupTried.has(playerType)) continue;
+            if (account >= 0 && !lane.backupTried.has('site-account') && (index === account || !sameFormat(playerType))) {
+                if (takeAccount()) return true;
+            }
+            if (index === account) {
+                // Without it an HEVC or AV1 player is reloaded in AVC: worth waiting for, one second after it was asked at most.
+                const opening = streamInfo.BackupOpening.get('site-account');
+                const left = streamInfo.AccountAskedAt + 1000 - Date.now();
+                if (opening && left > 0 && ['hevc', 'av1'].includes(videoCodecFamily(want.Codecs))) {
+                    await Promise.race([opening.catch(() => {}), new Promise(resolve => setTimeout(resolve, left))]);
+                    if (!active()) return false;
+                    if (takeAccount()) return true;
+                }
+                continue;
+            }
             lane.backupTried.add(playerType);
             try {
                 let master = streamInfo.BackupEncodingsM3U8Cache[playerType];
                 const age = Date.now() - (streamInfo.BackupSessionStartedAt[playerType] || 0);
                 const kept = !!master && age < WarmBackupMaxAgeMs;
-                if (!kept) master = await openBackupSession(streamInfo, playerType, realFetch);
+                if (!kept) {
+                    const regular = openBackupSession(streamInfo, playerType, realFetch);
+                    const pending = account >= 0 && !lane.backupTried.has('site-account') && streamInfo.BackupOpening.get('site-account');
+                    if (pending && ['hevc', 'av1'].includes(videoCodecFamily(want.Codecs))) {
+                        // A slow session must not hide the one with the login once that one is ready (found and fixed by
+                        // Astra). Only an exact match may pass in front.
+                        const ready = Symbol();
+                        master = await Promise.race([regular, pending.then(() => ready, () => ready)]);
+                        if (master === ready) {
+                            if (!active()) return false;
+                            if (sameFormat('site-account') && takeAccount()) {
+                                // It may still carry an ad: the session being opened stays eligible, without a second request.
+                                lane.backupTried.delete(playerType);
+                                return true;
+                            }
+                            master = await regular;
+                        }
+                    } else master = await regular;
+                }
                 if (!active()) return false;
                 if (!master) {
                     vaftLog('[AD DEBUG] Live table: no ' + playerType + ' session');
@@ -2824,6 +2920,8 @@
                     }
                     streamInfo.AllBackupsAdLaden = adSeen;
                     lane.roundFoundNothing = true;
+                    // MATTEO12SA 40.0.25: at once, not at the player's next request: it has about 2 s of video left.
+                    if (!lane.coldStart) prepareBreakArchive(streamInfo, lane, realFetch);
                     if (canSwitch && coldCodec && lane.mobileAd && !lane.backupRounds && waiting()) {
                         // MATTEO12SA 40.0.21: the player asked for HEVC/AV1 and the quick check
                         // covered only 360p. Check the page's own higher AVC list once, without
@@ -3002,7 +3100,8 @@
         streamInfo.TableLoggedBlocked = false;
         streamInfo.TableLoggedBlank = false;
         streamInfo.OpeningVideoSent = false;
-        streamInfo.ArchiveServed = false;
+        streamInfo.ArchiveServed = streamInfo.TableDelayed = streamInfo.TableHeld = false;
+        streamInfo.ArchiveNumbers = null;
         streamInfo.OpeningArchiveFailure = false;
         streamInfo.PendingAvcArchive = null;
         streamInfo.OpeningArchiveInfo = null;
@@ -3043,10 +3142,12 @@
         vaftLog('[AD DEBUG] Live table: break over after ' + seconds + ' s; segments given from backups: ' + (streamInfo.TableBackupNumbers || 0) +
             ' (' + ([...(streamInfo.TableBackupTypesUsed || [])].join(', ') || 'none') + '), blank: ' + (streamInfo.TableBlankNumbers || 0));
         // MATTEO12SA 40.0.24: the end of a break says what the player was given instead of the ad, never what was seen.
-        vaftLog('Fin de la pub (' + (streamInfo.AdRoll ? streamInfo.AdRoll + ', ' : '') + 'coupure de ' + seconds + ' s)' + (streamInfo.TableLoggedBlank ?
+        const waited = streamInfo.TableLoggedBlank || (streamInfo.TableHeld && !streamInfo.TableDelayed && !streamInfo.TableBackupNumbers);
+        vaftLog('Fin de la pub (' + (streamInfo.AdRoll ? streamInfo.AdRoll + ', ' : '') + 'coupure de ' + seconds + ' s)' + (waited ?
             ' · pub bloquée, secours absent à un moment : l\'image a pu attendre' :
+            streamInfo.TableDelayed ? ' · pub bloquée, différé de Twitch envoyé au lecteur' :
             streamInfo.TableBackupNumbers ? ' · pub bloquée, flux de secours envoyé au lecteur' : ''),
-            streamInfo.TableLoggedBlank ? 'warn' : streamInfo.TableBackupNumbers ? 'ok' : 'info');
+            waited ? 'warn' : streamInfo.TableBackupNumbers ? 'ok' : 'info');
         if (streamInfo.IsUsingModifiedM3U8) {
             // The player was moved to AVC (no backup in its HEVC or AV1): only a reload brings its own quality back.
             streamInfo.IsUsingModifiedM3U8 = false;
@@ -3059,7 +3160,7 @@
             // A native first frame still decoding has no latency estimate. No
             // recovery is due when we only trimmed a prefix, without a splice.
             if (streamInfo.NativeOpening && !streamInfo.TableBackupNumbers && !streamInfo.TableBlankNumbers) return;
-            postMessage({ key: 'ReloadPlayer', kind: 'post-ad', keepPlace: !!streamInfo.TableBlankNumbers });
+            postMessage({ key: 'ReloadPlayer', kind: 'post-ad', keepPlace: !!streamInfo.TableBlankNumbers || streamInfo.TableHeld });
         }
     }
     function tableLogBlank(streamInfo) {
@@ -3094,7 +3195,7 @@
     // Last resort for an empty pre-roll. Only an anonymous, still-growing
     // archive whose broadcast ID equals this channel's current live ID.
     // Keep its timestamps, initialization and sequence separate from live.
-    function archiveTail(text, start, now) {
+    function archiveTail(text, start, now, keep = 2) {
         if (!text.startsWith('#EXTM3U') || text.length > 2000000 ||
             /ENDLIST|DATERANGE|CUE-|EXT-X-(?:KEY|DISCONTINUITY|BYTERANGE|GAP)|stitched-ad|,Amazon\|/i.test(text)) return null;
         const map = /^#EXT-X-MAP:URI="([\w-]+\.mp4)"\r?$/m.exec(text)?.[1];
@@ -3105,18 +3206,67 @@
             const id = Number(match[2]), seconds = Number(match[1]);
             if (!Number.isSafeInteger(id) || (last != null && id !== last + 1) ||
                 !(seconds > 0 && seconds <= 30) || (match[3] === 'mp4') !== !!map) return null;
+            const at = duration;
             duration += Math.round(seconds * 1000);
             target = Math.max(target, Math.ceil(seconds));
             last = id;
             count++;
-            if (tail.length === 2) tail.shift();
-            tail.push({id, seconds, file:match[2] + '.' + match[3]});
+            if (tail.length === keep) tail.shift();
+            tail.push({id, seconds, file:match[2] + '.' + match[3], at});
         }
         const age = now - start - duration;
         // Live archives nominally use 10 s segments, but even the newest
         // segment can run over 12 s. Size the HLS target to the actual media.
         if (!count || count !== (text.match(/^#EXTINF:/gm) || []).length || !(age >= -3000 && age < 25000)) return null;
         return {map, tail, age, target};
+    }
+    // MATTEO12SA 40.0.21: do not confuse an HTTP refusal with stale HLS.
+    // Never retry a denied or throttled list in this opening.
+    function archiveBody({status, body}) {
+        if (status === 200) return body;
+        if (status === 401 || status === 403) throw Error('access');
+        if (status >= 400 && status < 500 && status !== 408) throw Error('http');
+        throw Error('network');
+    }
+    function askArchive(stream) {
+        if (stream.OpeningArchiveInfo) return;
+        const channel = stream.ChannelName;
+        const query = 'query { user(login:"' + channel +
+            '") { stream { id createdAt archiveVideo { id broadcastType broadcast { id } } } } }';
+        stream.OpeningArchiveInfo = gqlRequest({query}, true, channel).then(response => response.json()).catch(() => null);
+    }
+    // The archive Twitch is recording of the live being watched, in the player's codec. One lookup, one token and one master
+    // for the whole break, whatever the quality. False when no longer wanted, an error naming the reason when there is none.
+    async function findArchive(stream, d, want, current, realFetch) {
+        const channel = stream.ChannelName;
+        const info = await stream.OpeningArchiveInfo;
+        if (!current()) return false;
+        const live = info?.data?.user?.stream, vod = live?.archiveVideo;
+        if (!live?.id || vod?.broadcast?.id !== live.id || vod.broadcastType !== 'ARCHIVE' ||
+            !/^\d+$/.test(vod.id) || !Number.isFinite(Date.parse(live.createdAt))) throw Error('archive');
+        d.start = Date.parse(live.createdAt);
+        // IVS can request both 360p and Source before either has a
+        // picture. Share the master only, each lane selects its own media.
+        const lookup = stream.OpeningArchiveInfo;
+        stream.OpeningArchiveMaster ??= (async () => {
+            const token = await (await gqlRequest({operationName:'PlaybackAccessToken',
+                variables:{isLive:false, isVod:true, vodID:vod.id, login:'', playerType:'site', platform:'web'},
+                extensions:{persistedQuery:{version:1, sha256Hash:'ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9'}}
+            }, true, channel)).json();
+            if (stream.Retired || stream.OpeningVideoSent || !stream.IsShowingAd ||
+                stream.OpeningArchiveInfo !== lookup || StreamInfos[channel] !== stream) throw Error('cancelled');
+            const t = token?.data?.videoPlaybackAccessToken;
+            if (!t?.value || !t.signature || JSON.parse(t.value).authorization?.forbidden) throw Error('access');
+            const master = new URL('https://usher.ttvnw.net/vod/' + vod.id + '.m3u8');
+            master.search = new URLSearchParams({allow_source:'true', fast_bread:'true', platform:'web', sig:t.signature, token:t.value});
+            return fetchPlaylistWithin(realFetch, master.href, 2500);
+        })();
+        const response = await stream.OpeningArchiveMaster;
+        if (!current()) return false;
+        const variant = tablePickVariant(archiveBody(response), want, 0);
+        if (!variant || !/^https:\/\/[\w.-]+\.(?:cloudfront\.net|ttvnw\.net)\/[^?#\\]+\.m3u8$/.test(variant.url)) throw Error('format');
+        d.variant = variant;
+        return true;
     }
     function prepareOpeningArchive(stream, lane, realFetch) {
         const channel = stream.ChannelName, source = stream.Urls[lane.url];
@@ -3171,11 +3321,7 @@
         // Look up the current broadcast once, in parallel with the mobile
         // playlist. No archive playback request until mobile is in an ad or
         // the search is slow. A change of quality reuses the same lookup.
-        if (!stream.OpeningArchiveInfo) {
-            const query = 'query { user(login:"' + channel +
-                '") { stream { id createdAt archiveVideo { id broadcastType broadcast { id } } } } }';
-            stream.OpeningArchiveInfo = gqlRequest({query}, true, channel).then(response => response.json()).catch(() => null);
-        }
+        askArchive(stream);
         const remaining = stream.AdBreakStartedAt + 500 - Date.now();
         if (!lane.mobileAd && !lane.roundFoundNothing && remaining > 0) {
             d.timer ??= setTimeout(() => { if (current()) prepareOpeningArchive(stream, lane, realFetch); }, remaining);
@@ -3183,48 +3329,14 @@
         }
         d.busy = true;
         clearTimeout(d.timer);
-        // MATTEO12SA 40.0.21: do not confuse an HTTP refusal with stale HLS.
-        // Never retry a denied or throttled list in this opening.
-        const playlistBody = ({status, body}) => {
-            if (status === 200) return body;
-            if (status === 401 || status === 403) throw Error('access');
-            if (status >= 400 && status < 500 && status !== 408) throw Error('http');
-            throw Error('network');
-        };
         const load = async () => {
             if (!d.variant) {
-                const info = await stream.OpeningArchiveInfo;
-                if (!current()) return;
-                const live = info?.data?.user?.stream, vod = live?.archiveVideo;
-                if (!live?.id || vod?.broadcast?.id !== live.id || vod.broadcastType !== 'ARCHIVE' ||
-                    !/^\d+$/.test(vod.id) || !Number.isFinite(Date.parse(live.createdAt))) throw Error('archive');
-                d.start = Date.parse(live.createdAt);
-                // IVS can request both 360p and Source before either has a
-                // picture. Share the master only, each lane selects its own media.
-                const lookup = stream.OpeningArchiveInfo;
-                stream.OpeningArchiveMaster ??= (async () => {
-                    const token = await (await gqlRequest({operationName:'PlaybackAccessToken',
-                        variables:{isLive:false, isVod:true, vodID:vod.id, login:'', playerType:'site', platform:'web'},
-                        extensions:{persistedQuery:{version:1, sha256Hash:'ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9'}}
-                    }, true, channel)).json();
-                    if (stream.Retired || stream.OpeningVideoSent || !stream.IsShowingAd ||
-                        stream.OpeningArchiveInfo !== lookup || StreamInfos[channel] !== stream) throw Error('cancelled');
-                    const t = token?.data?.videoPlaybackAccessToken;
-                    if (!t?.value || !t.signature || JSON.parse(t.value).authorization?.forbidden) throw Error('access');
-                    const master = new URL('https://usher.ttvnw.net/vod/' + vod.id + '.m3u8');
-                    master.search = new URLSearchParams({allow_source:'true', fast_bread:'true', platform:'web', sig:t.signature, token:t.value});
-                    return fetchPlaylistWithin(realFetch, master.href, 2500);
-                })();
-                const response = await stream.OpeningArchiveMaster;
-                if (!current()) return;
-                const variant = tablePickVariant(playlistBody(response), want, 0);
-                if (!variant || !/^https:\/\/[\w.-]+\.(?:cloudfront\.net|ttvnw\.net)\/[^?#\\]+\.m3u8$/.test(variant.url)) throw Error('format');
-                d.variant = variant;
+                if (!await findArchive(stream, d, want, current, realFetch)) return;
             }
             const result = await fetchPlaylistWithin(realFetch, d.variant.url, 2000);
             if (!current()) return;
             const now = Date.now();
-            const list = archiveTail(playlistBody(result), d.start, now);
+            const list = archiveTail(archiveBody(result), d.start, now);
             if (!list || (d.queue.length && d.map !== list.map)) throw Error('segments');
             d.map = list.map;
             d.target = list.target;
@@ -3286,6 +3398,139 @@
             postMessage({key:'OpeningVideoReady', channel:stream.ChannelName, started:stream.AdBreakStartedAt, selected:now, delayed:true});
         }
         return head.join('\n') + '\n';
+    }
+    // MATTEO12SA 40.0.25: a mid-roll where every backup carries an ad left a still picture until the ad was over. Twitch's own
+    // recording of the live has no ad (idea of Purple AdBlock, Apache-2.0, not its code). It runs 1 to 15 s late and has
+    // the live's own clock (16 channels of 16, 23 Dec 2026): it carries on exactly where the live video stopped. Until then
+    // the player goes back in the seconds it still holds. True while a picture can come from it: no blank video meanwhile.
+    function prepareBreakArchive(stream, lane, realFetch) {
+        let d = lane.breakArchive;
+        const channel = stream.ChannelName, want = stream.Urls[lane.url];
+        if (!d || d.generation !== lane.generation || Date.now() >= d.expiry) {
+            // A player reloaded in AVC during the ad reads a list without any live number yet: Twitch's own positions place it.
+            const edge = lane.mainEdge ?? (stream.TableOffset != null && lane.mainMs !== null ? lane.mainMs - stream.TableOffset : null);
+            if (!BreakArchive || !BackupAsOwnViewer || lane.returnNumber != null || stream.ViewerAdFree || !stream.IsMidroll || SimulatedAdsDepth ||
+                !lane.breakActive || !(lane.roundFoundNothing || stream.AllBackupsAdLaden || stream.ArchiveServed) ||
+                lane.backup?.lastLive != null || edge === null ||
+                lane.rawServedTo !== null || !/^[a-z0-9_]{1,25}$/.test(channel) || !want ||
+                videoCodecFamily(want.Codecs) !== 'avc' || !/^https:\/\/[\w.-]+\.ttvnw\.net\//.test(lane.url)) return false;
+            // What the player already holds, whatever the quality it came in: it may have just changed quality.
+            let from = null;
+            for (const other of Object.values(stream.TableLanes)) {
+                if (other.servedTo === null || Date.now() - other.servedAt > 30000) continue;
+                if (other.servedAt < stream.LastPlayerReload) continue;// a new player holds nothing: the recording's last segment at once
+                let n = other.servedTo;
+                while (other.pick.get(n) === 'blank' && other.clock.has(n - 1)) n--;
+                const row = other.rows.get(n)?.[other.pick.get(n)];
+                if (row) from = Math.max(from ?? 0, other.clock.get(n) + row.dur * 1000);
+            }
+            // A first stay on the archive in this break: its own cut has left the list.
+            const last = d?.last ?? null;
+            if (last !== null && !d.cuts) lane.discSeq = (lane.discSeq || 0) + 1;
+            d = lane.breakArchive = {generation:lane.generation, queue:[], at:Date.now(), next:0, retries:0, from, edge, last, cuts:last === null ? 0 : 1};
+        }
+        const now = Date.now();
+        const usable = () => d.queue.length ? Date.now() < d.expiry : !d.failed && Date.now() - d.at < 20000;
+        const current = () => !stream.Retired && stream.IsShowingAd && StreamInfos[channel] === stream &&
+            StreamInfosByUrl[lane.url] === stream && lane.breakArchive === d && d.generation === lane.generation &&
+            lane.breakActive && tableWantsBackup(lane, Date.now());
+        if (d.busy || d.failed || now < d.next || !current()) return usable();
+        d.busy = true;
+        clearTimeout(d.timer);
+        const again = ms => {
+            d.next = Date.now() + ms;
+            d.timer = setTimeout(() => { if (current()) prepareBreakArchive(stream, lane, realFetch); }, ms);
+        };
+        askArchive(stream);
+        d.loading = (async () => {
+            if (!d.variant && !await findArchive(stream, d, want, current, realFetch)) return;
+            const result = await fetchPlaylistWithin(realFetch, d.variant.url, 2000);
+            if (!current()) return;
+            const at = Date.now(), list = archiveTail(archiveBody(result), d.start, at, 4);
+            if (!list || (d.queue.length && d.map !== list.map)) throw Error('segments');
+            d.map = list.map;
+            d.target = list.target;
+            // The recording's clock runs about 2 s behind the date Twitch gives the live's segments, a little more or less on
+            // each channel: one segment too early only repeats what is held, one too late would leave a hole.
+            const from = d.from === null ? null : d.from - d.start - 2300;
+            const numbers = stream.ArchiveNumbers;
+            for (const p of d.queue.length ? list.tail : numbers ? list.tail.filter(p => p.id >= numbers.id) : from === null ? list.tail.slice(-1) :
+                list.tail.filter(p => p.at + p.seconds * 1000 > from - 2000)) {
+                const previous = d.queue.at(-1);
+                if (previous && p.id <= previous.id) continue;
+                if (previous && p.id !== previous.id + 1) throw Error('gap');
+                d.queue.push(p);
+            }
+            d.expiry = at + 25000 - list.age;
+            d.retries = 0;
+            if (from !== null && !stream.ArchiveServed) {
+                // The recording runs up to 17 s late. The player goes back that far in the video it still holds, and the
+                // recording takes over at its end: the picture never stops.
+                stream.ArchiveServed = true;
+                postMessage({key:'ArchiveRewind', channel, seconds:(d.from - at) / 1000 + 17});
+            }
+            again(Math.max(1400, Math.min(8500, 10300 - list.age)));
+        })().catch(async error => {
+            const reason = error?.message, unanswered = await stream.OpeningArchiveInfo === null;
+            if (!current()) return;
+            // One lost answer must not leave the picture still for the whole ad: asked again, twice at most. A refusal is final.
+            if (!['access','http','gap','format','cancelled'].includes(reason) && (reason !== 'archive' || unanswered) && d.retries++ < 2) {
+                if (unanswered) stream.OpeningArchiveInfo = null;
+                if (!d.variant) stream.OpeningArchiveMaster = null;
+                return again(1200);
+            }
+            d.failed = true;
+            vaftLog('[AD DEBUG] Archive during the mid-roll unavailable (' + (error?.message || 'network') + '), the search for a clean backup continues');
+        }).finally(() => { d.busy = false; });
+        return usable();
+    }
+    function breakArchiveWindow(stream, lane, now) {
+        const d = lane.breakArchive;
+        if (!d?.queue.length || d.generation !== lane.generation || !lane.breakActive || !stream.IsShowingAd || now >= d.expiry) return null;
+        if (d.base == null) {
+            // One number for one recorded segment, whatever the quality: the player changes quality at any moment and ignores a
+            // number it has already passed. The first is above all it may hold, its two look-ahead segments included.
+            stream.ArchiveNumbers ??= {id:d.queue[0].id, n:3 + Object.values(stream.TableLanes).reduce((top, other) => Math.max(top,
+                other.breakArchive?.last ?? top, other.servedTo !== null && now - other.servedAt < 30000 ? other.servedTo : top), d.edge - 2)};
+            while (d.queue[0]?.id < stream.ArchiveNumbers.id) d.queue.shift();
+            if (!d.queue.length) return null;
+            d.base = stream.ArchiveNumbers.n + d.queue[0].id - stream.ArchiveNumbers.id;
+            lane.offset ??= lane.mainK ?? stream.TableOffset ?? lane.mainMs - lane.mainEdge;
+            stream.TableOffset ??= lane.offset;
+            // The cuts of the window it replaces have left the list.
+            lane.discSeq = (lane.discSeq || 0) + lane.cuts.size + (lane.archiveCut != null ? 1 : 0);
+            lane.cuts.clear();
+            lane.archiveCut = null;
+            d.cuts = 0;
+        }
+        const tail = d.queue.slice(-3), first = d.base + d.queue.length - tail.length;
+        const cut = tail[0].id === stream.ArchiveNumbers.id;
+        if (!cut && !d.cuts) {
+            d.cuts = 1;
+            lane.discSeq++;
+        }
+        const out = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-TARGETDURATION:' + d.target, '#EXT-X-MEDIA-SEQUENCE:' + (first + lane.offset)];
+        if (lane.discSeq > 0) out.push('#EXT-X-DISCONTINUITY-SEQUENCE:' + lane.discSeq);
+        if (cut) out.push('#EXT-X-DISCONTINUITY');
+        if (d.map) out.push('#EXT-X-MAP:URI="' + new URL(d.map, d.variant.url).href + '"');
+        for (const p of tail) {
+            // Twitch's player asks again after the length of the last segment: 10 s would leave it dry before the next one,
+            // and late for the live stream. The video's own clock is what places the picture.
+            out.push('#EXT-X-PROGRAM-DATE-TIME:' + new Date(d.start + p.at + 2300).toISOString(),
+                '#EXTINF:' + (p === tail.at(-1) ? Math.min(2, p.seconds) : p.seconds) + ',live', new URL(p.file, d.variant.url).href);
+        }
+        const last = first + tail.length - 1;
+        if (d.last === null || last > d.last) lane.progressAt = now;
+        d.last = last;
+        lane.servedFrom = lane.servedTo = Math.max(last, lane.servedTo ?? -Infinity);
+        lane.servedAt = now;
+        lane.lastMs = first + lane.offset;
+        stream.ArchiveServed = true;
+        if (!stream.TableDelayed) {
+            stream.TableDelayed = true;
+            vaftLog('Pub bloquée (mid-roll), différé de Twitch en ' + d.variant.resolution.split('x')[1] + 'p : tous les secours ont une pub, quelques secondes de retard', 'info');
+        }
+        return lane.lastText = out.join('\n') + '\n';
     }
     function tableWaitingPlaylist(lane) {
         return ['#EXTM3U', '#EXT-X-VERSION:' + (lane.version || 3), '#EXT-X-TARGETDURATION:' + (lane.targetDuration || 2),
@@ -3460,18 +3705,57 @@
         // Blank video only once no backup can give the next numbers: every type carries an ad, none is being looked for,
         // or nothing came for 6 s.
         const t = Date.now();
-        let allowBlank = inBreak && (!!streamInfo.AllBackupsAdLaden || !!lane.roundFoundNothing || (!lane.backup && !lane.backupPolling) || lane.top === null || t - lane.progressAt >= 6000);
+        // While a clean backup moves on, twice that: in an ad Twitch's list runs 3 segments ahead of the live, so the backup needs up
+        // to 8 s to reach the next number, and blanks given meanwhile, up to the page's edge, put it out of reach again.
+        const fed = lane.backup?.lastLive != null && t - lane.backup.advancedAt < 6000;
+        let allowBlank = inBreak && (!!streamInfo.AllBackupsAdLaden || !!lane.roundFoundNothing || (!lane.backup && !lane.backupPolling) || lane.top === null || t - lane.progressAt >= (fed ? 12000 : 6000));
+        // MATTEO12SA 40.0.25: every backup carries an ad: the archive before any blank video.
+        let held = inBreak && prepareBreakArchive(streamInfo, lane, realFetch);
+        if (held && !lane.lastText && !lane.breakArchive.queue.length) {
+            // A player with no picture at all can stop for good on an empty list.
+            const generation = lane.generation;
+            await Promise.race([lane.breakArchive.loading, new Promise(resolve => setTimeout(resolve, 2500))]);
+            if (streamInfo.Retired || !lane.breakActive || generation !== lane.generation) return lane.lastText || tableWaitingPlaylist(lane);
+            held = prepareBreakArchive(streamInfo, lane, realFetch);
+        }
+        if (held) {
+            allowBlank = false;
+            streamInfo.TableHeld = true;
+        }
         if (allowBlank && tableMoveToAvc(streamInfo, lane, 'blank video')) allowBlank = false;
+        // Another quality looked at once without the ad does not end the stay on the recording: the one being played goes on.
+        const before = lane.servedTo, delayed = streamInfo.ArchiveServed && !lane.coldStart &&
+            (lane.breakActive || !streamInfo.IsShowingAd || lane.breakArchive?.last != null);
         const out = tableServe(streamInfo, lane, t, allowBlank);
+        const late = held && (!out || out.hi <= before) && breakArchiveWindow(streamInfo, lane, t);
+        if (late) {
+            postMessage({ key: 'UpdateAdBlockBanner', channel: streamInfo.ChannelName, liveTable: true, isMidroll: true, hasAds: true, isStrippingAdSegments: false, activeBackupPlayerType: null, allBackupsAdLaden: !!streamInfo.AllBackupsAdLaden });
+            return late;
+        }
+        // In a break, numbers above the last one given are no return by themselves: a new piece of a clean backup or of the
+        // page's own live is. Without this the player went to the live, back to the recording, then to the live again.
+        if (delayed && out && !(out.hi <= before) && (!inBreak || out.used.newBackup || lane.returnNumber !== null)) {
+            // Back for good, or until the next ad of this break: every quality starts again above the numbers it gave.
+            streamInfo.ArchiveServed = false;
+            streamInfo.ArchiveNumbers = null;
+            for (const other of Object.values(streamInfo.TableLanes)) {
+                const {last, cuts} = other.breakArchive || {};
+                other.breakArchive = last != null ? {last, cuts, generation:-1} : null;
+            }
+            if (!out.used.blank) {
+                vaftLog('Retour au direct sur ' + streamInfo.ChannelName + ' · flux disponible', 'ok');
+                postMessage({key:'ArchiveReturn', channel:streamInfo.ChannelName, midroll:true});
+            }
+        }
         if (!out) {
             let text = lane.lastText || textStr;
             const waitForCodec = (parsed.hasAdSegment || inBreak) && tableMoveToAvc(streamInfo, lane, 'an ad with nothing to replace it');
-            if (cold() || (waitForCodec && !lane.lastText)) {
+            if (cold() || ((waitForCodec || held) && !lane.lastText)) {
                 // At a cold start no safe previous window exists. Keep polling, without ad URLs or ad init data.
                 const archive = cold() && openingArchiveWindow(streamInfo, lane, t);
                 text = archive || tableWaitingPlaylist(lane);
-                if (!archive && inBreak && !waitForCodec) tableLogBlank(streamInfo);
-            } else if ((parsed.hasAdSegment || inBreak) && !waitForCodec) {
+                if (!archive && inBreak && !waitForCodec && !held) tableLogBlank(streamInfo);
+            } else if ((parsed.hasAdSegment || inBreak) && !waitForCodec && !held) {
                 const raw = tableStripped(lane, textStr, parsed);
                 if (raw !== null) text = raw;
                 if (inBreak) tableLogBlank(streamInfo);
@@ -3623,6 +3907,7 @@
     // Request a playback access token from Twitch GQL using the given player type
     function getAccessToken(channelName, playerType) {
         const mobileSite = playerType === 'site-android' || playerType === 'site-ios';
+        const withLogin = playerType === 'site-account';// MATTEO12SA 40.0.25, see tableBackupTypes
         const body = {
             operationName: 'PlaybackAccessToken',
             variables: {
@@ -3630,9 +3915,9 @@
                 login: channelName,
                 isVod: false,
                 vodID: "",
-                playerType: mobileSite ? 'site' : playerType,
+                playerType: mobileSite || withLogin ? 'site' : playerType,
                 // MATTEO12SA 38.5.0: mobile_feed belongs to the Android app, and is asked for as it.
-                platform: mobileSite ? playerType.slice(5) : playerType == 'autoplay' || playerType == 'mobile_feed' ? 'android' : 'web'
+                platform: mobileSite ? playerType.slice(5) : withLogin || playerType == 'autoplay' || playerType == 'mobile_feed' ? 'android' : 'web'
             },
             extensions: {
                 persistedQuery: {
@@ -3647,7 +3932,7 @@
         // that way (an answer other than 200, no token in it, or a token that may not watch: a stream for subscribers only),
         // this type's token is asked again as before, with the page's identity, and so for 10 min. A network error or a
         // time-out is not asked again: the search goes on with the next type, as before.
-        if (!BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0) < 10 * 60 * 1000) return gqlRequest(body, false);
+        if (withLogin || !BackupAsOwnViewer || Date.now() - (AnonymousRefusedAt[playerType] || 0) < 10 * 60 * 1000) return gqlRequest(body, false);
         return gqlRequest(body, true).then(async response => {
             const text = response.status === 200 ? await response.text() : '';
             let json = null;
@@ -3658,6 +3943,7 @@
             if (spat && !forbidden) {
                 return new Response(text, { status: 200, headers: { 'Content-Type': 'application/json' } });
             }
+            if (!AccountBackup) return new Response('', { status: 403 });// MATTEO12SA 40.0.25: switched off, the login never serves a backup
             AnonymousRefusedAt[playerType] = Date.now();
             vaftLog('[AD DEBUG] Backup token (' + playerType + ') refused to a viewer of its own (' + (forbidden ? 'may not watch' : 'HTTP ' + response.status) + ') — asked with the page identity, and so for 10 min');
             return gqlRequest(body, false);
@@ -3704,7 +3990,10 @@
             ...(ClientVersion && {'Client-Version': ClientVersion}),
             ...(ClientSession && {'Client-Session-Id': ClientSession})
         };
-        return workerRequest({url:'https://gql.twitch.tv/gql', openingChannel,
+        // MATTEO12SA 40.0.25: 'embed' goes without a device ID, like the page's own request (see askWithoutOpeningAd). With one,
+        // Twitch can open every backup session on an ad at the same time, and the picture waits for its end (22 Dec 2026).
+        if (ownViewer && body.variables?.playerType === 'embed') delete headers['X-Device-Id'];
+        return workerRequest({url:'https://gql.twitch.tv/gql', openingChannel, midroll:!!StreamInfos[openingChannel]?.IsMidroll,
             options:{method:'POST', body:JSON.stringify(body), headers, ...(openingChannel && {credentials:'omit',redirect:'error'})}});
     }
     function workerRequest(fetchRequest, ms = 15000) {
@@ -4081,34 +4370,73 @@
         };
         id = video.requestVideoFrameCallback(frame);
     }
+    // The small player, the detached one and the moderator view play a channel whose name is not the page's address.
+    function playsChannel(owner, channel) {
+        // Going back in a live plays its recording, in the same player and on the same page: that place is the viewer's.
+        if (getPlayerAndState()?.state?.props?.content?.type === 'vod') return false;
+        return location.pathname.toLowerCase() === '/' + channel ||
+            !!owner.core?.state?.path?.split('?')[0].toLowerCase().endsWith('/' + channel + '.m3u8');
+    }
+    // MATTEO12SA 40.0.25: every backup of a mid-roll carries an ad and Twitch's recording of the live is a few seconds late. The
+    // player still holds the last seconds it played: it goes back in them, never further than what is downloaded.
+    function rewindForArchive(worker, {channel, seconds}) {
+        const owner = getPlayerAndState()?.player;
+        if (owner?.core?.worker !== worker || !playsChannel(owner, channel) || !(seconds > 0 && seconds < 40)) return;
+        const video = owner.getHTMLVideoElement?.();
+        // Twitch's player pauses the video itself when it runs dry: only its own state tells a pause by the viewer.
+        if (!video?.isConnected || owner.isPaused?.() || video.ended || video.seeking) return;
+        followArchiveReturn.run = null;// a return to the live still waiting would skip what it goes back to
+        const now = video.currentTime;
+        for (let i = 0; i < video.buffered.length; i++) {
+            const start = video.buffered.start(i), end = video.buffered.end(i);
+            if (start > now || end < now) continue;
+            const target = Math.max(start + 0.5, end - seconds);
+            if (now - target < 1) return;
+            try { video.currentTime = target; } catch { return; }
+            vaftLog('Tous les secours ont une pub : retour de ' + (now - target).toFixed(1).replace('.', ',') + ' s en arrière en attendant le différé', 'info');
+            return;
+        }
+    }
     // At the transition the old time range can still hold up to a full
     // archive segment. Wait for a growing buffer before touching the playhead.
-    function followArchiveReturn(worker, channel) {
+    // MATTEO12SA 40.0.25: after a mid-roll also in a hidden tab, where the script itself took the player back.
+    function followArchiveReturn(worker, channel, midroll = false) {
         const owner = getPlayerAndState()?.player;
-        if (owner?.core?.worker !== worker || location.pathname.toLowerCase() !== '/' + channel) return;
+        const here = () => midroll ? playsChannel(owner, channel) : location.pathname.toLowerCase() === '/' + channel;
+        if (owner?.core?.worker !== worker || !here()) return;
         const video = owner.getHTMLVideoElement?.();
         const click = playerBufferState.openingClick, start = Date.now();
-        if (!video?.isConnected || video.paused || video.ended) return;
+        // Twitch's player pauses the video itself when it runs dry: after a mid-roll only its own state tells the viewer's pause.
+        const stopped = () => !video.isConnected || video.ended || (midroll ? !!owner.isPaused?.() : video.paused);
+        if (!video || stopped()) return;
         const end = () => video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
         const previous = end();
+        // Twitch's player downloads nothing while it holds more than about 15 s: after a mid-roll the live can come 20 s later.
+        const limit = midroll ? 25000 : 6000, run = followArchiveReturn.run = {worker:midroll ? worker : null};
         const check = () => {
-            if (location.pathname.toLowerCase() !== '/' + channel || click !== playerBufferState.openingClick ||
+            if (run !== followArchiveReturn.run) return;
+            followArchiveReturn.run = null;
+            // After a mid-roll the volume or a click on the player does not cancel the return: only a pause does.
+            if (!here() || click !== playerBufferState.openingClick ||
                 getPlayerAndState()?.player !== owner || owner.core?.worker !== worker ||
-                owner.getHTMLVideoElement?.() !== video || !video.isConnected || video.ended || video.paused ||
-                isPageHidden() || playerBufferState.userPausedByInput || playerBufferState.lastUserInputAt > start) return;
+                owner.getHTMLVideoElement?.() !== video || stopped() || playerBufferState.userPausedByInput ||
+                (!midroll && (isPageHidden() || playerBufferState.lastUserInputAt > start))) return;
             const edge = end();
             // Ad and archive timestamps can leave a hole right as the old
             // buffer runs out. Waiting for readyState 3 then waits forever.
             if (!video.seeking && video.readyState < 3 && edge > previous + 0.5 && jumpPastHole(owner, true)) return;
-            if (!video.seeking && video.readyState >= 3 && edge > previous + 0.5) {
+            if (!video.seeking && !video.paused && video.readyState >= 3 && edge > previous + 0.5) {
                 const keep = owner.isLiveLowLatency?.() === false ? 3.6 : 1.5;
-                if (edge - video.currentTime > 7 && video.buffered.start(video.buffered.length - 1) <= edge - keep) {
+                if (edge - video.currentTime > (midroll ? keep + 2 : 7) && video.buffered.start(video.buffered.length - 1) <= edge - keep) {
                     try { video.currentTime = edge - keep; } catch {}
                     return;
                 }
                 if (video.currentTime > previous + 0.3) return;
             }
-            if (Date.now() - start < 6000) setTimeout(check, 250);
+            if (Date.now() - start < limit) {
+                followArchiveReturn.run = run;
+                setTimeout(check, 250);
+            } else if (run.check) doTwitchPlayerTask('post-ad', run.check);
         };
         setTimeout(check, 250);
     }
@@ -5431,6 +5759,11 @@
                 'early': 'récupération du lecteur après une pub'
             })[reloadKind] || 'lecture bloquée';
             vaftLog('Rechargement du lecteur (' + why + ', ' + (hardReload ? 'complet' : 'léger') + ')', 'info');
+            // The sound is put back only in a player that had it: one silent since it opened (Twitch's own mute, no click
+            // on the page yet) stays silent. The script's own mute of a reload still under way counts as sound.
+            const ownVideo = getOwnPlayerVideo();
+            const hadSound = !ownVideo || !ownVideo.muted || playerBufferState.lastOwnMuted === true ||
+                (playerBufferState.vaftEverUnmuted && RecoverFromSilentMute);
             // Pre-mute through hard reload to hide the MediaSource-teardown audio click.
             // New MSE initialization crosses a discontinuity boundary that produces an
             // audible pop on first frames. Restored on `canplay` (audio decodable) with a
@@ -5584,7 +5917,7 @@
                         // Twitch writes video-muted as '{"default":true}' when user muted via UI;
                         // Chrome autoplay policy can mute even if user didn't (no LS signal).
                         const userIntendedMute = localStorage.getItem(lsKeyMuted)?.includes('"default":true');
-                        if (playerVideo && playerVideo.muted && !userIntendedMute && !playerBufferState.userMuteIntent) {// MATTEO12SA: and not muted by the user
+                        if (playerVideo && playerVideo.muted && hadSound && !userIntendedMute && !playerBufferState.userMuteIntent) {// MATTEO12SA: and not muted by the user
                             setMutedByScript(playerVideo, false);// MATTEO12SA: stamped, so trackUserInput does not take it for the user's
                         }
                         // Only a large drift on the same live player warrants a seek. Never change playbackRate.
@@ -5615,6 +5948,22 @@
     // the userscript manager. Keep privileges here. A worker cannot specify
     // a request body, headers, an arbitrary endpoint or a different channel.
     const managedSessions = new WeakMap();
+    // The page shares this script's built-in functions and can replace them (a Set whose has() always says yes).
+    // This request has more rights than the page: its address is checked last, with plain comparisons only.
+    function isManagerAddress(url) {
+        if (url === 'https://gql.twitch.tv/gql') return true;
+        if (typeof url !== 'string') return false;
+        const start = 'https://', end = '.ttvnw.net';
+        let at = 0, host = '';
+        for (; at < start.length; at++) if (url[at] !== start[at]) return false;
+        for (; at < url.length && url[at] !== '/'; at++) {
+            const c = url[at];
+            if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c !== '-' && c !== '.') return false;
+            host += c;
+        }
+        for (let i = 1; i <= end.length; i++) if (host[host.length - i] !== end[end.length - i]) return false;
+        return at < url.length;
+    }
     async function managerMobile(worker, {id, mobile, variant, ms, early}, prepare = false) {
         const unavailable = {id, status:503, body:''};
         const current = () => typeof GM_xmlhttpRequest === 'function' && !_isNested &&
@@ -5623,6 +5972,7 @@
                 location.pathname.toLowerCase() === '/' + mobile);
         if (typeof mobile !== 'string' || !/^[a-z0-9_]{1,25}$/.test(mobile) || !current()) return unavailable;
         const request = (url, body, timeout) => new Promise((resolve, reject) => {
+            if (!isManagerAddress(url)) return reject();
             GM_xmlhttpRequest({
                 url, method:body ? 'POST' : 'GET', anonymous:true, redirect:'error', timeout,
                 headers:body ? {'Client-ID':'kimne78kx3ncx6brgo4mv6wki5h1ko','User-Agent':'node'} : {'User-Agent':'node'},
@@ -5677,8 +6027,11 @@
         } catch { return unavailable; }
     }
     async function handleWorkerFetchRequest(fetchRequest) {
-        if (fetchRequest.openingChannel && (_isNested || !/^https:\/\/(?:www\.)?twitch\.tv$/.test(location.origin) ||
-            location.pathname.toLowerCase() !== '/' + fetchRequest.openingChannel)) return {id:fetchRequest.id, status:403, body:''};
+        const channel = fetchRequest.openingChannel;
+        // A mid-roll is also watched in the small player, the moderator view or the popout, a window of player.twitch.tv (see playsChannel).
+        const site = fetchRequest.midroll ? /^https:\/\/(?:(?:www|player)\.)?twitch\.tv$/ : /^https:\/\/(?:www\.)?twitch\.tv$/;
+        const here = () => fetchRequest.midroll ? playsChannel(getPlayerAndState()?.player || {}, channel) : location.pathname.toLowerCase() === '/' + channel;
+        if (channel && (_isNested || !site.test(location.origin) || !here())) return {id:fetchRequest.id, status:403, body:''};
         // 5s AbortController timeout. The worker uses this path for GQL requests
         // (access tokens). Without a timeout, a hung GQL endpoint
         // would block the worker's backup-search loop indefinitely (until browser's
@@ -6021,9 +6374,17 @@
             vaftLog('[AD DEBUG] mobile_feed backup disabled via localStorage');
         }
         if (localStorage.getItem('matteo12sa_archiveStart') === 'false') OpeningArchive = false;
+        if (localStorage.getItem('matteo12sa_archiveMidroll') === 'false') {// MATTEO12SA 40.0.25
+            BreakArchive = false;
+            vaftLog('[AD DEBUG] Archive during a mid-roll disabled via localStorage — the picture waits when every backup has an ad, as in 40.0.24');
+        }
         if (localStorage.getItem('matteo12sa_backupAsOwnViewer') === 'false') {
             BackupAsOwnViewer = false;
             vaftLog('[AD DEBUG] BackupAsOwnViewer disabled via localStorage — backup tokens carry the page identity and its playback session, as in 38.4.0');
+        }
+        if (localStorage.getItem('matteo12sa_accountBackup') === 'false') {// MATTEO12SA 40.0.25
+            AccountBackup = false;
+            vaftLog('[AD DEBUG] Backup with the viewer\'s login disabled via localStorage — the other backups only, as in 40.0.24');
         }
         if (localStorage.getItem('matteo12sa_warmBackups') === 'false') {
             WarmBackupTypes = [];
@@ -6126,7 +6487,9 @@
             const details = JSON.parse(detailsText);
             const slots = JSON.parse(slotsText);
             return details?.delivery_type === 'csai' && details?.adunit === 'web_csai' &&
-                ['ARCHIVE', 'HIGHLIGHT'].includes(details?.v) && Array.isArray(slots) && slots.length === 1 &&
+                // Twitch puts the video's own type here, unfiltered: every kind of recording asks for the same ad.
+                ['ARCHIVE', 'HIGHLIGHT', 'UPLOAD', 'PREMIERE_UPLOAD', 'PAST_PREMIERE'].includes(details?.v) &&
+                Array.isArray(slots) && slots.length === 1 &&
                 slots[0]?.id === 'twitch-player-ui' && slots[0]?.mt === 'v';
         } catch {
             return false;
