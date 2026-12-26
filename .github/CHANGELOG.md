@@ -1,14 +1,16 @@
 # Journal des versions
 
-## 40.0.26 — en préparation
+## 40.0.26 — 26 décembre 2026
 
-Trois corrections trouvées pendant le contrôle général du 24 décembre. Elles sont vérifiées avec un faux Twitch. La deuxième est aussi essayée avec le vrai lecteur et une pub imitée de 26 secondes : 22 secondes d’arrêt avec la 40.0.25 dans la fenêtre à part, aucun arrêt avec cette version. Dans le mini-lecteur, un arrêt de 13 secondes est resté inexpliqué sur huit essais. Aucune n’est encore essayée sur de vraies pubs.
+Cette version contient aussi toute la 40.0.25, qui n’a pas été publiée seule. Elle est installée depuis le 25 décembre dans Edge avec un compte, sans problème signalé. Le comportement pendant une vraie pub en plein direct n’a pas été mesuré.
+
+Trois corrections trouvées pendant le contrôle général du 24 décembre. Elles sont vérifiées avec un faux Twitch. La deuxième est aussi essayée avec le vrai lecteur et une pub imitée de 26 secondes : 22 secondes d’arrêt avec la 40.0.25 dans la fenêtre à part, aucun arrêt avec cette version. Dans le mini-lecteur, un arrêt de 13 secondes est resté inexpliqué sur huit essais.
 
 - **Un secours redevenu propre sert plus vite.** Pendant un mid-roll, la liste de Twitch a quelques secondes d’avance sur le direct. Le script donnait alors une vidéo vide au bout de 6 secondes, et le secours sans pub ne rattrapait plus son retard. Il attend maintenant jusqu’à 12 secondes si ce secours avance. Sur quatre coupures enregistrées puis rejouées, 388 morceaux du direct sur 490 arrivent au lecteur, au lieu de 151.
 - **L’enregistrement public marche aussi hors de la page de la chaîne.** Dans le mini-lecteur, la fenêtre à part (`player.twitch.tv`) et la vue de modération, la page refusait cette demande. L’image attendait donc la fin du mid-roll.
 - **Le son ne revient plus tout seul.** Un lecteur muet depuis son ouverture reste muet après un rechargement fait par le script. S’il avait du son, le son revient comme avant.
 
-## 40.0.25 — en préparation
+## 40.0.25 — en test le 24 décembre 2026, incluse dans la 40.0.26
 
 ### Garder le 1440p pendant une pub
 
