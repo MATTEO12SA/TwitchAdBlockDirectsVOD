@@ -1,5 +1,21 @@
 # Journal des versions
 
+## 40.0.27 — en préparation
+
+### Rediffusion d’un direct encore en cours
+
+Quand on ouvrait la rediffusion d’un direct pas encore terminé, l’image pouvait rester arrêtée une dizaine de secondes. Un clic dans la barre de temps faisait souvent la même chose.
+
+Le lecteur de Twitch lit cette vidéo comme un direct. Après chaque déplacement, il attend la prochaine mise à jour de sa liste, toutes les 10 à 12 secondes, avant de continuer. Le script avance cette mise à jour dès que le lecteur a fini de télécharger. La liste n’est pas modifiée, donc la durée continue de s’allonger pendant le direct.
+
+Comparé à la 40.0.26 le 29 décembre 2026, avec le vrai lecteur, sans compte, sur six rediffusions ouvertes au même moment. Une seule visite par vidéo et par version :
+
+- **À l’ouverture**, trois vidéos n’avaient pas démarré après 8 secondes avec la 40.0.26. Avec cette version, les six démarrent en 5 à 6 secondes, sans arrêt ensuite.
+- **Après un clic au milieu de la vidéo**, la lecture reprend en 0,5 à 1,2 seconde, contre 4,7 à 6,9 secondes. Avec la 40.0.26, deux vidéos n’avaient pas repris à la fin de l’essai.
+- **Avec un lien vers une heure précise**, aucun arrêt sur deux vidéos, contre 1,3 et 4,1 secondes.
+
+Les rediffusions terminées et les directs ne changent pas. Chaque déplacement peut ajouter une demande de liste à Twitch.
+
 ## 40.0.26 — 26 décembre 2026
 
 Cette version contient aussi toute la 40.0.25, qui n’a pas été publiée seule. Elle est installée depuis le 25 décembre dans Edge avec un compte, sans problème signalé. Le comportement pendant une vraie pub en plein direct n’a pas été mesuré.

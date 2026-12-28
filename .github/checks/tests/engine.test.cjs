@@ -311,10 +311,11 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  64. 40.0.26: a mid-roll in the small player, the popout (player.twitch.tv) or the moderator view gets Twitch's recording as on the
 //      channel page. The page refused both requests whenever its address was not the channel's. An opening keeps that rule.
 //  65. 40.0.26: a reload by the script puts the sound back only in a player that had it.
+//  66. 40.0.27: the recording of a live still running: after a seek, the engine's own refresh of the list is brought forward.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'f2927f4f27c59e27ebfa696af301481cbc362969ac575545712e5dea593e1acd');
+        'd946bd751105360002ce3910813f816c62ceb5340c890e13405a4f9bf60b56c8');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
