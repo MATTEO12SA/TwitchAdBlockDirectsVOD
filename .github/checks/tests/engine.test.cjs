@@ -322,7 +322,7 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '96adfdbdbe5f23a15e086a47d5d21e39a45e7b913f2d7a63b8246e8102132285');
+        '7cef914d24608603b3b82623cc0220111651f33347f65d4554d5df1e8190e767');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

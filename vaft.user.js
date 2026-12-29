@@ -4539,7 +4539,7 @@
             const available = buffer.end(0) - buffer.start(0);
             if (!(available >= 0.1)) return;
             // MATTEO12SA 40.1.0: with the page quiet (videoFirst) the start comes so early that 0.9 s ran out before the next piece: a
-            // stop in 5 starts of 9 on 29 December 2026, none of 5 with 1.3 s.
+            // stop in 3 starts of 4 on 29 December 2026. With 1.3 s: 2 of 15, against 5 of 15 without videoFirst.
             const thin = !click.liveSources && available < (click.videoFirst ? 1.3 : 0.9);
             if (thin && recheck) return true; // No player lookup until we can actually start.
             const {player,state} = getPlayerAndState() || {};
