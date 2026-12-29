@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 
 const scriptPath = path.join(__dirname, '..', '..', 'vaft.user.js');
-const NODE_FILES = ['tests/release.test.cjs', 'tests/engine.test.cjs', 'tests/stability.test.cjs', 'tests/opening.test.cjs', 'tests/outside.test.cjs', 'tests/vod.test.cjs', 'tests/client-ads.test.cjs', 'tests/alarm.test.cjs'];
+const NODE_FILES = ['tests/release.test.cjs', 'tests/engine.test.cjs', 'tests/stability.test.cjs', 'tests/opening.test.cjs', 'tests/outside.test.cjs', 'tests/vod.test.cjs', 'tests/client-ads.test.cjs', 'tests/alarm.test.cjs', 'tests/whole-script.test.cjs'];
 // Each mutant stops at the first file that detects the fault unless --all-files was requested.
 const BROWSER_FILES = ['tests/live-engine.cjs', 'tests/live-faults.cjs', 'tests/native-xhr.cjs', 'tests/held-break.cjs', 'tests/zero-360p.cjs',
     'tests/page-player-recovery.cjs', 'tests/page-player-mark.cjs', 'tests/page-player-end.cjs', 'tests/page-player-end-2.cjs', 'tests/page-player.cjs', 'tests/live-table.cjs'];
@@ -427,6 +427,11 @@ const MUTANTS = [
     ['vod-complete-coupee', 'une rediffusion complète perd tout ce qui précède la dernière pub', [['if (header.some(line => line.startsWith(\'#EXT-X-PLAYLIST-TYPE:\'))) {', 'if (false) {']], ['tests/engine.test.cjs']],
     ['vod-complete-attente', 'les pubs retirées comptent dans la mise à jour attendue d\'une rediffusion en cours', [['watchRecordingRefresh(served?.text.includes(\'#EXTINF:\') ? served.text : textStr, now)', 'watchRecordingRefresh(textStr, now)']], ['tests/engine.test.cjs']],
     ['vod-complete-entete', 'l\'en-tête d\'une rediffusion complète part avec la pub du début', [['EXTM3U|ID3-EQUIV-TDTG|', 'EXTM3U|']], ['tests/engine.test.cjs']],
+    ['lecteur-nouveau', 'Twitch peut allumer un lecteur qui montre les pubs', [['if (UsualPlayer) keepUsualPlayer();', '']], ['tests/whole-script.test.cjs']],
+    ['lecteur-adresse', 'Twitch peut allumer une adresse vidéo que le moteur ne connaît pas', [["['hlsjs_playback_adapter', 'web-ivs-playback']", "['hlsjs_playback_adapter']"]], ['tests/whole-script.test.cjs']],
+    ['lecteur-deja-la', 'les interrupteurs déjà donnés à la page sont oubliés', [['let config = turnOff(window.__eppoConfig);', 'let config = window.__eppoConfig;']], ['tests/whole-script.test.cjs']],
+    ['lecteur-bavard', 'la console annonce un nouveau lecteur alors que Twitch le laisse éteint', [['(?!control"|false")', '']], ['tests/whole-script.test.cjs']],
+    ['lecteur-reglage', 'le réglage qui laisse Twitch choisir ne sert plus', [['UsualPlayer = false;', '']], ['tests/whole-script.test.cjs']],
     ['vod-incrustee-maitre-oublie', 'les variantes d\'un maître de VOD ne sont plus retenues', [['if (line.startsWith(\'https://\')) VodPlaylists.add(', 'if (false) VodPlaylists.add(']], ['tests/engine.test.cjs']],
     ['vod-incrustee-coupure', 'la coupure du premier segment gardé n\'est plus comptée dans DISCONTINUITY-SEQUENCE', [['                    cuts++;\n                    kept = kept.filter(tag => tag !== \'#EXT-X-DISCONTINUITY\');', '                    kept = kept.filter(tag => tag !== \'#EXT-X-DISCONTINUITY\');']], ['tests/engine.test.cjs']],
     ['vod-incrustee-numero', 'les segments gardés d\'une VOD perdent leur vrai numéro', [['\'#EXT-X-MEDIA-SEQUENCE:\' + (mediaSequence + from)', '\'#EXT-X-MEDIA-SEQUENCE:\' + mediaSequence']], ['tests/engine.test.cjs']],

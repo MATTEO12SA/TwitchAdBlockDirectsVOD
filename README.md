@@ -235,6 +235,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 | `Pub VOD bloquée (pré-roll)` ou `(mid-roll)` | Une demande de pub d’une rediffusion est bloquée. |
 | `Pub de VOD retirée (pré-roll)`, `(mid-roll)` ou `(post-roll)` | Une pub incrustée dans une rediffusion est retirée de la vidéo. |
 | `Pubs de VOD retirées : 8 coupures dans cette rediffusion` | Twitch a donné toute la vidéo d’un coup, avec plusieurs pubs dedans. Elles sont toutes retirées. |
+| `Nouveau lecteur de Twitch laissé éteint (…)` | Twitch a voulu allumer un autre lecteur, où les pubs passeraient. Le script garde le lecteur habituel. |
 | `Simulation de pub demandée…` | Tu as lancé `simulateAds(1)` pour imiter une pub. `simulateAds(0)` l’arrête. |
 
 Les messages suivants peuvent aussi apparaître dans la console. À eux seuls, ils ne permettent pas de conclure que le script a un problème.

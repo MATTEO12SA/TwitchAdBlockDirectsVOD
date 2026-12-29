@@ -8,6 +8,20 @@ Twitch prépare des pubs incrustées dans la vidéo des rediffusions, une toutes
 
 Le script savait les retirer quand Twitch envoie la rediffusion petit à petit, comme un direct. Si la liste contient toute la vidéo d’un coup, il ne gardait que la partie après la dernière pub. Dans un essai d’une heure avec huit pubs, il restait 24 morceaux de vidéo sur 360. Maintenant, toutes les pubs sont retirées et toute la vidéo est gardée.
 
+### Garder le lecteur de Twitch où les pubs sont bloquées
+
+Twitch a un deuxième lecteur vidéo, qu’il garde éteint. Le 29 décembre 2026, nous l’avons allumé dans un navigateur à part, sans compte, avec une pub imitée :
+
+| | 40.0.27 | 40.1.0 |
+| --- | --- | --- |
+| Lecteur utilisé | le nouveau | l’habituel |
+| Pub | elle passe | bloquée |
+| Plus long arrêt de l’image | 17,8 secondes | aucun |
+
+Twitch a aussi un interrupteur pour une autre adresse vidéo, éteint lui aussi. Allumé à la main, il ne donnait aucune image, même sans le script. La 40.1.0 garde l’adresse habituelle et l’image arrive.
+
+Le script laisse ces deux interrupteurs éteints dans la page, sans rien enregistrer. Rien ne change tant que Twitch ne les allume pas. Pour laisser Twitch choisir, mettre `matteo12sa_usualPlayer` à `false`, puis recharger Twitch.
+
 ## 40.0.27 — 29 décembre 2026
 
 ### Rediffusion d’un direct encore en cours

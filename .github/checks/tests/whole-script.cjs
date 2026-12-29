@@ -67,7 +67,7 @@ function virtualClock(start) {
 
 // One visit to a channel. The viewer's player asks for a list every 2 s, plays what it downloads and stops when it has
 // no picture left. A blank segment has no picture. deaf: a stopped player no longer asks for a list (40.0.0).
-async function visit({ storage = {}, manager = true, master = USHER, login = false, variant = '-chunked.', preRoll = null, setup = null } = {}) {
+async function visit({ storage = {}, manager = true, master = USHER, login = false, variant = '-chunked.', preRoll = null, setup = null, page: own = {} } = {}) {
     const time = virtualClock(Date.UTC(2026, 10, 29, 12, 0, 0) + 1004 * 2000), began = time.now();
     const twitch = fakeTwitch(), blobs = new Map([['blob:https://www.twitch.tv/player', twitchWorker]]);
     const seen = { lines: [], asked: [], messages: [], got: [], reloads: [], pageReloads: 0, stalled: 0, errors: [] };
@@ -155,7 +155,7 @@ async function visit({ storage = {}, manager = true, master = USHER, login = fal
     const bus = new EventTarget(), saved = new Map(Object.entries({ matteo12sa_debug: '1', ...storage }));
     const location = { href: 'https://www.twitch.tv/' + CHANNEL, origin: 'https://www.twitch.tv', hostname: 'www.twitch.tv', pathname: '/' + CHANNEL, search: '', reload() { seen.pageReloads++; } };
     const print = (...args) => { seen.lines.push(String(args[3] ?? args[0])); };
-    const page = common(vm.createContext({ ...globals(), HTMLVideoElement, Document, Worker, document: new Document(), location,
+    const page = common(vm.createContext({ ...globals(), ...own, HTMLVideoElement, Document, Worker, document: new Document(), location,
         console: { log: print, error: print, warn: print }, localStorage: store(saved), sessionStorage: store(new Map()),
         navigator: { onLine: true, platform: 'Win32', maxTouchPoints: 0, connection: { downlink: 10, effectiveType: '4g' } },
         performance: { timeOrigin: began, now: () => time.now() - began, getEntriesByType: () => [] }, PerformanceObserver: class { observe() {} },

@@ -122,6 +122,7 @@
         ];
         scope.ForceAccessTokenPlayerType = 'popout';
         scope.OpeningWithoutAd = true;// MATTEO12SA 40.0.23: page only, see askWithoutOpeningAd. Off with localStorage matteo12sa_openingWithoutAd = false.
+        scope.UsualPlayer = true;// MATTEO12SA 40.1.0: page only, see keepUsualPlayer. Off with localStorage matteo12sa_usualPlayer = false.
         scope.VideoOutsidePage = true;// MATTEO12SA 40.0.24: page only, see allowWorkerVideo. Off with localStorage matteo12sa_videoOutsidePage = false.
         scope.PreferLowQualityBackup = true;// autoplay (360p) as last-resort backup when all Source types are ad-laden. Default on; set twitchAdSolutions_preferLowQualityBackup=false to disable.
         scope.RecoverFromSilentMute = true;// On hard reload, if the element is already muted but vaft has successfully unmuted at any point earlier this session, treat it as a silent Twitch re-mute and recover via the backstop. Default on; set twitchAdSolutions_recoverFromSilentMute=false to disable (useful for users who deliberately mute mid-session).
@@ -6155,6 +6156,30 @@
             };
         }
     }
+    // MATTEO12SA 40.1.0: Twitch gives the page all its switches at once, in window.__eppoConfig. Two of them, off for everyone on
+    // 29 December 2026, take the live stream away from the player's worker, where the ads are taken out: the hls.js player reads
+    // its playlists from the page, and the IVS route asks for another token and address. Turned on by hand on the real site:
+    // with 40.0.27 the ad passed in the first one; the second gave no picture, with or without the script. Both stay off, whatever Twitch sends: the
+    // page then takes the default it has today. Nothing else is read or changed in that object.
+    function keepUsualPlayer() {
+        const turnOff = config => {
+            try {
+                for (const name of ['hlsjs_playback_adapter', 'web-ivs-playback']) {
+                    const flag = config?.flags?.[name];
+                    if (!flag?.enabled) continue;
+                    flag.enabled = false;
+                    if (JSON.stringify(flag.allocations || '').match(/"variationKey":"(?!control"|false")/)) {
+                        vaftLog('Nouveau lecteur de Twitch laissé éteint (' + name + ') : le lecteur habituel est gardé pour bloquer les pubs', 'info');
+                    }
+                }
+            } catch {}
+            return config;
+        };
+        try {
+            let config = turnOff(window.__eppoConfig);
+            Object.defineProperty(window, '__eppoConfig', { configurable: true, enumerable: true, get: () => config, set: value => { config = turnOff(value); } });
+        } catch {}
+    }
     // Hook fetch() in the window scope to capture auth headers and modify player type requests
     function hookFetch() {
         vaftLog('[AD DEBUG] Window fetch hook installed');
@@ -6438,6 +6463,10 @@
             OpeningWithoutAd = false;
             vaftLog('[AD DEBUG] Opening without an ad disabled via localStorage — the page token is asked as ' + ForceAccessTokenPlayerType);
         }
+        if (localStorage.getItem('matteo12sa_usualPlayer') === 'false') {// MATTEO12SA 40.1.0
+            UsualPlayer = false;
+            vaftLog('[AD DEBUG] Twitch chooses its player (localStorage) — ads can pass if it switches to another one');
+        }
         if (localStorage.getItem('matteo12sa_videoOutsidePage') === 'false') {// MATTEO12SA 40.0.24
             VideoOutsidePage = false;
             vaftLog('[AD DEBUG] Video outside the page disabled via localStorage — Twitch decides, as before');
@@ -6495,6 +6524,7 @@
     vaftLog('[AD DEBUG] Config: ForceAccessTokenPlayerType = ' + ForceAccessTokenPlayerType);
     keepPageVisibleForTwitch();// MATTEO12SA
     trackUserInput();// MATTEO12SA
+    if (UsualPlayer) keepUsualPlayer();// MATTEO12SA 40.1.0
     hookWindowWorker();
     hookFetch();
     monitorPlayerBuffering();

@@ -133,6 +133,37 @@ test('after a break the sound goes on with a frozen picture: a pause and play, t
     }
 });
 
+// 40.1.0: hls.js, Twitch's second player, reads its playlists from the page. Turned on by hand on the real site, it showed
+// the ad under 40.0.27. Twitch sends its switches in one object that a script of the page writes in window.__eppoConfig.
+test('Twitch turns on another player: its two switches stay off, and nothing else in that object changes', async () => {
+    const flag = (value, more) => ({ key: 'x', enabled: true, variationType: 'STRING', allocations: [{ key: 'a', splits: [{ variationKey: value, shards: [] }] }], ...more });
+    const config = value => ({ createdAt: 'x', environment: { name: 'Production' }, flags: { hlsjs_playback_adapter: flag(value), 'web-ivs-playback': flag(value === 'control' ? 'false' : 'true'), 'pause-ads-trigger': flag('treatment') } });
+    const line = /^Nouveau lecteur de Twitch laissé éteint \((?:hlsjs_playback_adapter|web-ivs-playback)\)/;
+    for (const [value, lines] of [['treatment', 2], ['control', 0]]) {
+        const v = await visit(), sent = config(value), before = structuredClone(sent);
+        v.page.__eppoConfig = sent;
+        assert.equal(v.page.__eppoConfig, sent, 'the page reads another object');
+        before.flags.hlsjs_playback_adapter.enabled = before.flags['web-ivs-playback'].enabled = false;
+        assert.deepEqual(sent, before);
+        assert.equal(v.lines.filter(text => line.test(text)).length, lines, v.lines.join('\n'));
+        // The file of today has no hls.js switch. A page can also send nothing, or an object that cannot be changed.
+        for (const odd of [{ flags: {} }, {}, null, undefined, Object.freeze({ flags: Object.freeze({ hlsjs_playback_adapter: Object.freeze(flag('treatment')) }) })]) {
+            v.page.__eppoConfig = odd;
+            assert.equal(v.page.__eppoConfig, odd);
+        }
+        await v.run(6000);
+        assertWatchable(v);
+    }
+    // The object already there when a script manager runs the script late.
+    const late = config('treatment');
+    const early = await visit({ page: { __eppoConfig: late } });
+    assert.deepEqual([late.flags.hlsjs_playback_adapter.enabled, late.flags['web-ivs-playback'].enabled, late.flags['pause-ads-trigger'].enabled], [false, false, true]);
+    assert.equal(early.page.__eppoConfig, late);
+    const free = await visit({ storage: { matteo12sa_usualPlayer: 'false' } }), untouched = config('treatment');
+    free.page.__eppoConfig = untouched;
+    assert.deepEqual(untouched, config('treatment'), 'the setting switched off');
+});
+
 test('each switch reaches the worker, and changes nothing else', async () => {
     const options = ['RemoveClientAdSlotMarkers', 'KeepBackupSessions', 'UntrackedReload', 'StripVodAds', 'NativeAdEnd', 'BackupAsOwnViewer', 'AccountBackup',
         'OpeningArchive', 'BreakArchive', 'MobileManager', 'FullQualityFirst', 'PreferLowQualityBackup', 'WarmBackupTypes', 'BackupPlayerTypes', 'ForceAccessTokenPlayerType'];
