@@ -234,13 +234,13 @@ test('after a click on a live channel, the other answers wait for the picture, t
     p.playing();
     await noted();
     assert.deepEqual(p.got.slice(1), ['title title']);
-    assert.deepEqual(p.left(), [150]);
+    assert.deepEqual(p.left(), [75]);
     p.other('late');
-    p.run(150);
+    p.run(75);
     await noted();
     assert.deepEqual(p.got.slice(1), ['title title', 'chat chat']);
-    for (const name of ['panels panels', 'late late']) { p.run(150); await noted(); assert.equal(p.got.at(-1), name); }
-    p.run(150);
+    for (const name of ['panels panels', 'late late']) { p.run(75); await noted(); assert.equal(p.got.at(-1), name); }
+    p.run(75);
     assert.deepEqual(p.left(), []);
     // The same click never holds twice: a new token in the visit (a reload, another quality) leaves the page alone.
     await p.ask(live());
@@ -273,7 +273,21 @@ test('the picture moves with many answers waiting: they go without a pause until
     for (let i = 0; i < 12; i++) p.other('n' + i);
     await noted();
     p.playing();
-    for (const ms of [0, 0, 0, 150, 150]) { assert.deepEqual(p.left(), [ms]); p.run(ms); }
+    for (const ms of [0, 0, 0, 75, 75]) { assert.deepEqual(p.left(), [ms]); p.run(ms); }
+});
+
+test('the answer with the title goes first, whatever its place', async () => {
+    const p = clicked({ answer: named });
+    await p.ask(live());
+    await noted();
+    for (const name of ['chat', 'panels', 'StreamMetadata', 'badges']) p.other(name);
+    await noted();
+    p.playing();
+    await noted();
+    assert.deepEqual(p.got, ['StreamMetadata StreamMetadata']);
+    p.run(75);
+    await noted();
+    assert.equal(p.got.at(-1), 'chat chat', 'then the order they came in');
 });
 
 test('the page left during the start: the next page never waits, and what was held goes at once', async () => {
@@ -288,7 +302,7 @@ test('the page left during the start: the next page never waits, and what was he
         p.other('cards');
         await noted();
         assert.equal(p.got.at(-1), 'cards cards');
-        p.run(moving ? 150 : 900);
+        p.run(moving ? 75 : 900);
         while (p.left().length) { assert.deepEqual(p.left(), [0]); p.run(0); }
         await noted();
         assert.equal(p.got.length, 4);

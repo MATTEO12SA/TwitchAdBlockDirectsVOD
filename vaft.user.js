@@ -4538,8 +4538,8 @@
             if (!buffer?.length || buffer.start(0) > 0.25) return;
             const available = buffer.end(0) - buffer.start(0);
             if (!(available >= 0.1)) return;
-            // MATTEO12SA 40.1.0: with the page quiet (videoFirst) the start comes so early that 0.9 s ran out before the next piece: a
-            // stop in 3 starts of 4 on 29 December 2026. With 1.3 s: 2 of 15, against 5 of 15 without videoFirst.
+            // MATTEO12SA 40.1.0: with the page quiet (videoFirst) the start comes so early that 0.9 s is short: the first picture
+            // stayed still before the video moved in 4 starts of 8 on 29 December 2026, against 1 of 8 with 1.3 s.
             const thin = !click.liveSources && available < (click.videoFirst ? 1.3 : 0.9);
             if (thin && recheck) return true; // No player lookup until we can actually start.
             const {player,state} = getPlayerAndState() || {};
@@ -6270,17 +6270,17 @@
         };
         // MATTEO12SA 40.1.0: after a click on a live channel, Twitch fills its page (title, panels, chat) while the video starts, and
         // the busy page is late to start the player. Its answers received after the video's token wait until the picture
-        // moves, then go to the page one by one. No picture after 900 ms (an offline channel): all of them at once. A page opened
+        // moves, then go to the page one by one, the title first. No picture after 900 ms (an offline channel): all of them at once. A page opened
         // meanwhile never waits. No request is delayed, changed or dropped.
         const answers = {hold:false, path:'', waiting:[], timer:0};
         const onHeldPage = () => location.pathname.toLowerCase() === answers.path;
         const giveAnswers = atOnce => {
             clearTimeout(answers.timer);
-            const next = answers.waiting.shift();
+            const next = answers.waiting.splice(Math.max(0, answers.waiting.findIndex(entry => entry.title)), 1)[0];
             answers.hold = !!next;
             if (!next) return;
-            next();
-            answers.timer = setTimeout(() => giveAnswers(atOnce), atOnce || !onHeldPage() || answers.waiting.length > 8 ? 0 : 150);
+            next.give();
+            answers.timer = setTimeout(() => giveAnswers(atOnce), atOnce || !onHeldPage() || answers.waiting.length > 8 ? 0 : 75);
         };
         const videoFirst = () => {
             const click = playerBufferState.openingClick;
@@ -6343,7 +6343,7 @@
                     if (body !== init.body) return usual();
                     if (playerBufferState.openingClick && !init.body.includes('PlaybackAccessToken')) {
                         return realFetch.apply(this, arguments).then(answer => answers.hold && onHeldPage() ?
-                            new Promise(resolve => { answers.waiting.push(() => resolve(answer)); }) : answer);
+                            new Promise(resolve => { answers.waiting.push({give:() => resolve(answer), title:init.body.includes('"StreamMetadata"')}); }) : answer);
                     }
                 } else if (request && init?.body == null && url.body && !url.bodyUsed && (init?.method || url.method).toUpperCase() === 'POST') {
                     let copy;

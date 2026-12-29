@@ -433,6 +433,7 @@ const MUTANTS = [
     ['depart-calme-image', 'les réponses attendent toujours 900 ms, même quand l\'image bouge', [["document.addEventListener('playing', moving, true);", '']], ['tests/opening.test.cjs']],
     ['depart-calme-partie', 'la page ouverte juste après attend aussi', [['answers.hold && onHeldPage() ?', 'answers.hold ?']], ['tests/opening.test.cjs']],
     ['depart-calme-hors-ligne', 'sans image, les réponses arrivent quand même une par une', [['setTimeout(() => giveAnswers(true), 900)', 'setTimeout(() => giveAnswers(), 900)']], ['tests/opening.test.cjs']],
+    ['depart-calme-titre', 'le titre du direct arrive après tout le reste', [['answers.waiting.findIndex(entry => entry.title)', '0']], ['tests/opening.test.cjs']],
     ['depart-calme-apercu', 'un petit aperçu qui bouge passe pour le direct', [['e.target?.clientWidth < 240 && playerBufferState', 'false && playerBufferState']], ['tests/opening.test.cjs']],
     ['depart-calme-survol', 'une page est retenue sans clic sur cette chaîne', [["Date.now() - click.at > 4000 ||\n                location.pathname.toLowerCase() !== click.path ||", 'Date.now() - click.at > 4000 ||']], ['tests/opening.test.cjs']],
     ['depart-calme-deux-fois', 'un rechargement du lecteur retient encore la page', [['|| click.videoFirst || Date.now()', '|| Date.now()']], ['tests/opening.test.cjs']],
