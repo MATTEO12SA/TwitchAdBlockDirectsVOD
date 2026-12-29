@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 40.0.27 — en préparation
+## 40.0.27 — 29 décembre 2026
 
 ### Rediffusion d’un direct encore en cours
 
@@ -26,6 +26,10 @@ Avec un compte, dans Edge, dix ouvertures sur dix arrivent au bon endroit, et vi
 En passant d’une rediffusion à une autre, la page de Twitch demande parfois l’heure de la vidéo précédente. Cela arrive aussi sans le script, et cette version ne le change pas.
 
 Les rediffusions terminées et les directs ne changent pas. Chaque déplacement peut ajouter une demande de liste à Twitch.
+
+### Vraies pubs en direct, avec un compte
+
+Le blocage des pubs en direct est celui de la 40.0.26, qui n’avait été essayé en plein direct qu’avec des pubs imitées. Le 29 décembre 2026, dans Edge avec un compte, huit vraies pubs ont été bloquées sur huit : cinq pré-rolls et trois mid-rolls. Deux coupures de 43 et 42 secondes, suivies en entier sur la même chaîne, ont gardé le 1440p sans arrêt de l’image.
 
 ## 40.0.26 — 26 décembre 2026
 
