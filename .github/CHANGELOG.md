@@ -22,6 +22,12 @@ Twitch a aussi un interrupteur pour une autre adresse vidéo, éteint lui aussi.
 
 Le script laisse ces deux interrupteurs éteints dans la page, sans rien enregistrer. Rien ne change tant que Twitch ne les allume pas. Pour laisser Twitch choisir, mettre `matteo12sa_usualPlayer` à `false`, puis recharger Twitch.
 
+### Fausse alerte dans le mini-lecteur
+
+Dans le mini-lecteur, le lecteur détaché et la vue modérateur, la console pouvait écrire « Une pub semble passer sans être bloquée » alors que la pub était bloquée. L’alerte compare maintenant la chaîne à celle que le lecteur joue, plus à l’adresse de la page.
+
+Six lignes qui ne servaient plus à rien sont retirées du moteur.
+
 ## 40.0.27 — 29 décembre 2026
 
 ### Rediffusion d’un direct encore en cours

@@ -210,6 +210,19 @@ test('missed-ad alarm: changes of channel and VOD drop old requests, late respon
     }
 });
 
+test('missed-ad alarm: an ad blocked in the popout, the moderator view or the small player is not an alarm', () => {
+    for (const [path, playing, alarms] of [['/popout/fixture_channel/player', 'fixture_channel', 0], ['/moderator/fixture_channel', 'fixture_channel', 0],
+        ['/directory', 'fixture_channel', 0], ['/', 'fixture_channel', 0], ['/fixture_channel/', 'fixture_channel', 0], ['/next', 'next', 1]]) {
+        const r = alarmRealm({ href:'https://www.twitch.tv' + path });
+        r.run(alarmSource);
+        r.window[Symbol.for('MATTEO12SA.vaft.playsChannel')] = channel => channel === playing;
+        r.page.banner = { style:{ display:'block' }, dataset:{ tasChannel:'fixture_channel' } };
+        r.page.adUi = [r.adLabel('Retrouvez fixture_channel après cette publicité', { attr:'video-ad-label' })];
+        r.wait(30);
+        assert.equal(r.lines.filter(line => line.text.startsWith('Une pub semble passer')).length, alarms, path);
+    }
+});
+
 test('missed-ad alarm: a fast round trip starts a new visit even between two ticks', () => {
     const r=alarmRealm();
     r.run(alarmSource);

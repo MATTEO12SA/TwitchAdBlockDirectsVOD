@@ -64,6 +64,7 @@
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
+    window[Symbol.for('MATTEO12SA.vaft.playsChannel')] = channel => playsChannel(getPlayerAndState()?.player || {}, channel);// asked by the missed-ad alarm
     if (typeof window.twitchAdSolutionsVersion !== 'undefined') {// MATTEO12SA 38.1.1: any vaft, see above
         vaftLog('[AD DEBUG] CONFLICT: vaft v' + ourTwitchAdSolutionsVersion + ' skipped — another script already active (v' + window.twitchAdSolutionsVersion + '). Remove duplicate scripts.');
         vaftLog('Un autre script VAFT est déjà actif : ce moteur reste en veille. Garde un seul script activé.', 'warn');
@@ -228,7 +229,6 @@
             BackupOpening: new Map(),
             BackupEncodingsM3U8Cache: [],
             ActiveBackupPlayerType: null,
-            LoggedBackupAdsByType: null,// lazy-init to Set on first "backup has ads" log
             BackupSessionStartedAt: Object.create(null),// MATTEO12SA: per player type, when its cached backup session was fetched
             BackupSessionAdSince: Object.create(null),// MATTEO12SA: per player type, since when its cached session carries ads
             AllBackupsAdLaden: false,// MATTEO12SA: this break's last round of backups found each one with an ad (tablePollBackup)
@@ -487,8 +487,6 @@
                             ClientVersion = e.data.value;
                         } else if (e.data.key == 'UpdateClientSession') {
                             ClientSession = e.data.value;
-                        } else if (e.data.key == 'UpdateClientId') {
-                            ClientID = e.data.value;
                         } else if (e.data.key == 'UpdateDeviceId') {
                             GQLDeviceID = e.data.value;
                         } else if (e.data.key == 'UpdateClientIntegrityHeader') {
@@ -606,7 +604,7 @@
                             if (e.data.status === 'ended') playerBufferState.silentBreak = null;
                         }
                     } else if (e.data.key == 'MissedAdAlarm') {
-                        if (location.pathname.toLowerCase().replace(/\/$/, '') !== '/' + e.data.channel) return;
+                        if (!playsChannel(getPlayerAndState()?.player || {}, e.data.channel)) return;
                         // MATTEO12SA: the worker's clue goes to the missed-ad alarm, which writes the whole report.
                         window.dispatchEvent(new CustomEvent('matteo12sa-missed-ad', { detail: String(e.data.clue) }));
                     } else if (e.data.key == 'PauseResumePlayer') {
@@ -3108,8 +3106,6 @@
                         idleMobile = {backup, master:streamInfo.BackupEncodingsM3U8Cache.mobile_feed};
                     }
                     if (usable && !simulatedAd && (lane.servedTo === null || last > lane.servedTo)) lane.finishOpening?.();
-                    if (!streamInfo.LoggedBackupAdsByType) streamInfo.LoggedBackupAdsByType = new Set();
-                    streamInfo.LoggedBackupAdsByType.add(backup.playerType);
                     if (!streamInfo.BackupSessionAdSince[backup.playerType]) streamInfo.BackupSessionAdSince[backup.playerType] = Date.now();
                     // MATTEO12SA 40.0.0: when its own ad ends, by its DATERANGE (see the end of a round below).
                     if (Number.isFinite(parsed?.adEndsAt)) (lane.backupAdEndsAt || (lane.backupAdEndsAt = new Map())).set(backup.playerType, parsed.adEndsAt);
@@ -3183,7 +3179,6 @@
         streamInfo.IsMidroll = textStr.includes('"MIDROLL"') || textStr.includes('"midroll"');
         streamInfo.AllBackupsAdLaden = false;
         streamInfo.ActiveBackupPlayerType = null;
-        streamInfo.LoggedBackupAdsByType = null;
         streamInfo.TableLoggedBlocked = false;
         streamInfo.TableLoggedBlank = false;
         streamInfo.OpeningVideoSent = false;
@@ -6908,7 +6903,8 @@
     function blockingHere() {
         const banner = document.querySelector('.tas-adblock-overlay');
         const channel = banner?.dataset?.tasChannel;
-        return !!banner && banner.style.display !== 'none' && (!channel || activePath === '/' + channel);
+        return !!banner && banner.style.display !== 'none' && (!channel || activePath === '/' + channel ||
+            !!window[Symbol.for('MATTEO12SA.vaft.playsChannel')]?.(channel));// the small player, the popout or the moderator view
     }
     try {
         new PerformanceObserver((list) => {
