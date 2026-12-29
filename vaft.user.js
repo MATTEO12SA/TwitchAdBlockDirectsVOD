@@ -123,6 +123,7 @@
         ];
         scope.ForceAccessTokenPlayerType = 'popout';
         scope.OpeningWithoutAd = true;// MATTEO12SA 40.0.23: page only, see askWithoutOpeningAd. Off with localStorage matteo12sa_openingWithoutAd = false.
+        scope.VideoFirst = true;// MATTEO12SA 40.1.0: page only, see videoFirst in hookFetch. Off with localStorage matteo12sa_videoFirst = false.
         scope.UsualPlayer = true;// MATTEO12SA 40.1.0: page only, see keepUsualPlayer. Off with localStorage matteo12sa_usualPlayer = false.
         scope.VideoOutsidePage = true;// MATTEO12SA 40.0.24: page only, see allowWorkerVideo. Off with localStorage matteo12sa_videoOutsidePage = false.
         scope.PreferLowQualityBackup = true;// autoplay (360p) as last-resort backup when all Source types are ad-laden. Default on; set twitchAdSolutions_preferLowQualityBackup=false to disable.
@@ -4537,7 +4538,9 @@
             if (!buffer?.length || buffer.start(0) > 0.25) return;
             const available = buffer.end(0) - buffer.start(0);
             if (!(available >= 0.1)) return;
-            const thin = !click.liveSources && available < 0.9;
+            // MATTEO12SA 40.1.0: with the page quiet (videoFirst) the start comes so early that 0.9 s ran out before the next piece: a
+            // stop in 5 starts of 9 on 29 December 2026, none of 5 with 1.3 s.
+            const thin = !click.liveSources && available < (click.videoFirst ? 1.3 : 0.9);
             if (thin && recheck) return true; // No player lookup until we can actually start.
             const {player,state} = getPlayerAndState() || {};
             const core = player?.core, sink = core?.mediaSinkManager?.sink;
@@ -6265,6 +6268,33 @@
             }, () => {});
             return usualAnswer;
         };
+        // MATTEO12SA 40.1.0: after a click on a live channel, Twitch fills its page (title, panels, chat) while the video starts, and
+        // the busy page is late to start the player. Its answers received after the video's token wait until the picture
+        // moves, 900 ms at most, then go to the page one by one. No request is delayed, changed or dropped.
+        const answers = {hold:false, waiting:[], timer:0};
+        const giveAnswers = () => {
+            clearTimeout(answers.timer);
+            const next = answers.waiting.shift();
+            answers.hold = !!next;
+            if (!next) return;
+            next();
+            answers.timer = setTimeout(giveAnswers, answers.waiting.length > 8 ? 0 : 150);
+        };
+        const videoFirst = () => {
+            const click = playerBufferState.openingClick;
+            if (!VideoFirst || !click || click.videoFirst || Date.now() - click.at > 4000 ||
+                location.pathname.toLowerCase() !== click.path || isPageHidden()) return;
+            click.videoFirst = true;
+            clearTimeout(answers.timer);
+            answers.hold = true;
+            answers.timer = setTimeout(giveAnswers, 900);
+            const moving = e => {
+                if (e.target?.clientWidth < 240 && playerBufferState.openingClick === click) return;
+                document.removeEventListener('playing', moving, true);
+                if (playerBufferState.openingClick === click && Date.now() - click.at < 6000) giveAnswers();
+            };
+            document.addEventListener('playing', moving, true);
+        };
         window.fetch = maskAsNative(function(url, init) {
             const request = typeof Request === 'function' && url instanceof Request;
             const href = typeof url === 'string' ? url : request ? url.url : url instanceof URL ? url.href : '';
@@ -6302,8 +6332,16 @@
                     const body = rewriteToken(init.body);
                     const usual = () => realFetch.call(this, url, { ...init, body });
                     const opening = withoutOpeningAd(init.body);
-                    if (opening) return askWithoutOpeningAd(this, url, init, opening, usual);
+                    if (opening) {
+                        const token = askWithoutOpeningAd(this, url, init, opening, usual);
+                        token.then(videoFirst, () => {});
+                        return token;
+                    }
                     if (body !== init.body) return usual();
+                    if (playerBufferState.openingClick && !init.body.includes('PlaybackAccessToken')) {
+                        return realFetch.apply(this, arguments).then(answer => answers.hold ?
+                            new Promise(resolve => { answers.waiting.push(() => resolve(answer)); }) : answer);
+                    }
                 } else if (request && init?.body == null && url.body && !url.bodyUsed && (init?.method || url.method).toUpperCase() === 'POST') {
                     let copy;
                     try { copy = url.clone(); } catch { return realFetch.apply(this, arguments); }
@@ -6457,6 +6495,10 @@
         if (localStorage.getItem('matteo12sa_openingWithoutAd') === 'false') {// MATTEO12SA 40.0.23
             OpeningWithoutAd = false;
             vaftLog('[AD DEBUG] Opening without an ad disabled via localStorage — the page token is asked as ' + ForceAccessTokenPlayerType);
+        }
+        if (localStorage.getItem('matteo12sa_videoFirst') === 'false') {// MATTEO12SA 40.1.0
+            VideoFirst = false;
+            vaftLog('[AD DEBUG] Video first disabled via localStorage — Twitch fills its page while the video starts, as in 40.0.27');
         }
         if (localStorage.getItem('matteo12sa_usualPlayer') === 'false') {// MATTEO12SA 40.1.0
             UsualPlayer = false;

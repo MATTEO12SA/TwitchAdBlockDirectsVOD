@@ -2,6 +2,20 @@
 
 ## 40.1.0 — en préparation
 
+### Démarrage plus rapide
+
+Quand on clique sur une chaîne, Twitch remplit sa page (titre, panneaux, chat) pendant que la vidéo démarre. La page est alors occupée et lance la vidéo en retard. Le script fait maintenant patienter ces informations jusqu’à la première image, au plus 0,9 seconde, puis les rend une par une. Aucune demande n’est retardée, changée ou supprimée.
+
+Mesuré le 29 décembre 2026 dans un Edge à part, sans compte, sur quinze paires de visites alternées :
+
+| | Avant | 40.1.0 |
+| --- | --- | --- |
+| Première image, au milieu des mesures | 1,07 seconde | 0,87 seconde |
+| Départ le plus lent | 1,91 secondes | 1,22 seconde |
+| Visites avec un petit arrêt juste après | 5 sur 15 | 2 sur 15 |
+
+Le départ a été plus rapide dans 14 paires sur 15. Le gain change selon la chaîne et l’ordinateur, et n’a pas encore été mesuré avec un compte. Pour revenir à l’ancien comportement, mettre `matteo12sa_videoFirst` à `false`, puis recharger Twitch.
+
 ### Pubs incrustées dans une rediffusion complète
 
 Twitch prépare des pubs incrustées dans la vidéo des rediffusions, une toutes les huit minutes d’après le nom de son réglage. Le 29 décembre 2026, son fichier public ne les donnait encore à personne.

@@ -19,7 +19,7 @@ const json = (value, status = 200) => new Response(JSON.stringify(value), { stat
 
 function page({ answer = () => json(token()), origin = 'https://www.twitch.tv', nested = false, options = {} } = {}) {
     const sent = [], lines = [], worker = [], timers = [];
-    const scope = vm.createContext({ Response, Request, Headers, URL, location: { href: origin + '/test', origin }, _isNested: nested,
+    const scope = vm.createContext({ Response, Request, Headers, URL, location: { href: origin + '/test', origin }, _isNested: nested, playerBufferState: {},
         GQLDeviceID: null, ClientVersion: null, ClientSession: null, ClientIntegrityHeader: null, AuthorizationHeader: undefined,
         setTimeout: (run, ms) => { timers.push({ run, ms }); return timers.length; },
         clearTimeout: id => { if (id) timers[id - 1] = null; } });
@@ -202,4 +202,83 @@ test('switched off, with another chosen player type, embedded or on another host
         await p.ask(live());
         assert.deepEqual(p.asked(), [expected + '+device'], name);
     }
+});
+
+// 40.1.0: Twitch fills its page while the video starts. Its answers wait for the picture, so that the page can start the player.
+function clicked({ age = 0, path = '/test', hidden = false, options = {}, answer } = {}) {
+    const listeners = new Set(), state = { openingClick: { path, at: Date.now() - age } };
+    const p = page({ answer, options: { playerBufferState: state, isPageHidden: () => hidden, ...options,
+        document: { addEventListener: (type, run, capture) => { if (type === 'playing' && capture) listeners.add(run); }, removeEventListener: (type, run) => listeners.delete(run) } } });
+    p.scope.location.pathname = '/Test';
+    const got = [], other = name => p.ask({ operationName: name, variables: {} }).then(async response => { got.push(name + ' ' + (await response.json()).data.name); }, error => got.push(name + ' ' + error.message));
+    return { ...p, state, got, other, listeners, playing: (clientWidth = 900) => { for (const run of [...listeners]) run({ target: { clientWidth } }); },
+        // The timers left, by delay. run: the first one of that delay.
+        left: () => p.timers.filter(Boolean).map(timer => timer.ms), run: ms => { const i = p.timers.findIndex(timer => timer?.ms === ms); const { run } = p.timers[i]; p.timers[i] = null; run(); } };
+}
+const named = row => row.types[0] ? json(token()) : json({ data: { name: JSON.parse(row.body).operationName } });
+
+test('after a click on a live channel, the other answers wait for the picture, then go to the page one by one', async () => {
+    const p = clicked({ answer: named });
+    p.other('before');
+    await p.ask(live());
+    await noted();
+    assert.deepEqual(p.got, ['before before'], 'an answer received before the token is not held');
+    for (const name of ['title', 'chat', 'panels']) p.other(name);
+    await noted();
+    assert.deepEqual(p.got, ['before before']);
+    assert.equal(p.sent.length, 5, 'every request leaves at once');
+    p.playing(120);
+    await noted();
+    assert.equal(p.got.length, 1, 'a small preview is not the live');
+    p.playing();
+    p.playing();
+    await noted();
+    assert.deepEqual(p.got.slice(1), ['title title']);
+    assert.deepEqual(p.left(), [150]);
+    p.other('late');
+    p.run(150);
+    await noted();
+    assert.deepEqual(p.got.slice(1), ['title title', 'chat chat']);
+    for (const name of ['panels panels', 'late late']) { p.run(150); await noted(); assert.equal(p.got.at(-1), name); }
+    p.run(150);
+    assert.deepEqual(p.left(), []);
+    // The same click never holds twice: a new token in the visit (a reload, another quality) leaves the page alone.
+    await p.ask(live());
+    p.other('after');
+    await noted();
+    assert.equal(p.got.at(-1), 'after after');
+    assert.equal(p.listeners.size, 0);
+});
+
+test('no picture: the answers wait 900 ms at most, many of them all go at once, and a failed one is told right away', async () => {
+    const p = clicked({ answer: row => { if (row.body.includes('broken')) throw Error('fixture'); return named(row); } });
+    await p.ask(live());
+    await noted();
+    const names = Array.from({ length: 14 }, (_, i) => 'n' + i);
+    for (const name of [...names, 'broken']) p.other(name);
+    await noted();
+    assert.deepEqual(p.got, ['broken fixture']);
+    assert.deepEqual(p.left(), [900]);
+    p.run(900);
+    while (p.left().length) p.run(p.left()[0]);
+    await noted();
+    assert.deepEqual(p.got.slice(1), names.map(name => name + ' ' + name));
+});
+
+test('answers are held only for a recent click on that live channel, in a visible tab', async () => {
+    const vod = { operationName: 'PlaybackAccessToken', variables: { isLive: false, login: '', isVod: true, vodID: '42', playerType: 'site', platform: 'web' } };
+    for (const [name, setup, asked, held] of [['the click', {}, live(), true], ['an old click', { age: 5000 }, live(), false], ['a token fetched ahead', { path: '/other' }, live(), false],
+        ['a hidden tab', { hidden: true }, live(), false], ['a recording', {}, vod, false], ['the setting switched off', { options: { VideoFirst: false } }, live(), false]]) {
+        const p = clicked({ answer: named, ...setup });
+        await p.ask(asked);
+        await noted();
+        p.other('title');
+        await noted();
+        assert.deepEqual(p.got, held ? [] : ['title title'], name);
+    }
+    const none = clicked({ answer: named });
+    none.state.openingClick = null;
+    await none.ask(live());
+    await none.other('title');
+    assert.deepEqual(none.got, ['title title']);
 });
