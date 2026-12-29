@@ -4,15 +4,26 @@
 
 ### Rediffusion d’un direct encore en cours
 
-Quand on ouvrait la rediffusion d’un direct pas encore terminé, l’image pouvait rester arrêtée une dizaine de secondes. Un clic dans la barre de temps faisait souvent la même chose.
+Quand on ouvrait la rediffusion d’un direct pas encore terminé, l’image pouvait rester arrêtée une dizaine de secondes. Un clic dans la barre de temps faisait souvent la même chose. Parfois, la vidéo repartait toute seule à la fin et y restait figée.
 
-Le lecteur de Twitch lit cette vidéo comme un direct. Après chaque déplacement, il attend la prochaine mise à jour de sa liste, toutes les 10 à 12 secondes, avant de continuer. Le script avance cette mise à jour dès que le lecteur a fini de télécharger. La liste n’est pas modifiée, donc la durée continue de s’allonger pendant le direct.
+Le lecteur de Twitch lit cette vidéo comme un direct, ce qui pose deux problèmes :
 
-Comparé à la 40.0.26 le 29 décembre 2026, avec le vrai lecteur, sans compte, sur six rediffusions ouvertes au même moment. Une seule visite par vidéo et par version :
+- **Il s’ouvre à la fin**, puis la page lui demande le début ou l’endroit où l’on s’était arrêté. Il pouvait revenir à la fin juste après. Le script lui donne maintenant le début comme point de départ. L’heure demandée par la page ou par un lien reste prioritaire.
+- **Après chaque déplacement, il attend la prochaine mise à jour de sa liste**, toutes les 10 à 12 secondes, avant de continuer. Le script avance cette mise à jour dès que le lecteur a fini de télécharger.
 
-- **À l’ouverture**, trois vidéos n’avaient pas démarré après 8 secondes avec la 40.0.26. Avec cette version, les six démarrent en 5 à 6 secondes, sans arrêt ensuite.
-- **Après un clic au milieu de la vidéo**, la lecture reprend en 0,5 à 1,2 seconde, contre 4,7 à 6,9 secondes. Avec la 40.0.26, deux vidéos n’avaient pas repris à la fin de l’essai.
-- **Avec un lien vers une heure précise**, aucun arrêt sur deux vidéos, contre 1,3 et 4,1 secondes.
+Le reste de la liste n’est pas modifié, donc la durée continue de s’allonger pendant le direct.
+
+Comparé à la 40.0.26 le 29 décembre 2026, avec le vrai lecteur, sans compte, sur les mêmes vidéos au même moment. Une seule visite par vidéo et par version :
+
+| | 40.0.26 | 40.0.27 |
+| --- | --- | --- |
+| Ouvertures sans image après 8 secondes | 4 sur 6 | 0 sur 6, image en 3,1 à 4,8 secondes |
+| Clics au milieu de la vidéo pas repartis à la fin de l’essai | 2 sur 6 | 0 sur 6, reprise en 0,5 seconde au plus |
+| Liens vers une heure précise, sans image après 11 secondes | 2 sur 3 | 0 sur 3, image en 4 à 7,2 secondes |
+
+Avec un compte, dans Edge, quatre ouvertures sur quatre arrivent au bon endroit. Sans cette correction, une sur quatre repartait à la fin et restait figée.
+
+En passant d’une rediffusion à une autre, la page de Twitch demande parfois l’heure de la vidéo précédente. Cela arrive aussi sans le script, et cette version ne le change pas.
 
 Les rediffusions terminées et les directs ne changent pas. Chaque déplacement peut ajouter une demande de liste à Twitch.
 

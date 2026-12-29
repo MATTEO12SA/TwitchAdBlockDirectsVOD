@@ -47,7 +47,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 | Pub en plein direct | Le lecteur utilise un flux de secours, en mode Auto comme avec une qualité choisie. Le bandeau « Pub bloquée » peut apparaître pendant la lecture. |
 | Toutes les sources sont en pub | Le différé public de la même émission peut prendre le relais. En plein direct, le lecteur recule d’abord d’une dizaine de secondes. Le retour au direct saute quelques secondes. **Si la chaîne n’a pas de différé public, l’attente peut durer toute la pub.** |
 | Rediffusion (VOD) | Si Twitch ne fournit que des pubs, le script demande la suite de la même vidéo. En dernier recours, il rend la main à Twitch pour préserver la lecture. Une pub peut alors passer. |
-| Rediffusion d’un direct en cours | L’ouverture et les clics dans la barre de temps n’attendent plus la prochaine mise à jour de la liste, jusqu’à 12 secondes. |
+| Rediffusion d’un direct en cours | La vidéo ne repart plus toute seule à la fin. L’ouverture et les clics dans la barre de temps n’attendent plus la prochaine mise à jour de la liste, jusqu’à 12 secondes. |
 | Pub à la pause ou vidéo réduite | Le script demande à Twitch de désactiver les pubs fixes et tente de conserver la vidéo en plein format. |
 
 <details>

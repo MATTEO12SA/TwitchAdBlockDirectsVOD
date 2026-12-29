@@ -312,10 +312,11 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //      channel page. The page refused both requests whenever its address was not the channel's. An opening keeps that rule.
 //  65. 40.0.26: a reload by the script puts the sound back only in a player that had it.
 //  66. 40.0.27: the recording of a live still running: after a seek, the engine's own refresh of the list is brought forward.
+//      The list gives its start as the opening point: the engine opened it at its end, and could go back there by itself.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        'd946bd751105360002ce3910813f816c62ceb5340c890e13405a4f9bf60b56c8');
+        '1642264f08f11cdf6627c44f86eb139f2c2f354c46ab4ceb78f1a07f75de5985');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes

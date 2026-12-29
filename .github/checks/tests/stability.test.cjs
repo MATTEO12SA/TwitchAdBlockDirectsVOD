@@ -4413,7 +4413,11 @@ test('recording of a live still running: a seek brings the refresh of its list f
         scope.fetch=async input=>new Response(input===USHER_VOD?'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n'+media+'\n':text);
         scope.hookWorkerFetch();
         await (await scope.fetch(USHER_VOD)).text();
-        const read=async()=>assert.equal(await (await scope.fetch(media)).text(),text,'the list stays Twitch\'s own');
+        // The opening point is the one thing added, and only while the live runs: the engine opened at the end without it.
+        const running=on&&text.includes('TYPE:EVENT')&&!text.includes('ENDLIST')&&!text.includes('EXT-X-START');
+        const given=running?text.replace(/^#EXTM3U\r?\n/,'$&#EXT-X-START:TIME-OFFSET=0\n'):text;
+        assert.equal(given!==text,running);
+        const read=async()=>assert.equal(await (await scope.fetch(media)).text(),given,'the rest of the list stays Twitch\'s own');
         await read();
         const said=(funcName,args=[0.01])=>heard.forEach(run=>run({data:{id:1,funcName,args}}));
         const set=(delay,name)=>scope.setTimeout(()=>ran.push(name),delay);
@@ -4481,6 +4485,8 @@ test('recording of a live still running: a seek brings the refresh of its list f
         v.set(10004,'refresh');v.scope.advance(9700);v.said('seekTo');
         assert.equal(v.check(),'','about to run anyway');
     }
+    await open(list(plain).replace('#EXTM3U\n','#EXTM3U\n#EXT-X-START:TIME-OFFSET=-20\n'));// an opening point set by Twitch is kept
+    await open(list(plain).replaceAll('\n','\r\n'));
     for(const text of [list(plain,{end:'#EXT-X-ENDLIST\n'}),list(plain,{type:'VOD',end:'#EXT-X-ENDLIST\n'})])
         assert.ok((await open(text)).untouched(),'a finished recording keeps its timers');
     assert.ok((await open(list(plain),false)).untouched(),'filter switched off by the viewer');

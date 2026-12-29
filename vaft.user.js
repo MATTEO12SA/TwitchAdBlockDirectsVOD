@@ -1299,7 +1299,7 @@
     // MATTEO12SA 40.0.27: the recording of a live still running. After a seek, Twitch's engine reads one segment at most,
     // then waits for its next refresh of the list, one segment length after the last: up to 12 s of still picture, at the
     // opening too, since the engine opens such a recording at its end and Twitch's page then moves it to the start.
-    // The refresh is only brought forward: the list itself stays Twitch's, so the length keeps growing.
+    // The refresh is only brought forward, and the list keeps its type and its segments, so the length keeps growing.
     // Both timers of the engine are known by their delay (read on 12 recordings on 29 December 2026): the refresh, just
     // under the average length of the segments, set right after the list was read; and the time limit of a download,
     // 10000 exactly, cleared when it is over. A refresh during a download confuses the engine (12 s of still picture),
@@ -1365,7 +1365,13 @@
         }
         if (VodPlaylists.has(path) || path.includes('/v1/vod/')) {
             if (!StripVodAds) return textStr;
-            if (textStr.includes('#EXT-X-PLAYLIST-TYPE:EVENT') && !textStr.includes('#EXT-X-ENDLIST')) watchRecordingRefresh(textStr, now);
+            if (textStr.includes('#EXT-X-PLAYLIST-TYPE:EVENT') && !textStr.includes('#EXT-X-ENDLIST')) {
+                watchRecordingRefresh(textStr, now);
+                // The engine opens such a list at its end, like a live, and can go back there just after the page has
+                // asked for the start or for where the viewer had stopped: the picture then stays still. The start is
+                // its own opening point instead; the place the page asks for still wins.
+                if (!textStr.includes('#EXT-X-START')) textStr = textStr.replace(/^#EXTM3U\r?\n/, '$&#EXT-X-START:TIME-OFFSET=0\n');
+            }
             // A rolling VOD can retain ad segments after the DATERANGE has fallen out.
             const served = hasAdTags(textStr) || /^#EXTINF:[^,\n]*,\s*(?:Amazon|DCM)(?:\||\r?$)/im.test(textStr) ?
                 stripVodAds(textStr) : null;
