@@ -1,5 +1,13 @@
 # Journal des versions
 
+## 40.1.0 — en préparation
+
+### Pubs incrustées dans une rediffusion complète
+
+Twitch prépare des pubs incrustées dans la vidéo des rediffusions, une toutes les huit minutes d’après le nom de son réglage. Le 29 décembre 2026, son fichier public ne les donnait encore à personne.
+
+Le script savait les retirer quand Twitch envoie la rediffusion petit à petit, comme un direct. Si la liste contient toute la vidéo d’un coup, il ne gardait que la partie après la dernière pub. Dans un essai d’une heure avec huit pubs, il restait 24 morceaux de vidéo sur 360. Maintenant, toutes les pubs sont retirées et toute la vidéo est gardée.
+
 ## 40.0.27 — 29 décembre 2026
 
 ### Rediffusion d’un direct encore en cours

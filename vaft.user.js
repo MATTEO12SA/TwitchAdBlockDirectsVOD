@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.27
+// @version      40.1.0
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.27';
+    const MATTEO12SA_VERSION = '40.1.0';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -1226,7 +1226,7 @@
                 mediaSequence = parseInt(line.slice(22), 10) || 0;
             } else if (line.startsWith('#EXT-X-DISCONTINUITY-SEQUENCE:')) {
                 discontinuitySequence = parseInt(line.slice(30), 10) || 0;
-            } else if (inHeader && /^#(?:EXTM3U|EXT-X-(?:VERSION|TARGETDURATION|PLAYLIST-TYPE|INDEPENDENT-SEGMENTS|START|IVS-|TWITCH-(?!PREFETCH)))/.test(line)) {
+            } else if (inHeader && /^#(?:EXTM3U|ID3-EQUIV-TDTG|EXT-X-(?:VERSION|TARGETDURATION|PLAYLIST-TYPE|INDEPENDENT-SEGMENTS|START|IVS-|TWITCH-(?!PREFETCH)))/.test(line)) {
                 header.push(line);
             } else if (line[0] === '#') {
                 inHeader = false;
@@ -1242,6 +1242,33 @@
             }
         }
         if (!entries.some(entry => entry.ad)) return null;
+        const adLine = tag => tag.startsWith('#EXT-X-DATERANGE:') && /twitch-stitched-ad|twitch-ad-quartile/.test(tag);
+        const stitched = entries.flatMap(entry => entry.tags).find(adLine);
+        const about = {
+            adUrls: entries.filter(entry => entry.ad).map(entry => entry.uri),
+            id: stitched?.match(/ID="([^"]*)"/)?.[1] || '',
+            roll: stitched?.match(/X-TV-TWITCH-AD-ROLL-TYPE="([^"]*)"/)?.[1] || ''
+        };
+        // MATTEO12SA 40.1.0: a list with a PLAYLIST-TYPE holds the whole recording and never slides. Every ad in it is taken
+        // out and all the content stays: a single run would lose everything before the last ad. Twitch has prepared ads
+        // every eight minutes in recordings (its public test file, 29 December 2026), and nobody was given them yet.
+        if (header.some(line => line.startsWith('#EXT-X-PLAYLIST-TYPE:'))) {
+            const lines = [];
+            let map = null, breaks = 0;
+            entries.forEach((entry, i) => {
+                if (entry.ad) {
+                    if (!entries[i - 1]?.ad) breaks++;
+                    map = entry.tags.findLast(tag => tag.startsWith('#EXT-X-MAP:')) || map;
+                    return;
+                }
+                const kept = entry.tags.filter(tag => !adLine(tag) && (lines.length || tag !== '#EXT-X-DISCONTINUITY'));
+                if (map && !kept.some(tag => tag.startsWith('#EXT-X-MAP:'))) kept.unshift(map);
+                map = null;
+                lines.push(...kept, entry.uri);
+            });
+            header.splice(1, 0, '#EXT-X-MEDIA-SEQUENCE:' + mediaSequence, ...(discontinuitySequence ? ['#EXT-X-DISCONTINUITY-SEQUENCE:' + discontinuitySequence] : []));
+            return { ...about, breaks, text: header.concat(lines, tags.filter(tag => !adLine(tag))).join('\n') + '\n' };
+        }
         // The run served: [from, to).
         let last = entries.length - 1;
         while (!entries[last].ad) last--;
@@ -1252,8 +1279,6 @@
             from = to;
             while (from > 0 && !entries[from - 1].ad) from--;
         }
-        const adLine = tag => tag.startsWith('#EXT-X-DATERANGE:') && /twitch-stitched-ad|twitch-ad-quartile/.test(tag);
-        const stitched = entries.flatMap(entry => entry.tags).find(adLine);
         let cuts = discontinuitySequence;
         let dropped = 0;
         let map = null;
@@ -1289,12 +1314,7 @@
                 '#EXT-X-TWITCH-ELAPSED-SECS:' + (parseFloat(line.slice(27)) + dropped).toFixed(3) : line);
         const at = head.findIndex(line => line.startsWith('#EXT-X-TARGETDURATION:')) + 1 || Math.min(1, head.length);
         head.splice(at, 0, '#EXT-X-MEDIA-SEQUENCE:' + (mediaSequence + from), ...(cuts > 0 ? ['#EXT-X-DISCONTINUITY-SEQUENCE:' + cuts] : []));
-        return {
-            text: head.concat(lines).join('\n') + '\n',
-            adUrls: entries.filter(entry => entry.ad).map(entry => entry.uri),
-            id: stitched?.match(/ID="([^"]*)"/)?.[1] || '',
-            roll: stitched?.match(/X-TV-TWITCH-AD-ROLL-TYPE="([^"]*)"/)?.[1] || ''
-        };
+        return { ...about, text: head.concat(lines).join('\n') + '\n' };
     }
     // MATTEO12SA 40.0.27: the recording of a live still running. After a seek, Twitch's engine reads one segment at most,
     // then waits for its next refresh of the list, one segment length after the last: up to 12 s of still picture, at the
@@ -1365,8 +1385,8 @@
         }
         if (VodPlaylists.has(path) || path.includes('/v1/vod/')) {
             if (!StripVodAds) return textStr;
-            if (textStr.includes('#EXT-X-PLAYLIST-TYPE:EVENT') && !textStr.includes('#EXT-X-ENDLIST')) {
-                watchRecordingRefresh(textStr, now);
+            const running = textStr.includes('#EXT-X-PLAYLIST-TYPE:EVENT') && !textStr.includes('#EXT-X-ENDLIST');
+            if (running) {
                 // The engine opens such a list at its end, like a live, and can go back there just after the page has
                 // asked for the start or for where the viewer had stopped: the picture then stays still. The start is
                 // its own opening point instead; the place the page asks for still wins.
@@ -1375,6 +1395,8 @@
             // A rolling VOD can retain ad segments after the DATERANGE has fallen out.
             const served = hasAdTags(textStr) || /^#EXTINF:[^,\n]*,\s*(?:Amazon|DCM)(?:\||\r?$)/im.test(textStr) ?
                 stripVodAds(textStr) : null;
+            // The engine's refresh follows the average length of the segments it is given, without the ads.
+            if (running) watchRecordingRefresh(served?.text.includes('#EXTINF:') ? served.text : textStr, now);
             if (!served) return textStr;
             AdSegmentCache.forEach((at, key, map) => { if (at < now - 120000) map.delete(key); });
             // After a refused, stalled or unusable continuation, preserve native
@@ -1384,13 +1406,14 @@
                 if (native) AdSegmentCache.delete(adUrl);
                 else AdSegmentCache.set(adUrl, now);
             }
-            const key = served.id || served.adUrls[0];
+            const key = (served.id || served.adUrls[0]) + (served.breaks > 1 ? ' ' + served.breaks : '');
             const logKey = native ? 'native:' + key : key;
             if (!VodAdsLogged.has(logKey)) {
                 if (VodAdsLogged.size > 50) VodAdsLogged.clear();
                 VodAdsLogged.add(logKey);
                 const roll = { PREROLL: 'pré-roll', MIDROLL: 'mid-roll', POSTROLL: 'post-roll' }[served.roll];
                 if (native) vaftLog('VOD sans contenu après filtrage · lecture Twitch conservée pour éviter l’erreur 1000, une pub peut passer', 'warn');
+                else if (served.breaks > 1) vaftLog('Pubs de VOD retirées : ' + served.breaks + ' coupures dans cette rediffusion', 'ok');
                 else vaftLog('Pub de VOD retirée' + (roll ? ' (' + roll + ')' : ''), 'ok');
             }
             return native ? textStr : served.text;

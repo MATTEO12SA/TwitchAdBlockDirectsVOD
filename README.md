@@ -4,7 +4,7 @@
 
 Ce script pour [Violentmonkey](https://violentmonkey.github.io/get-it/) filtre les publicités sur Twitch. En direct, il cherche un autre flux de la même chaîne pendant la coupure. En rediffusion, il bloque les demandes publicitaires reconnues et retire les segments de pub identifiés dans la vidéo.
 
-**Version 40.0.27** · [Licence MIT](LICENSE) · [![Tests du script sur main](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml)
+**Version 40.1.0** · [Licence MIT](LICENSE) · [![Tests du script sur main](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml)
 
 ## Installation
 
@@ -204,7 +204,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.27 chargé` | La version 40.0.27 est active. |
+| `Twitch Ad Block 40.1.0 chargé` | La version 40.1.0 est active. |
 | `Aucun pré-roll détecté sur …` | La première liste vidéo envoyée par Twitch ne contient que du direct. |
 | `Lancement sans pré-roll impossible sur …` | Twitch a refusé, mal répondu ou trop tardé. Le script a envoyé la demande habituelle. Un pré-roll peut arriver. Il cherche alors un flux de secours. |
 | `Erreur du lecteur : retour au mode vidéo habituel demandé pour 24 h` | Le script coupe le départ rapide sur Edge pendant une journée. Si le lecteur refuse la vidéo, la page se recharge une fois. |
@@ -234,6 +234,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 | `Pubs fixes refusées à la source (dont la pub à la pause)` | Les pubs fixes sont refusées. |
 | `Pub VOD bloquée (pré-roll)` ou `(mid-roll)` | Une demande de pub d’une rediffusion est bloquée. |
 | `Pub de VOD retirée (pré-roll)`, `(mid-roll)` ou `(post-roll)` | Une pub incrustée dans une rediffusion est retirée de la vidéo. |
+| `Pubs de VOD retirées : 8 coupures dans cette rediffusion` | Twitch a donné toute la vidéo d’un coup, avec plusieurs pubs dedans. Elles sont toutes retirées. |
 | `Simulation de pub demandée…` | Tu as lancé `simulateAds(1)` pour imiter une pub. `simulateAds(0)` l’arrête. |
 
 Les messages suivants peuvent aussi apparaître dans la console. À eux seuls, ils ne permettent pas de conclure que le script a un problème.

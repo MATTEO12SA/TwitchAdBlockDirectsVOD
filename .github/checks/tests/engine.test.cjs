@@ -311,12 +311,13 @@ const grab = name => legacySource.match(new RegExp('\\n    (?:async )?function '
 //  64. 40.0.26: a mid-roll in the small player, the popout (player.twitch.tv) or the moderator view gets Twitch's recording as on the
 //      channel page. The page refused both requests whenever its address was not the channel's. An opening keeps that rule.
 //  65. 40.0.26: a reload by the script puts the sound back only in a player that had it.
+//  67. 40.1.0: a list that holds the whole recording keeps all its content: only its ads are taken out, wherever they are.
 //  66. 40.0.27: the recording of a live still running: after a seek, the engine's own refresh of the list is brought forward.
 //      The list gives its start as the opening point: the engine opened it at its end, and could go back there by itself.
 test('live engine is upstream vaft 68.5.7 with only the documented changes', { skip: isMutant && 'copie cassée exprès' }, () => {
     const body = legacySource.slice(legacySource.indexOf('// ==/UserScript==') + '// ==/UserScript=='.length).trim();
     assert.equal(crypto.createHash('sha256').update(body).digest('hex'),
-        '1642264f08f11cdf6627c44f86eb139f2c2f354c46ab4ceb78f1a07f75de5985');
+        'cb36c8f5fdb15e275fb3f126f9097dfaa552935a7e163b4465fccb027ebf5f17');
     // No direct console call is left in the engine: every line goes through vaftLog and carries the MATTEO12SA tag.
     assert.doesNotMatch(body, /console\.(log|error|warn|info|debug)\(/);
     // Test overhaul (Dec 2026): no other line of this test reads the code's text. The fingerprint above already changes
@@ -1009,4 +1010,47 @@ test('a VOD served like a live stream: its stitched ads are removed with true nu
     // Switched off (localStorage matteo12sa_stripVodAds = false): served as before.
     vm.runInContext('StripVodAds = false', context);
     assert.match(untracked(VOD_WEAVER + 'fixture-vod.m3u8', preroll), /Amazon/);
+});
+
+// 40.1.0: a list with a PLAYLIST-TYPE holds the whole recording. 40.0.27 kept one run of it: the content after the last ad.
+test('a whole recording with stitched ads: every ad is taken out, wherever it is, and all the content stays', () => {
+    const context = vm.createContext({ postMessage: message => assert.fail(message.kind), vaftLog: (text, level) => { if (level) logs.push(text); } });
+    const logs = [], waits = [];
+    vm.runInContext(['declareOptions', 'hasAdTags', 'planUntrackedAdReload', 'stripVodAds', 'untrackedPlaylist'].map(grab).join('\n') + '\ndeclareOptions(globalThis);', context);
+    context.watchRecordingRefresh = text => waits.push(text);
+    const file = name => 'https://vod-cdn.example/abc/chunked/' + name;
+    // 20 pieces of 10 s. at: the pieces with an ad of 3 before them. The header is the one of Twitch's index-dvr.m3u8.
+    const whole = (at, { type = 'VOD', end = true, maps = false, pieces = 20 } = {}) => ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:10', '#ID3-EQUIV-TDTG:2026-12-29T01:00:00',
+        '#EXT-X-PLAYLIST-TYPE:' + type, '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-TWITCH-ELAPSED-SECS:0.000',
+        ...Array.from({ length: pieces }, (_, i) => [...(at.includes(i) ? ['#EXT-X-DATERANGE:ID="stitched-ad-' + i + '",CLASS="twitch-stitched-ad",START-DATE="x",X-TV-TWITCH-AD-ROLL-TYPE="' + (i ? 'MIDROLL' : 'PREROLL') + '"',
+            '#EXT-X-DISCONTINUITY', ...(maps ? ['#EXT-X-MAP:URI="ad.mp4"'] : []), ...[0, 1, 2].flatMap(n => ['#EXTINF:2.000,Amazon|1', file('ad-' + i + '-' + n + '.ts')]),
+            '#EXT-X-DISCONTINUITY', ...(maps ? ['#EXT-X-MAP:URI="video.mp4"'] : [])] : maps && !i ? ['#EXT-X-MAP:URI="video.mp4"'] : []), '#EXTINF:10.000,', file(i + '.ts')]).flat(),
+        ...(end ? ['#EXT-X-ENDLIST'] : [])].join('\n') + '\n';
+    const url = file('index-dvr.m3u8');
+    vm.runInContext('untrackedPlaylist', context)('https://usher.ttvnw.net/vod/v2/42.m3u8?token=x', '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n' + url + '\n', 1);
+    const given = text => vm.runInContext('untrackedPlaylist', context)(url, text, 10000000);
+    const content = text => text.split('\n').filter(line => line && line[0] !== '#');
+    const all = Array.from({ length: 20 }, (_, i) => file(i + '.ts'));
+    for (const at of [[0], [7], [0, 5, 10, 15], [19]]) for (const shape of [{}, { type: 'EVENT' }, { type: 'EVENT', end: false }, { maps: true }]) {
+        const text = given(whole(at, shape)), name = JSON.stringify([at, shape]);
+        assert.deepEqual(content(text), all, name);
+        assert.doesNotMatch(text, /Amazon|twitch-stitched-ad|"ad\.mp4"/, name);
+        assert.match(text, /^#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n/, name);
+        for (const line of ['#EXT-X-TARGETDURATION:10', '#ID3-EQUIV-TDTG:2026-12-29T01:00:00', '#EXT-X-PLAYLIST-TYPE:' + (shape.type || 'VOD')]) assert.equal(text.split('\n').filter(l => l === line).length, 1, name + line);
+        assert.equal(text.includes('#EXT-X-ENDLIST'), shape.end !== false, name);
+        // A cut stays where an ad was, but not before the first piece. The video keeps its own EXT-X-MAP.
+        assert.equal(text.split('#EXT-X-DISCONTINUITY').length - 1, at.filter(Boolean).length, name);
+        if (shape.maps) assert.ok(text.indexOf('"video.mp4"') > 0 && text.indexOf('"video.mp4"') < text.indexOf('/0.ts'), name);
+        assert.equal(text.includes('#EXT-X-START:TIME-OFFSET=0'), shape.end === false, name);
+        // The refresh of a running recording is recognised by the average length of the pieces the engine was given.
+        if (shape.end === false) assert.deepEqual(content(waits.pop()), all, name);
+        assert.deepEqual(waits, []);
+    }
+    // The recording grows: the pieces already given keep their place.
+    const before = content(given(whole([0, 5], { type: 'EVENT', end: false, pieces: 12 }))), after = content(given(whole([0, 5, 15], { type: 'EVENT', end: false })));
+    assert.deepEqual(after.slice(0, 12), before);
+    assert.deepEqual([...new Set(logs)], ['Pub de VOD retirée (pré-roll)', 'Pub de VOD retirée (mid-roll)', 'Pubs de VOD retirées : 4 coupures dans cette rediffusion',
+        'Pubs de VOD retirées : 2 coupures dans cette rediffusion', 'Pubs de VOD retirées : 3 coupures dans cette rediffusion']);
+    // Without an ad, the list of a finished recording is left as it is.
+    assert.equal(given(whole([])), whole([]));
 });
