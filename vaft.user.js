@@ -4538,9 +4538,7 @@
             if (!buffer?.length || buffer.start(0) > 0.25) return;
             const available = buffer.end(0) - buffer.start(0);
             if (!(available >= 0.1)) return;
-            // MATTEO12SA 40.1.0: with the page quiet (videoFirst) the start comes so early that 0.9 s is short: the first picture
-            // stayed still before the video moved in 4 starts of 8 on 29 December 2026, against 1 of 8 with 1.3 s.
-            const thin = !click.liveSources && available < (click.videoFirst ? 1.3 : 0.9);
+            const thin = !click.liveSources && available < 0.9;
             if (thin && recheck) return true; // No player lookup until we can actually start.
             const {player,state} = getPlayerAndState() || {};
             const core = player?.core, sink = core?.mediaSinkManager?.sink;

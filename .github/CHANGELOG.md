@@ -4,18 +4,16 @@
 
 ### Démarrage plus rapide
 
-Quand on clique sur une chaîne, Twitch remplit sa page (titre, panneaux, chat) pendant que la vidéo démarre. La page est alors occupée et lance la vidéo en retard. Le script fait maintenant patienter ces informations jusqu’à la première image, puis les rend une par une. Sans image après 0,9 seconde, tout est rendu d’un coup. Si on quitte la page, la suivante n’attend pas. Aucune demande n’est retardée, changée ou supprimée.
+Quand on clique sur une chaîne, Twitch remplit sa page (titre, panneaux, chat) pendant que la vidéo démarre. La page est alors occupée et lance la vidéo en retard. Le script fait maintenant patienter ces informations jusqu’à la première image, puis les rend une par une, le titre en premier. Sans image après 0,9 seconde, tout est rendu d’un coup. Si on quitte la page, la suivante n’attend pas. Aucune demande n’est retardée, changée ou supprimée.
 
-Mesuré le 29 décembre 2026 dans un Edge à part, sans compte, sur vingt paires de visites alternées :
+Mesuré le 29 décembre 2026 dans un Edge à part, sans compte, avec et sans ce réglage, sur trente paires de visites et vingt et une chaînes :
 
-| | Avant | 40.1.0 |
+| Au milieu des mesures | Sans | Avec |
 | --- | --- | --- |
-| Première image, au milieu des mesures | 1,12 seconde | 0,79 seconde |
-| Départ le plus lent | 1,91 seconde | 1,22 seconde |
-| Visites avec un petit arrêt juste après | 6 sur 20 | 3 sur 20 |
-| Plus long de ces arrêts | 0,48 seconde | 0,96 seconde |
+| La vidéo bouge | 1,22 seconde | 0,91 seconde |
+| Le titre s’affiche | 0,86 seconde | 0,97 seconde |
 
-Le départ a été plus rapide dans 19 paires sur 20. En échange, le titre du direct s’affiche plus tard : environ 1,4 seconde après le clic au lieu de 0,8, mesuré sur cinq paires. Le chat arrive au même moment qu’avant. Le gain change selon la chaîne et l’ordinateur, et n’a pas encore été mesuré avec un compte. Pour revenir à l’ancien comportement, mettre `matteo12sa_videoFirst` à `false`, puis recharger Twitch.
+La vidéo est partie plus tôt 24 fois sur 30, et plus tard d’au moins un dixième de seconde 4 fois. Aucun arrêt dans les deux secondes suivantes, avec ou sans. Le gain change selon la chaîne et l’ordinateur, et n’a pas encore été mesuré avec un compte. Pour revenir à l’ancien comportement, mettre `matteo12sa_videoFirst` à `false`, puis recharger Twitch.
 
 ### Pubs incrustées dans une rediffusion complète
 

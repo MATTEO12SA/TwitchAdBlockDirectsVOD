@@ -4188,16 +4188,6 @@ test('ordinary opening: a short first range is not enough, even with more data b
     }
 });
 
-test('40.1.0: with the page kept quiet the start comes earlier, so it waits for 1.3 s of video',()=>{
-    for (const [quiet,seconds,starts] of [[true,1.2,0],[true,1.35,1],[false,1.2,1]]){
-        const {ready,plays,v,click}=readyPlayer();
-        click.videoFirst=quiet;
-        v.buffered={length:1,start:()=>0.034,end:()=>0.034+seconds};
-        ready();
-        assert.equal(plays.length,starts,quiet+' '+seconds);
-    }
-});
-
 test('ordinary opening: check a growing first range early, with one bounded timer and no extra player search while thin',()=>{
     for (const mode of ['filled','native','source','worker','input','repeat','empty','stale','late']){
         const {scope,plays,v,ready,click,core}=readyPlayer();
