@@ -6270,15 +6270,17 @@
         };
         // MATTEO12SA 40.1.0: after a click on a live channel, Twitch fills its page (title, panels, chat) while the video starts, and
         // the busy page is late to start the player. Its answers received after the video's token wait until the picture
-        // moves, 900 ms at most, then go to the page one by one. No request is delayed, changed or dropped.
-        const answers = {hold:false, waiting:[], timer:0};
-        const giveAnswers = () => {
+        // moves, then go to the page one by one. No picture after 900 ms (an offline channel): all of them at once. A page opened
+        // meanwhile never waits. No request is delayed, changed or dropped.
+        const answers = {hold:false, path:'', waiting:[], timer:0};
+        const onHeldPage = () => location.pathname.toLowerCase() === answers.path;
+        const giveAnswers = atOnce => {
             clearTimeout(answers.timer);
             const next = answers.waiting.shift();
             answers.hold = !!next;
             if (!next) return;
             next();
-            answers.timer = setTimeout(giveAnswers, answers.waiting.length > 8 ? 0 : 150);
+            answers.timer = setTimeout(() => giveAnswers(atOnce), atOnce || !onHeldPage() || answers.waiting.length > 8 ? 0 : 150);
         };
         const videoFirst = () => {
             const click = playerBufferState.openingClick;
@@ -6286,8 +6288,9 @@
                 location.pathname.toLowerCase() !== click.path || isPageHidden()) return;
             click.videoFirst = true;
             clearTimeout(answers.timer);
+            answers.path = click.path;
             answers.hold = true;
-            answers.timer = setTimeout(giveAnswers, 900);
+            answers.timer = setTimeout(() => giveAnswers(true), 900);
             const moving = e => {
                 if (e.target?.clientWidth < 240 && playerBufferState.openingClick === click) return;
                 document.removeEventListener('playing', moving, true);
@@ -6339,7 +6342,7 @@
                     }
                     if (body !== init.body) return usual();
                     if (playerBufferState.openingClick && !init.body.includes('PlaybackAccessToken')) {
-                        return realFetch.apply(this, arguments).then(answer => answers.hold ?
+                        return realFetch.apply(this, arguments).then(answer => answers.hold && onHeldPage() ?
                             new Promise(resolve => { answers.waiting.push(() => resolve(answer)); }) : answer);
                     }
                 } else if (request && init?.body == null && url.body && !url.bodyUsed && (init?.method || url.method).toUpperCase() === 'POST') {

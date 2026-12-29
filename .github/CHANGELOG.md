@@ -4,7 +4,7 @@
 
 ### Démarrage plus rapide
 
-Quand on clique sur une chaîne, Twitch remplit sa page (titre, panneaux, chat) pendant que la vidéo démarre. La page est alors occupée et lance la vidéo en retard. Le script fait maintenant patienter ces informations jusqu’à la première image, au plus 0,9 seconde, puis les rend une par une. Aucune demande n’est retardée, changée ou supprimée.
+Quand on clique sur une chaîne, Twitch remplit sa page (titre, panneaux, chat) pendant que la vidéo démarre. La page est alors occupée et lance la vidéo en retard. Le script fait maintenant patienter ces informations jusqu’à la première image, puis les rend une par une. Sans image après 0,9 seconde, tout est rendu d’un coup. Si on quitte la page, la suivante n’attend pas. Aucune demande n’est retardée, changée ou supprimée.
 
 Mesuré le 29 décembre 2026 dans un Edge à part, sans compte, sur quinze paires de visites alternées :
 

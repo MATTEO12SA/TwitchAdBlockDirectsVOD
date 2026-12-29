@@ -250,19 +250,49 @@ test('after a click on a live channel, the other answers wait for the picture, t
     assert.equal(p.listeners.size, 0);
 });
 
-test('no picture: the answers wait 900 ms at most, many of them all go at once, and a failed one is told right away', async () => {
+test('no picture: all the answers go 900 ms later, and a failed one is told right away', async () => {
     const p = clicked({ answer: row => { if (row.body.includes('broken')) throw Error('fixture'); return named(row); } });
     await p.ask(live());
     await noted();
-    const names = Array.from({ length: 14 }, (_, i) => 'n' + i);
+    const names = ['title', 'chat', 'panels'];
     for (const name of [...names, 'broken']) p.other(name);
     await noted();
     assert.deepEqual(p.got, ['broken fixture']);
     assert.deepEqual(p.left(), [900]);
     p.run(900);
-    while (p.left().length) p.run(p.left()[0]);
+    for (const _ of names) { assert.deepEqual(p.left(), [0]); p.run(0); }
     await noted();
+    assert.deepEqual(p.left(), []);
     assert.deepEqual(p.got.slice(1), names.map(name => name + ' ' + name));
+});
+
+test('the picture moves with many answers waiting: they go without a pause until eight are left', async () => {
+    const p = clicked({ answer: named });
+    await p.ask(live());
+    await noted();
+    for (let i = 0; i < 12; i++) p.other('n' + i);
+    await noted();
+    p.playing();
+    for (const ms of [0, 0, 0, 150, 150]) { assert.deepEqual(p.left(), [ms]); p.run(ms); }
+});
+
+test('the page left during the start: the next page never waits, and what was held goes at once', async () => {
+    for (const moving of [false, true]) {
+        const p = clicked({ answer: named });
+        await p.ask(live());
+        await noted();
+        for (const name of ['title', 'chat', 'panels']) p.other(name);
+        await noted();
+        if (moving) p.playing();
+        p.scope.location.pathname = '/directory';
+        p.other('cards');
+        await noted();
+        assert.equal(p.got.at(-1), 'cards cards');
+        p.run(moving ? 150 : 900);
+        while (p.left().length) { assert.deepEqual(p.left(), [0]); p.run(0); }
+        await noted();
+        assert.equal(p.got.length, 4);
+    }
 });
 
 test('answers are held only for a recent click on that live channel, in a visible tab', async () => {
@@ -275,6 +305,7 @@ test('answers are held only for a recent click on that live channel, in a visibl
         p.other('title');
         await noted();
         assert.deepEqual(p.got, held ? [] : ['title title'], name);
+        assert.equal(!!p.state.openingClick.videoFirst, held, name + ': the click is used only when the page is held');
     }
     const none = clicked({ answer: named });
     none.state.openingClick = null;
