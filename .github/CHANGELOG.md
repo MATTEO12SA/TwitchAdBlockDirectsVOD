@@ -21,7 +21,7 @@ Comparé à la 40.0.26 le 29 décembre 2026, avec le vrai lecteur, sans compte, 
 | Clics au milieu de la vidéo pas repartis à la fin de l’essai | 2 sur 6 | 0 sur 6, reprise en 0,5 seconde au plus |
 | Liens vers une heure précise, sans image après 11 secondes | 2 sur 3 | 0 sur 3, image en 4 à 7,2 secondes |
 
-Avec un compte, dans Edge, quatre ouvertures sur quatre arrivent au bon endroit. Sans cette correction, une sur quatre repartait à la fin et restait figée.
+Avec un compte, dans Edge, dix ouvertures sur dix arrivent au bon endroit, et vingt clics d’affilée repartent en 0,7 seconde au plus. Sans cette correction, une ouverture sur quatre repartait à la fin et restait figée. Un autre clic, fait pendant que l’ordinateur était très occupé, n’avait pas repris après 7 secondes. Cela ne s’est pas reproduit.
 
 En passant d’une rediffusion à une autre, la page de Twitch demande parfois l’heure de la vidéo précédente. Cela arrive aussi sans le script, et cette version ne le change pas.
 
