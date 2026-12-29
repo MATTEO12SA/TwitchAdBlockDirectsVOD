@@ -1,5 +1,36 @@
 # Journal des versions
 
+## 40.0.27 — 29 décembre 2026
+
+### Rediffusion d’un direct encore en cours
+
+Quand on ouvrait la rediffusion d’un direct pas encore terminé, l’image pouvait rester arrêtée une dizaine de secondes. Un clic dans la barre de temps faisait souvent la même chose. Parfois, la vidéo repartait toute seule à la fin et y restait figée.
+
+Le lecteur de Twitch lit cette vidéo comme un direct, ce qui pose deux problèmes :
+
+- **Il s’ouvre à la fin**, puis la page lui demande le début ou l’endroit où l’on s’était arrêté. Il pouvait revenir à la fin juste après. Le script lui donne maintenant le début comme point de départ. L’heure demandée par la page ou par un lien reste prioritaire.
+- **Après chaque déplacement, il attend la prochaine mise à jour de sa liste**, toutes les 10 à 12 secondes, avant de continuer. Le script avance cette mise à jour dès que le lecteur a fini de télécharger.
+
+Le reste de la liste n’est pas modifié, donc la durée continue de s’allonger pendant le direct.
+
+Comparé à la 40.0.26 le 29 décembre 2026, avec le vrai lecteur, sans compte, sur les mêmes vidéos au même moment. Une seule visite par vidéo et par version :
+
+| | 40.0.26 | 40.0.27 |
+| --- | --- | --- |
+| Ouvertures sans image après 8 secondes | 4 sur 6 | 0 sur 6, image en 3,1 à 4,8 secondes |
+| Clics au milieu de la vidéo pas repartis à la fin de l’essai | 2 sur 6 | 0 sur 6, reprise en 0,5 seconde au plus |
+| Liens vers une heure précise, sans image après 11 secondes | 2 sur 3 | 0 sur 3, image en 4 à 7,2 secondes |
+
+Avec un compte, dans Edge, dix ouvertures sur dix arrivent au bon endroit, et vingt clics d’affilée repartent en 0,7 seconde au plus. Sans cette correction, une ouverture sur quatre repartait à la fin et restait figée. Un autre clic, fait pendant que l’ordinateur était très occupé, n’avait pas repris après 7 secondes. Cela ne s’est pas reproduit.
+
+En passant d’une rediffusion à une autre, la page de Twitch demande parfois l’heure de la vidéo précédente. Cela arrive aussi sans le script, et cette version ne le change pas.
+
+Les rediffusions terminées et les directs ne changent pas. Chaque déplacement peut ajouter une demande de liste à Twitch.
+
+### Vraies pubs en direct, avec un compte
+
+Le blocage des pubs en direct est celui de la 40.0.26, qui n’avait été essayé en plein direct qu’avec des pubs imitées. Le 29 décembre 2026, dans Edge avec un compte, huit vraies pubs ont été bloquées sur huit : cinq pré-rolls et trois mid-rolls. Deux coupures de 43 et 42 secondes, suivies en entier sur la même chaîne, ont gardé le 1440p sans arrêt de l’image.
+
 ## 40.0.26 — 26 décembre 2026
 
 Cette version contient aussi toute la 40.0.25, qui n’a pas été publiée seule. Elle est installée depuis le 25 décembre dans Edge avec un compte, sans problème signalé. Le comportement pendant une vraie pub en plein direct n’a pas été mesuré.

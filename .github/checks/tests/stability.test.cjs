@@ -4393,6 +4393,106 @@ test('paced VOD: never reuse a late response after abort, seek, navigation to li
     }
 });
 
+test('recording of a live still running: a seek brings the refresh of its list forward, nothing else moves',async()=>{
+    const {USHER_VOD}=require('./fake-twitch.cjs');
+    const media='https://fixture.cloudfront.net/x/chunked/index-dvr.m3u8';
+    // The shapes read on Twitch on 29 December 2026: no end mark until the live is over, one segment longer than the others.
+    const list=(seconds,{type='EVENT',end=''}={})=>'#EXTM3U\n#EXT-X-TARGETDURATION:12\n#EXT-X-PLAYLIST-TYPE:'+type+
+        '\n#EXT-X-MEDIA-SEQUENCE:0\n'+seconds.map((s,i)=>'#EXTINF:'+s.toFixed(3)+',\n'+i+'.ts\n').join('')+end;
+    const plain=[...Array(200).fill(10),11.95];// average 10.0097 s
+    const open=async(text,on=true)=>{
+        const {scope}=engine();
+        const timers=new Map(),ran=[],heard=[];
+        let last=0;
+        scope.StripVodAds=on;
+        scope.self=scope;
+        scope.setTimeout=(run,delay)=>{timers.set(++last,{run,delay});return last;};
+        scope.clearTimeout=id=>{timers.delete(id);};
+        const own=scope.setTimeout;
+        scope.addEventListener=(kind,run)=>{assert.equal(kind,'message');heard.push(run);};
+        scope.fetch=async input=>new Response(input===USHER_VOD?'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n'+media+'\n':text);
+        scope.hookWorkerFetch();
+        await (await scope.fetch(USHER_VOD)).text();
+        // The opening point is the one thing added, and only while the live runs: the engine opened at the end without it.
+        const running=on&&text.includes('TYPE:EVENT')&&!text.includes('ENDLIST')&&!text.includes('EXT-X-START');
+        const given=running?text.replace(/^#EXTM3U\r?\n/,'$&#EXT-X-START:TIME-OFFSET=0\n'):text;
+        assert.equal(given!==text,running);
+        const read=async()=>assert.equal(await (await scope.fetch(media)).text(),given,'the rest of the list stays Twitch\'s own');
+        await read();
+        const said=(funcName,args=[0.01])=>heard.forEach(run=>run({data:{id:1,funcName,args}}));
+        const set=(delay,name)=>scope.setTimeout(()=>ran.push(name),delay);
+        // The script's own check, 150 ms after the last event. Runs it and says what the engine has run since.
+        const checks=()=>[...timers].filter(([,timer])=>timer.delay===150);
+        const check=()=>{for(const [id,{run}] of checks()){timers.delete(id);run();}return ran.splice(0).join();};
+        return {scope,timers,read,said,set,checks,check,untouched:()=>scope.setTimeout===own&&!heard.length};
+    };
+    {
+        const v=await open(list(plain));
+        const refresh=v.set(10004,'refresh'),later=v.set(10004,'later');
+        v.said('play');
+        assert.equal(v.checks().length,0,'only a seek counts');
+        v.said('seekTo');v.said('seekTo');
+        assert.equal(v.checks().length,1,'a key held down waits for its last seek');
+        assert.equal(v.check(),'refresh');
+        assert.ok(!v.timers.has(refresh)&&v.timers.has(later),'the refresh alone is moved, and runs once');
+        await v.read();v.set(10004,'second');
+        assert.equal(v.check(),'','once for each seek');
+        v.said('seekTo');
+        assert.equal(v.check(),'second');
+    }
+    {// A segment is being read, with the two time limits Twitch's engine sets for one: the refresh waits for its end.
+        const v=await open(list(plain));
+        v.set(10004,'refresh');v.said('seekTo');
+        const first=v.set(10000,'limit'),second=v.set(10000,'limit');
+        assert.equal(v.check(),'');
+        v.scope.clearTimeout(first);
+        assert.equal(v.check(),'');
+        v.scope.clearTimeout(second);
+        assert.equal(v.check(),'refresh');
+    }
+    {// A download that reaches its limit is over too.
+        const v=await open(list(plain));
+        v.set(10004,'refresh');v.said('seekTo');
+        const limit=v.set(10000,'limit');
+        const {run}=v.timers.get(limit);v.timers.delete(limit);run();
+        v.said('seekTo');
+        assert.equal(v.check(),'limit,refresh');
+    }
+    {// The seek comes while the list is on its way: the refresh set after it is brought forward.
+        const v=await open(list(plain));
+        v.said('seekTo');
+        assert.equal(v.check(),'');
+        v.set(10004,'refresh');
+        assert.equal(v.check(),'refresh');
+    }
+    {
+        const v=await open(list(plain));
+        const refresh=v.set(10004,'refresh');v.said('seekTo');v.scope.clearTimeout(refresh);
+        assert.equal(v.check(),'','a refresh the engine gave up never runs');
+    }
+    for(const delay of [9400,10100,5000]){
+        const v=await open(list(plain));
+        v.set(delay,'other');v.said('seekTo');
+        assert.equal(v.check(),'','not the refresh: '+delay);
+    }
+    {
+        const v=await open(list(plain));
+        v.scope.advance(600);v.set(10004,'other');v.said('seekTo');
+        assert.equal(v.check(),'','set too long after the list');
+    }
+    {
+        const v=await open(list(plain));
+        v.set(10004,'refresh');v.scope.advance(9700);v.said('seekTo');
+        assert.equal(v.check(),'','about to run anyway');
+    }
+    await open(list(plain).replace('#EXTM3U\n','#EXTM3U\n#EXT-X-START:TIME-OFFSET=-20\n'));// an opening point set by Twitch is kept
+    await open(list(plain).replaceAll('\n','\r\n'));
+    for(const text of [list(plain,{end:'#EXT-X-ENDLIST\n'}),list(plain,{type:'VOD',end:'#EXT-X-ENDLIST\n'})])
+        assert.ok((await open(text)).untouched(),'a finished recording keeps its timers');
+    assert.ok((await open(list(plain),false)).untouched(),'filter switched off by the viewer');
+    assert.ok((await open(require('./fake-twitch.cjs').vodMedia({ads:0,after:6}))).untouched(),'a recording served like a live to a logged-in viewer');
+});
+
 test('paced VOD: incomplete or mixed segments never advance the ad clock',()=>{
     const {scope}=engine();
     const {vodMedia}=require('./fake-twitch.cjs');

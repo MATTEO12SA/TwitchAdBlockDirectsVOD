@@ -4,7 +4,7 @@
 
 Ce script pour [Violentmonkey](https://violentmonkey.github.io/get-it/) filtre les publicités sur Twitch. En direct, il cherche un autre flux de la même chaîne pendant la coupure. En rediffusion, il bloque les demandes publicitaires reconnues et retire les segments de pub identifiés dans la vidéo.
 
-**Version 40.0.26** · [Licence MIT](LICENSE) · [![Tests du script sur main](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml)
+**Version 40.0.27** · [Licence MIT](LICENSE) · [![Tests du script sur main](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/MATTEO12SA/TwitchAdBlockDirectsVOD/actions/workflows/check.yml)
 
 ## Installation
 
@@ -30,7 +30,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 ## Nouveautés
 
 - **La vidéo continue pendant une pub en plein direct.** Quand tous les flux de secours ont une pub, le lecteur recule d’une dizaine de secondes, puis lit l’enregistrement public du même direct. La chaîne doit en avoir un.
-- **Le 1440p gardé pendant une pub.** Si tu es connecté, le script demande aussi un secours dans la qualité du lecteur. L’essai sur de vraies pubs reste à faire.
+- **Le 1440p gardé pendant une pub.** Si tu es connecté, le script demande aussi un secours dans la qualité du lecteur. Vérifié le 29 décembre 2026 sur deux vraies coupures d’une même chaîne.
 - **Moins de pubs au lancement.** Le script demande le direct à Twitch d’une façon qui évite souvent la pub d’ouverture. Si Twitch refuse, il reprend la demande habituelle.
 - **Départ plus rapide sur Edge.** Le lecteur de Twitch peut recevoir la vidéo sans attendre la page, souvent occupée juste après le clic. Chrome utilise déjà ce mode.
 - **Console plus claire.** Elle indique le type de pub (pré-roll ou mid-roll), si la pub a été bloquée et si l’image a pu attendre.
@@ -47,6 +47,7 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 | Pub en plein direct | Le lecteur utilise un flux de secours, en mode Auto comme avec une qualité choisie. Le bandeau « Pub bloquée » peut apparaître pendant la lecture. |
 | Toutes les sources sont en pub | Le différé public de la même émission peut prendre le relais. En plein direct, le lecteur recule d’abord d’une dizaine de secondes. Le retour au direct saute quelques secondes. **Si la chaîne n’a pas de différé public, l’attente peut durer toute la pub.** |
 | Rediffusion (VOD) | Si Twitch ne fournit que des pubs, le script demande la suite de la même vidéo. En dernier recours, il rend la main à Twitch pour préserver la lecture. Une pub peut alors passer. |
+| Rediffusion d’un direct en cours | La vidéo ne repart plus toute seule à la fin. L’ouverture et les clics dans la barre de temps n’attendent plus la prochaine mise à jour de la liste, jusqu’à 12 secondes. |
 | Pub à la pause ou vidéo réduite | Le script demande à Twitch de désactiver les pubs fixes et tente de conserver la vidéo en plein format. |
 
 <details>
@@ -203,7 +204,7 @@ Si un pré-roll retarde le direct, laisse l’onglet visible. Copie les lignes *
 
 | Ligne | Ce que ça veut dire |
 |---|---|
-| `Twitch Ad Block 40.0.26 chargé` | La version 40.0.26 est active. |
+| `Twitch Ad Block 40.0.27 chargé` | La version 40.0.27 est active. |
 | `Aucun pré-roll détecté sur …` | La première liste vidéo envoyée par Twitch ne contient que du direct. |
 | `Lancement sans pré-roll impossible sur …` | Twitch a refusé, mal répondu ou trop tardé. Le script a envoyé la demande habituelle. Un pré-roll peut arriver. Il cherche alors un flux de secours. |
 | `Erreur du lecteur : retour au mode vidéo habituel demandé pour 24 h` | Le script coupe le départ rapide sur Edge pendant une journée. Si le lecteur refuse la vidéo, la page se recharge une fois. |

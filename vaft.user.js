@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAD VAFT MATTEO12SA
 // @namespace    https://github.com/MATTEO12SA/twitch-vaft-violentmonkey
-// @version      40.0.26
+// @version      40.0.27
 // @description  Bloque les publicités Twitch en direct (moteur vaft 68.5.7 de ryanbr/TwitchAdSolutions), filtre les pré-rolls et mid-rolls VOD VAST pris en charge, et refuse les pubs fixes dont la pub à la pause.
 // @updateURL    https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
 // @downloadURL  https://raw.githubusercontent.com/MATTEO12SA/TwitchAdBlockDirectsVOD/main/vaft.user.js
@@ -60,7 +60,7 @@
     // its own), and the number it sets is above every fork's (ryanbr 100, others up to 685 in December 2026), so a
     // vaft loading after it stands down by its own test. Was 93 (vaft 68.5.7): ryanbr's 68.5.14 then ran beside it.
     const ourTwitchAdSolutionsVersion = 9999;// Used to prevent conflicts with outdated versions of the scripts
-    const MATTEO12SA_VERSION = '40.0.26';
+    const MATTEO12SA_VERSION = '40.0.27';
     vaftLog('[AD DEBUG] TwitchAdSolutions vaft v' + ourTwitchAdSolutionsVersion + ' loading');
     if (!_isNested) vaftLog('Twitch Ad Block ' + MATTEO12SA_VERSION + ' chargé', 'info');
     window[Symbol.for('MATTEO12SA.vaft.version')] = MATTEO12SA_VERSION;// MATTEO12SA: quoted by the missed-ad alarm
@@ -167,6 +167,7 @@
         scope.AnonymousRefusedAt = Object.create(null);// worker side: per player type, when Twitch last refused its backup token asked as a viewer of its own
         scope.UntrackedAdReloadAskedAt = 0;// worker side: last reload asked for an untracked playlist
         scope.PictureByPicturePlaylists = new Set();// variants of Twitch's mini player: never tracked, on purpose
+        scope.RecordingRefresh = null;// MATTEO12SA 40.0.27: see watchRecordingRefresh
         scope.VodPlaylists = new Set();// MATTEO12SA 40.0.0: variants of the VOD masters (addresses without query), see untrackedPlaylist
         scope.VodAdsLogged = new Set();// MATTEO12SA 40.0.0: the VOD ads already logged, see untrackedPlaylist
     }
@@ -436,7 +437,7 @@
                 // still gets its own Twitch code, options and connection state.
                 if (!alreadyHooked && !helpers) helpers = [
                     vaftLog, hasAdTags, removeClientAdSlotMarkers, reportUnmarkedAdSegments,
-                    planUntrackedAdReload, nextVodWindow, stripVodAds, untrackedPlaylist,
+                    planUntrackedAdReload, nextVodWindow, stripVodAds, watchRecordingRefresh, untrackedPlaylist,
                     getMatchedAdSignifiers, videoCodecFamily, sendPlaylistState, tableParse, tableLane,
                     tablePrune, tableInBreak, tableAbsorb, tableReach, tableAbsorbBlanks,
                     tableMainNumbers, tableAlignByDate, tableObserve, tableElapsed, tableServe, tablePickVariant,
@@ -1295,6 +1296,61 @@
             roll: stitched?.match(/X-TV-TWITCH-AD-ROLL-TYPE="([^"]*)"/)?.[1] || ''
         };
     }
+    // MATTEO12SA 40.0.27: the recording of a live still running. After a seek, Twitch's engine reads one segment at most,
+    // then waits for its next refresh of the list, one segment length after the last: up to 12 s of still picture, at the
+    // opening too, since the engine opens such a recording at its end and Twitch's page then moves it to the start.
+    // The refresh is only brought forward, and the list keeps its type and its segments, so the length keeps growing.
+    // Both timers of the engine are known by their delay (read on 12 recordings on 29 December 2026): the refresh, just
+    // under the average length of the segments, set right after the list was read; and the time limit of a download,
+    // 10000 exactly, cleared when it is over. A refresh during a download confuses the engine (12 s of still picture),
+    // so it waits for 150 ms without any, once for each seek. An unknown timer is left alone.
+    // Installed by the first such list, so the worker of a live or a finished recording keeps its own timers.
+    function watchRecordingRefresh(textStr, now) {
+        if (!RecordingRefresh) {
+            const watch = RecordingRefresh = { readAt: 0, wait: 0, held: null, downloads: new Set(), seeking: false, timer: 0 };
+            const set = self.setTimeout, clear = self.clearTimeout;
+            const look = () => {
+                if (!watch.seeking) return;
+                clear.call(self, watch.timer);
+                watch.timer = set.call(self, () => {
+                    const held = watch.held;
+                    if (!watch.seeking || watch.downloads.size || !held || held.due - Date.now() < 500) return;
+                    watch.seeking = false;
+                    watch.held = null;
+                    clear.call(self, held.id);
+                    vaftLog('[AD DEBUG] Running recording: list refreshed ' + ((held.due - Date.now()) / 1000).toFixed(1) + 's early, after a seek');
+                    held.run();
+                }, 150);
+            };
+            self.setTimeout = function (run, delay, ...args) {
+                if (typeof run !== 'function') return set.call(self, run, delay, ...args);
+                const id = set.call(self, () => {
+                    watch.downloads.delete(id);
+                    run.apply(self, args);
+                }, delay);
+                if (delay === 10000) watch.downloads.add(id);
+                else if (Date.now() - watch.readAt < 500 && delay <= watch.wait && delay > watch.wait - 500) {
+                    watch.readAt = 0;
+                    watch.held = { id, due: Date.now() + delay, run: () => run.apply(self, args) };
+                    look();
+                }
+                return id;
+            };
+            self.clearTimeout = function (id) {
+                if (watch.held?.id === id) watch.held = null;
+                clear.call(self, id);
+                if (watch.downloads.delete(id)) look();
+            };
+            self.addEventListener('message', event => {
+                if (event.data?.funcName !== 'seekTo') return;
+                watch.seeking = true;
+                look();
+            });
+        }
+        const lengths = [...textStr.matchAll(/^#EXTINF:([\d.]+)/gm)].map(match => match[1] * 1000);
+        RecordingRefresh.readAt = now;
+        RecordingRefresh.wait = lengths.reduce((sum, ms) => sum + ms, 0) / lengths.length;
+    }
     // MATTEO12SA: a playlist the engine does not track. The variants of a VOD master are remembered; a VOD playlist has its
     // stitched ads taken out (stripVodAds) and is never reloaded; a live one with ads asks for a player reload with a new
     // token (planUntrackedAdReload). Serialized into the worker.
@@ -1309,6 +1365,13 @@
         }
         if (VodPlaylists.has(path) || path.includes('/v1/vod/')) {
             if (!StripVodAds) return textStr;
+            if (textStr.includes('#EXT-X-PLAYLIST-TYPE:EVENT') && !textStr.includes('#EXT-X-ENDLIST')) {
+                watchRecordingRefresh(textStr, now);
+                // The engine opens such a list at its end, like a live, and can go back there just after the page has
+                // asked for the start or for where the viewer had stopped: the picture then stays still. The start is
+                // its own opening point instead; the place the page asks for still wins.
+                if (!textStr.includes('#EXT-X-START')) textStr = textStr.replace(/^#EXTM3U\r?\n/, '$&#EXT-X-START:TIME-OFFSET=0\n');
+            }
             // A rolling VOD can retain ad segments after the DATERANGE has fallen out.
             const served = hasAdTags(textStr) || /^#EXTINF:[^,\n]*,\s*(?:Amazon|DCM)(?:\||\r?$)/im.test(textStr) ?
                 stripVodAds(textStr) : null;
