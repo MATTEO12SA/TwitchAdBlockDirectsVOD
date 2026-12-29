@@ -11,7 +11,7 @@ Mesuré le 29 décembre 2026 dans un Edge à part, sans compte, sur quinze paire
 | | Avant | 40.1.0 |
 | --- | --- | --- |
 | Première image, au milieu des mesures | 1,07 seconde | 0,87 seconde |
-| Départ le plus lent | 1,91 secondes | 1,22 seconde |
+| Départ le plus lent | 1,91 seconde | 1,22 seconde |
 | Visites avec un petit arrêt juste après | 5 sur 15 | 2 sur 15 |
 
 Le départ a été plus rapide dans 14 paires sur 15. Le gain change selon la chaîne et l’ordinateur, et n’a pas encore été mesuré avec un compte. Pour revenir à l’ancien comportement, mettre `matteo12sa_videoFirst` à `false`, puis recharger Twitch.
