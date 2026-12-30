@@ -165,7 +165,7 @@ test('Twitch turns on another player: its two switches stay off, and nothing els
 });
 
 test('each switch reaches the worker, and changes nothing else', async () => {
-    const options = ['RemoveClientAdSlotMarkers', 'KeepBackupSessions', 'UntrackedReload', 'StripVodAds', 'NativeAdEnd', 'BackupAsOwnViewer', 'AccountBackup',
+    const options = ['RemoveClientAdSlotMarkers', 'KeepBackupSessions', 'WholeStart', 'UntrackedReload', 'StripVodAds', 'NativeAdEnd', 'BackupAsOwnViewer', 'AccountBackup',
         'OpeningArchive', 'BreakArchive', 'MobileManager', 'FullQualityFirst', 'PreferLowQualityBackup', 'WarmBackupTypes', 'BackupPlayerTypes', 'ForceAccessTokenPlayerType'];
     const read = async storage => {
         const v = await visit({ storage });
@@ -176,6 +176,7 @@ test('each switch reaches the worker, and changes nothing else', async () => {
         BackupPlayerTypes: '["mobile_feed","site","popout","mobile_web","embed"]', ForceAccessTokenPlayerType: '"popout"' });
     for (const [key, changed] of Object.entries({
         matteo12sa_blockShrinkAds: { RemoveClientAdSlotMarkers: 'false' }, matteo12sa_keepBackupSessions: { KeepBackupSessions: 'false' },
+        matteo12sa_wholeStart: { WholeStart: 'false' }, lowLatencyModeEnabled: { WholeStart: 'false' },
         matteo12sa_untrackedReload: { UntrackedReload: 'false' }, matteo12sa_stripVodAds: { StripVodAds: 'false' }, matteo12sa_nativeAdEnd: { NativeAdEnd: 'false' },
         matteo12sa_accountBackup: { AccountBackup: 'false' }, matteo12sa_archiveStart: { OpeningArchive: 'false' }, matteo12sa_archiveMidroll: { BreakArchive: 'false' },
         matteo12sa_fullQualityFirst: { FullQualityFirst: 'false' }, twitchAdSolutions_preferLowQualityBackup: { PreferLowQualityBackup: 'false' },

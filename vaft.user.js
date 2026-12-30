@@ -124,6 +124,7 @@
         scope.ForceAccessTokenPlayerType = 'popout';
         scope.OpeningWithoutAd = true;// MATTEO12SA 40.0.23: page only, see askWithoutOpeningAd. Off with localStorage matteo12sa_openingWithoutAd = false.
         scope.VideoFirst = true;// MATTEO12SA 40.1.0: page only, see videoFirst in hookFetch. Off with localStorage matteo12sa_videoFirst = false.
+        scope.WholeStart = true;// MATTEO12SA 40.1.0: see wholeStart in hookWorkerFetch. Off with localStorage matteo12sa_wholeStart = false.
         scope.UsualPlayer = true;// MATTEO12SA 40.1.0: page only, see keepUsualPlayer. Off with localStorage matteo12sa_usualPlayer = false.
         scope.VideoOutsidePage = true;// MATTEO12SA 40.0.24: page only, see allowWorkerVideo. Off with localStorage matteo12sa_videoOutsidePage = false.
         scope.PreferLowQualityBackup = true;// autoplay (360p) as last-resort backup when all Source types are ad-laden. Default on; set twitchAdSolutions_preferLowQualityBackup=false to disable.
@@ -466,6 +467,7 @@
                     PreferLowQualityBackup = ${PreferLowQualityBackup};
                     RemoveClientAdSlotMarkers = ${RemoveClientAdSlotMarkers};
                     KeepBackupSessions = ${KeepBackupSessions};
+                    WholeStart = ${WholeStart && localStorage.getItem('lowLatencyModeEnabled') !== 'false'};// low latency off: Twitch starts far from live, with enough video
                     UntrackedReload = ${UntrackedReload};
                     StripVodAds = ${StripVodAds};
                     NativeAdEnd = ${NativeAdEnd};
@@ -593,6 +595,8 @@
                         watchOpeningDelay(this, e.data);
                     } else if (e.data.key === 'OpeningVideoReady') {
                         observeOpeningVideo(this, e.data);
+                    } else if (e.data.key === 'WholeStart') {
+                        skipToLiveStart(this);
                     } else if (e.data.key === 'ArchiveRewind') {
                         rewindForArchive(this, e.data);
                     } else if (e.data.key === 'ArchiveReturn') {
@@ -858,6 +862,68 @@
             }
             return null;
         };
+        // MATTEO12SA 40.1.0: Twitch's player starts on the segment still being encoded. Opened just after it began, there is
+        // 0.1 to 0.9 s of video in it, the rest comes at live speed, and the player waits for 1 s: the first picture stays
+        // still. On the first playlist, the engine receives the beginning of that segment. Enough video: the player gets this
+        // same answer. Too little: the last complete segment is announced before it, the picture moves at once, and the page
+        // skips to the usual distance from live (skipToLiveStart). Any doubt, or video still arriving after 0.7 s (a slow
+        // connection): Twitch's playlist, untouched.
+        let begun = null;
+        const within = (promise, ms) => {
+            let timer;
+            return Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer));
+        };
+        const wholeStart = async (text, stream, url) => {
+            // Nothing but a segment may come before the last one: no break, no other tag.
+            const end = text.match(/\n#EXTINF:[^\n]*\nhttps:\S+(\n#EXT-X-PROGRAM-DATE-TIME:[^\n]*\n#EXTINF:(\d+(?:\.\d+)?),[^\n]*\n(https:\S+)\n#EXT-X-TWITCH-PREFETCH:(https:\S+)\n#EXT-X-TWITCH-PREFETCH:https:\S+\n?)$/);
+            const [before, found] = (stream.EncodingsM3U8 || '').split('\n' + url);
+            const rate = found !== undefined && before.match(/^#EXT-X-STREAM-INF:.*$/gm)?.at(-1).match(/[:,]BANDWIDTH=(\d+)/)?.[1] / 8;
+            if (!end || !(end[2] >= 1 && end[2] <= 2.1) || !(rate > 0)) return text;
+            const controller = new AbortController(), parts = [];
+            let pending = null, bytes = 0, done = false, dry = false;
+            try {
+                const answer = await within(realFetch(end[4], { signal: controller.signal }), 300);
+                if (answer?.status !== 200 || !answer.body) throw new Error('no segment');
+                const reader = answer.body.getReader();
+                // What Twitch already has comes in one go, then one short part at a time.
+                for (let wait = 250, until = Date.now() + 400; !done && bytes < 1.05 * rate && Date.now() < until; wait = 30) {
+                    pending ??= reader.read();
+                    const part = await within(pending, wait);
+                    if (!part) { dry = true; break; }
+                    if (part.done) done = true;
+                    else {
+                        pending = null;
+                        parts.push(part.value);
+                        bytes += part.value.byteLength;
+                    }
+                }
+                if (dry && bytes < rate) {
+                    controller.abort();
+                    pending?.catch(() => {});
+                    postMessage({ key: 'WholeStart' });
+                    return text.slice(0, text.length - end[1].length) + '\n#EXT-X-TWITCH-PREFETCH:' + end[3] + '\n#EXT-X-TWITCH-PREFETCH:' + end[4] + '\n';
+                }
+                const body = new ReadableStream({
+                    async pull(sink) {
+                        if (parts.length) return sink.enqueue(parts.shift());
+                        const part = await (pending ?? reader.read());
+                        pending = null;
+                        if (part.done) sink.close();
+                        else sink.enqueue(part.value);
+                    },
+                    cancel() { controller.abort(); }
+                });
+                const held = begun = { url: end[4], controller, response: new Response(body, { status: 200, headers: answer.headers }) };
+                setTimeout(() => {
+                    if (begun !== held) return;
+                    begun = null;
+                    controller.abort();
+                }, 3000);
+            } catch {
+                controller.abort();
+            }
+            return text;
+        };
         fetch = async function(input, options) {
             const request = typeof Request === 'function' && input instanceof Request;
             let url = typeof input === 'string' ? input : request ? input.url : input instanceof URL ? input.href : '';
@@ -873,6 +939,15 @@
                 // rendition. Never accelerate a switch on that evidence again.
                 if (serveLiveTable.unreadAvc && (!path.endsWith('.m3u8') || path.includes('/channel/hls/')))
                     serveLiveTable.unreadAvc = null;
+                if (begun?.url === url) {
+                    const held = begun, signal = options?.signal ?? (request ? input.signal : null);
+                    begun = null;
+                    if (!signal?.aborted && !(options?.headers || request) && (options?.method || 'GET') === 'GET') {
+                        signal?.addEventListener('abort', () => held.controller.abort(signal.reason), { once: true });
+                        return held.response;
+                    }
+                    held.controller.abort();
+                }
                 const rolling = StripVodAds && path.includes('/v1/vod/') && path.endsWith('.m3u8');
                 if (path.startsWith('https://usher.ttvnw.net/vod/') || path.includes('/channel/hls/') ||
                     (rolling && url !== vodAddress)) {
@@ -902,7 +977,12 @@
                                     }
                                 }
                                 const served = await processPlaylist(url, raw, realFetch);
-                                resolve(new Response(removeClientAdSlotMarkers(served, StreamInfosByUrl[url])));
+                                const stream = StreamInfosByUrl[url], first = stream && !stream.FirstListServed;
+                                if (stream) stream.FirstListServed = true;
+                                const list = removeClientAdSlotMarkers(served, stream);
+                                // Not awaited: the rest of the start (prepareFirstMobile) must know at once that this list has no ad.
+                                if (first && WholeStart && served === raw && !hasAdTags(raw)) resolve(wholeStart(list, stream, url).then(text => new Response(text)));
+                                else resolve(new Response(list));
                             } else {
                                 resolve(response);
                             }
@@ -4578,6 +4658,34 @@
             monitor.play()?.catch?.(() => {});
         } catch {}
     }
+    // MATTEO12SA 40.1.0: the engine gave a complete segment first (wholeStart), so the picture starts a second or so further from
+    // live than usual. Once, as it starts to move, skip forward inside the video already received: 1.1 s stays ahead, as usual.
+    function skipToLiveStart(worker) {
+        const stop = () => {
+            clearTimeout(timer);
+            document.removeEventListener('playing', started, true);
+        };
+        const started = e => {
+            const video = e.target;
+            if (!(video?.clientWidth >= 240) || video.dataset?.tasAdHidden) return;
+            const player = getPlayerAndState()?.player;
+            if (player?.core?.worker !== worker || player.getHTMLVideoElement?.() !== video) return;
+            stop();
+            if (player.isLiveLowLatency?.() === false) return;// it keeps more video ahead
+            const from = video.currentTime;
+            let tries = 15;
+            const skip = () => {
+                const now = video.currentTime, ranges = video.buffered;
+                if (!video.isConnected || video.paused || video.ended || ranges?.length !== 1 || now < from || now > from + 0.8) return;
+                const end = ranges.end(0);
+                if (!video.seeking && end - now >= 1.9) video.currentTime = end - 1.1;
+                else if (--tries > 0) setTimeout(skip, 40);
+            };
+            skip();
+        };
+        const timer = setTimeout(stop, 8000);
+        document.addEventListener('playing', started, true);
+    }
     // MATTEO12SA 40.0.21: after an AVC reload Twitch can replace the first buffered
     // video while its clock is already running. Edge then waits for a new keyframe.
     // Re-seek the current position once, only on a confirmed live opening with
@@ -6268,16 +6376,16 @@
         };
         // MATTEO12SA 40.1.0: after a click on a live channel, Twitch fills its page (title, panels, chat) while the video starts, and
         // the busy page is late to start the player. Its answers received after the video's token wait until the picture
-        // moves, then go to the page one by one, the title first. No picture after 900 ms (an offline channel): all of them at once. A page opened
-        // meanwhile never waits. No request is delayed, changed or dropped.
+        // moves, then go to the page one by one. The one with the title never waits. No picture after 900 ms (an offline
+        // channel): all of them at once. A page opened meanwhile never waits. No request is delayed, changed or dropped.
         const answers = {hold:false, path:'', waiting:[], timer:0};
         const onHeldPage = () => location.pathname.toLowerCase() === answers.path;
         const giveAnswers = atOnce => {
             clearTimeout(answers.timer);
-            const next = answers.waiting.splice(Math.max(0, answers.waiting.findIndex(entry => entry.title)), 1)[0];
+            const next = answers.waiting.shift();
             answers.hold = !!next;
             if (!next) return;
-            next.give();
+            next();
             answers.timer = setTimeout(() => giveAnswers(atOnce), atOnce || !onHeldPage() || answers.waiting.length > 8 ? 0 : 75);
         };
         const videoFirst = () => {
@@ -6339,9 +6447,9 @@
                         return token;
                     }
                     if (body !== init.body) return usual();
-                    if (playerBufferState.openingClick && !init.body.includes('PlaybackAccessToken')) {
+                    if (playerBufferState.openingClick && !init.body.includes('PlaybackAccessToken') && !init.body.includes('"StreamMetadata"')) {
                         return realFetch.apply(this, arguments).then(answer => answers.hold && onHeldPage() ?
-                            new Promise(resolve => { answers.waiting.push({give:() => resolve(answer), title:init.body.includes('"StreamMetadata"')}); }) : answer);
+                            new Promise(resolve => { answers.waiting.push(() => resolve(answer)); }) : answer);
                     }
                 } else if (request && init?.body == null && url.body && !url.bodyUsed && (init?.method || url.method).toUpperCase() === 'POST') {
                     let copy;
@@ -6500,6 +6608,10 @@
         if (localStorage.getItem('matteo12sa_videoFirst') === 'false') {// MATTEO12SA 40.1.0
             VideoFirst = false;
             vaftLog('[AD DEBUG] Video first disabled via localStorage — Twitch fills its page while the video starts, as in 40.0.27');
+        }
+        if (localStorage.getItem('matteo12sa_wholeStart') === 'false') {// MATTEO12SA 40.1.0
+            WholeStart = false;
+            vaftLog('[AD DEBUG] Whole first segment disabled via localStorage — the first picture can stay still for a second, as in 40.0.27');
         }
         if (localStorage.getItem('matteo12sa_usualPlayer') === 'false') {// MATTEO12SA 40.1.0
             UsualPlayer = false;

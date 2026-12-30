@@ -8,6 +8,7 @@ const { legacySource } = require('./helpers.cjs');
 
 const source = [...legacySource.matchAll(/^    (?:async )?function \w+\([^\n]*\) \{\n[\s\S]*?^    \}$/gm)]
     .map(m => m[0]).join('\n');
+const grab = name => source.match(new RegExp('^    (?:async )?function ' + name + '\\([\\s\\S]*?^    \\}$', 'm'))[0];
 const script = new vm.Script(source + '\ndeclareOptions(globalThis);');
 const gql = 'https://gql.twitch.tv/gql';
 const headers = { 'X-Device-Id': 'device', 'Device-ID': 'device', Authorization: 'OAuth fixture', 'Client-Integrity': 'integrity' };
@@ -276,16 +277,14 @@ test('the picture moves with many answers waiting: they go without a pause until
     for (const ms of [0, 0, 0, 75, 75]) { assert.deepEqual(p.left(), [ms]); p.run(ms); }
 });
 
-test('the answer with the title goes first, whatever its place', async () => {
+test('the answer with the title never waits, even while the others do', async () => {
     const p = clicked({ answer: named });
     await p.ask(live());
     await noted();
     for (const name of ['chat', 'panels', 'StreamMetadata', 'badges']) p.other(name);
     await noted();
+    assert.deepEqual(p.got, ['StreamMetadata StreamMetadata'], 'before the picture');
     p.playing();
-    await noted();
-    assert.deepEqual(p.got, ['StreamMetadata StreamMetadata']);
-    p.run(75);
     await noted();
     assert.equal(p.got.at(-1), 'chat chat', 'then the order they came in');
 });
@@ -326,4 +325,156 @@ test('answers are held only for a recent click on that live channel, in a visibl
     await none.ask(live());
     await none.other('title');
     assert.deepEqual(none.got, ['title title']);
+});
+
+// 40.1.0: Twitch's player starts on the segment still being encoded. Too little video in it, and the first picture stays still.
+const listUrl = 'https://fixture.invalid/live.m3u8', segment = n => 'https://fixture.invalid/' + n + '.ts', RATE = 1000;
+const liveList = ({ seconds = '2.000', ahead = [13, 14], first = 11 } = {}) => '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:' + first + '\n' +
+    [first, first + 1].map(n => '#EXT-X-PROGRAM-DATE-TIME:2026-12-30T00:00:' + n + '.000Z\n#EXTINF:' + seconds + ',live\n' + segment(n) + '\n').join('') +
+    ahead.map(n => '#EXT-X-TWITCH-PREFETCH:' + segment(n) + '\n').join('');
+// ready: the seconds of video Twitch already has in the segment being encoded.
+function starting({ list = liveList(), ready = 0.4, whole = true, master, probe, served } = {}) {
+    const asked = [], messages = [], timers = [];
+    let signal, more;
+    const scope = vm.createContext({ Response, Request, URL, AbortController, ReadableStream, Blob, Uint8Array, atob, Date, Promise, Number, Error, clearTimeout,
+        setTimeout: (run, ms) => { if (ms === 3000) timers.push(run); else { const timer = setTimeout(run, ms); return ms > 9999 ? timer.unref() : timer; } },
+        WholeStart: whole, StripVodAds: false, MobileManager: false, AdSegmentCache: new Map(), StreamInfos: {}, serveLiveTable: {}, vaftLog() {},
+        StreamInfosByUrl: { [listUrl]: { EncodingsM3U8: master ?? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=' + RATE * 8 + ',RESOLUTION=1x1\n' + listUrl + '\n' } },
+        postMessage: m => messages.push(m.key), hasAdTags: text => text.includes('stitched'), removeClientAdSlotMarkers: text => text, processPlaylist: async (url, text) => served ?? text,
+        fetch: async (url, options) => {
+            asked.push(url);
+            if (url === listUrl) return new Response(list);
+            if (url !== segment(13) || signal) return new Response('network');
+            signal = options.signal;
+            if (probe) return probe(signal);
+            return new Response(new ReadableStream({ start(sink) {
+                more = (byte, count) => { if (!signal.aborted) sink.enqueue(new Uint8Array(count).fill(byte)); };
+                more(1, ready * RATE / 2);
+                more(2, ready * RATE / 2);
+                starting.end = () => sink.close();
+                signal.addEventListener('abort', () => sink.error(signal.reason));
+            } }));
+        } });
+    vm.runInContext(grab('hookWorkerFetch') + '\nhookWorkerFetch();', scope);
+    return { asked, messages, timers, list, scope, ask: async (url = listUrl, options) => (await scope.fetch(url, options)), text: async () => (await scope.fetch(listUrl)).text(), signal: () => signal, more: (...a) => more(...a), end: () => starting.end() };
+}
+
+test('a live opened just after a segment began: the last complete segment is given first, once', async () => {
+    const p = starting({ ready: 0.4 });
+    assert.equal(await p.text(), liveList().replace(/#EXT-X-PROGRAM-DATE-TIME:[^\n]*\n#EXTINF:[^\n]*\n(\S*\/12\.ts)\n(#EXT-X-TWITCH-PREFETCH:\S*\/13\.ts\n)#EXT.*\n$/, '#EXT-X-TWITCH-PREFETCH:$1\n$2'));
+    assert.deepEqual(p.messages, ['WholeStart']);
+    assert.equal(p.signal().aborted, true, 'the short segment is not received twice');
+    assert.equal(await (await p.ask(segment(13))).text(), 'network');
+    assert.equal(await p.text(), liveList(), 'the next playlists are Twitch\'s');
+    assert.deepEqual(p.asked, [listUrl, segment(13), segment(13), listUrl]);
+});
+
+test('enough video in the segment being encoded: same playlist, and the player gets the answer already begun', async () => {
+    const p = starting({ ready: 1.2 });
+    assert.equal(await p.text(), liveList());
+    assert.deepEqual(p.messages, []);
+    const answer = await p.ask(segment(13), { method: 'GET', signal: new AbortController().signal });
+    p.more(3, 5);
+    p.end();
+    const bytes = new Uint8Array(await answer.arrayBuffer());
+    assert.deepEqual([bytes.length, bytes[0], bytes[600], bytes.at(-1)], [1205, 1, 2, 3]);
+    assert.deepEqual(p.asked, [listUrl, segment(13)], 'one request in all');
+    assert.equal(await (await p.ask(segment(13))).text(), 'network', 'given once');
+});
+
+test('the answer already begun stops with the player\'s request, and when nobody asks for it', async () => {
+    const p = starting({ ready: 1.2 }), quit = new AbortController();
+    await p.text();
+    const answer = await p.ask(segment(13), { signal: quit.signal });
+    quit.abort();
+    await assert.rejects(Promise.race([answer.arrayBuffer(), new Promise(resolve => setTimeout(resolve, 300))]), { name: 'AbortError' });
+    assert.equal(p.signal().aborted, true);
+    const unused = starting({ ready: 1.2 });
+    await unused.text();
+    assert.equal(unused.signal().aborted, false);
+    unused.timers[0]();
+    assert.equal(unused.signal().aborted, true);
+    assert.equal(await (await unused.ask(segment(13))).text(), 'network');
+    const headers = starting({ ready: 1.2 });
+    await headers.text();
+    assert.equal(await (await headers.ask(segment(13), { headers: { Range: 'bytes=0-1' } })).text(), 'network');
+});
+
+test('a first playlist with an ad, changed by the engine or of another shape is never touched, and asks for nothing', async () => {
+    for (const [name, setup] of [['switched off', { whole: false }], ['an ad', { list: liveList().replace(':6\n', ':6\n#stitched\n') }], ['a break before the last segment', { list: liveList().replace('/11.ts\n', '/11.ts\n#EXT-X-DISCONTINUITY\n') }], ['long segments', { list: liveList({ seconds: '6.000' }) }],
+        ['one segment ahead', { list: liveList({ ahead: [13] }) }], ['none ahead', { list: liveList({ ahead: [] }) }], ['unknown bitrate', { master: '#EXTM3U\n' }]]) {
+        const p = starting(setup);
+        assert.equal(await p.text(), p.list, name);
+        assert.deepEqual([p.asked, p.messages], [[listUrl], []], name);
+    }
+    const engine = liveList({ first: 21, ahead: [23, 24] }), changed = starting({ served: engine });
+    assert.equal(await changed.text(), engine);
+    assert.deepEqual(changed.asked, [listUrl]);
+});
+
+test('a slow connection: the video still arriving is kept, never thrown away for another segment', async () => {
+    const p = starting({ ready: 0.02 }), answer = p.text();
+    let left = 60;
+    const steady = setInterval(() => { if (left-- && p.more) p.more(7, 5); else clearInterval(steady); }, 10);
+    assert.equal(await answer, liveList());
+    assert.deepEqual(p.messages, []);
+    clearInterval(steady);
+    const video = await p.ask(segment(13));
+    p.end();
+    assert.ok((await video.arrayBuffer()).byteLength < RATE);
+    assert.deepEqual(p.asked, [listUrl, segment(13)]);
+});
+
+test('the segment being encoded refused, lost or silent: Twitch\'s playlist, after 0.3 s at most', async () => {
+    for (const probe of [async () => new Response('', { status: 404 }), async () => { throw new TypeError('fixture'); }, () => new Promise(() => {})]) {
+        const p = starting({ probe });
+        assert.equal(await Promise.race([p.text(), new Promise(resolve => setTimeout(resolve, 2000, 'late'))]), liveList());
+        assert.deepEqual(p.messages, []);
+        assert.equal(p.signal().aborted, true);
+    }
+});
+
+// The page's half: once, as the picture starts to move, skip to the usual distance from live inside the video already received.
+function skipping({ end = 2, worker = 'w', paused = false, width = 900, low } = {}) {
+    const timers = [], listeners = new Set(), video = { clientWidth: width, isConnected: true, paused, ended: false, seeking: false, currentTime: 0.01, buffered: { length: 1, start: () => 0, end: () => video.last }, last: end };
+    const scope = vm.createContext({ setTimeout: (run, ms) => timers.push({ run, ms }), clearTimeout: id => { if (id) timers[id - 1] = null; }, document: { addEventListener: (type, run) => listeners.add(run), removeEventListener: (type, run) => listeners.delete(run) },
+        getPlayerAndState: () => ({ player: { core: { worker }, getHTMLVideoElement: () => video, isLiveLowLatency: () => low } }) });
+    vm.runInContext(grab('skipToLiveStart') + '\nskipToLiveStart("w");', scope);
+    return { video, listeners, play: () => { for (const run of [...listeners]) run({ target: video }); }, step: () => { const i = timers.findIndex(t => t?.ms === 40); if (i < 0) return false; const { run } = timers[i]; timers[i] = null; run(); return true; }, late: () => timers.find(t => t?.ms === 8000)?.run() };
+}
+
+test('a complete segment given first: one skip to 1.1 s from the end of the video received, as the picture starts', () => {
+    const p = skipping({ end: 1.4 });
+    p.play();
+    assert.equal(p.video.currentTime, 0.01, 'not before the segment is there');
+    Object.assign(p.video, { currentTime: 0.05, last: 2.02 });
+    p.step();
+    assert.equal(p.video.currentTime.toFixed(2), '0.92');
+    assert.equal(p.step(), false);
+    p.video.last = 9;
+    p.play();
+    assert.equal(p.video.currentTime.toFixed(2), '0.92', 'once');
+});
+
+test('no skip for a pause, another player, a preview, a viewer who moved, or a segment that never comes', () => {
+    for (const [name, setup] of [['a pause', { paused: true }], ['another player', { worker: 'other' }], ['a preview', { width: 120 }], ['low latency switched off', { low: false }]]) {
+        const p = skipping({ end: 3, ...setup });
+        p.play();
+        while (p.step());
+        assert.equal(p.video.currentTime, 0.01, name);
+    }
+    const moved = skipping({ end: 1.4 });
+    moved.play();
+    Object.assign(moved.video, { currentTime: 1.2, last: 5 });
+    moved.step();
+    assert.equal(moved.video.currentTime, 1.2);
+    const never = skipping({ end: 1.4 });
+    never.play();
+    let tries = 0;
+    while (never.step()) tries++;
+    assert.equal(tries, 14);
+    assert.equal(never.video.currentTime, 0.01);
+    const late = skipping({ end: 3 });
+    late.late();
+    assert.equal(late.listeners.size, 0);
 });
