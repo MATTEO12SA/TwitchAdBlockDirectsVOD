@@ -6,7 +6,7 @@
 // of them shows. The browser files keep what only a browser has: its own Worker, video element and storage.
 const vm = require('node:vm');
 const { source } = require('./helpers.cjs');
-const { CHANNEL, USHER, fakeTwitch } = require('./fake-twitch.cjs');
+const { CHANNEL, USHER, WEAVER, VOD_WEAVER, fakeTwitch } = require('./fake-twitch.cjs');
 const script = new vm.Script(source);
 
 // Twitch's own part of the worker: one list for each 'poll', then every segment the player does not have yet. As an HLS
@@ -88,7 +88,9 @@ async function visit({ storage = {}, manager = true, master = USHER, login = fal
         const url = address.href;
         seen.asked.push({ who, url, headers, body, at: time.now() - began });
         // Twitch's clock follows the virtual one, not the number of requests.
-        const media = url.includes('.playlist.ttvnw.net/'), backup = url.includes('/backup-');
+        // Use the same absolute route prefixes as fakeTwitch.handle, ignoring playlist names in query parameters.
+        const media = url.startsWith(WEAVER) || url.startsWith(VOD_WEAVER);
+        const backup = address.pathname.includes('/backup-');
         if (seen.hang?.(url, body)) return new Promise((resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal.reason)));
         // (outside a pre-roll or a held break, the fake Twitch adds one segment at each answer.)
         if (media) twitch.state.seq = 1000 + Math.floor((time.now() - began) / 2000) - (preRoll || (twitch.state.heldBreak && backup) ? 0 : 1);

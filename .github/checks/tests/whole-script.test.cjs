@@ -6,6 +6,34 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { visit, USHER } = require('./whole-script.cjs');
+const { WEAVER, VOD_WEAVER } = require('./fake-twitch.cjs');
+
+test('only the simulated playlist routes can move the media clock', async () => {
+    const v = await visit();
+    const fetch = v.page.fetch;
+    for (const url of ['https://other.invalid/?next=' + WEAVER, 'https://other.invalid/' + VOD_WEAVER, new URL('/other', WEAVER).href]) {
+        v.twitch.state.seq = 12345;
+        assert.equal((await fetch(url)).status, 404);
+        assert.equal(v.twitch.state.seq, 12345, url);
+    }
+    for (const url of [WEAVER + 'main-chunked.m3u8', VOD_WEAVER + 'fixture-vod.m3u8']) {
+        v.twitch.state.seq = 12345;
+        assert.equal((await fetch(url)).status, 200);
+        assert.notEqual(v.twitch.state.seq, 12345, url);
+    }
+});
+
+test('a query parameter cannot turn the main playlist into a backup during a break', async () => {
+    const v = await visit();
+    v.breakIn(3, 5, true);
+    const fetch = v.page.fetch, main = WEAVER + 'main-chunked.m3u8';
+    await fetch(main);
+    const seq = v.twitch.state.seq;
+    await fetch(main + '?hint=/backup-site');
+    assert.equal(v.twitch.state.seq, seq);
+    await fetch(WEAVER + 'backup-site-chunked.m3u8');
+    assert.equal(v.twitch.state.seq, seq);
+});
 
 const story = v => '\n' + v.got.map(part => part.n + part.kind[0]).join(' ') + '\nstopped ' + v.stalled + ' ms, reloads ' + JSON.stringify(v.reloads) + '\n' +
     v.lines.filter(line => !line.startsWith('Live table')).join('\n');
