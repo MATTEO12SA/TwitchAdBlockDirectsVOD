@@ -30,9 +30,9 @@ Vérifie que Violentmonkey est activé et que le navigateur l’autorise à exé
 ## Nouveautés
 
 - **La vidéo continue pendant une pub en plein direct.** Quand tous les flux de secours ont une pub, le lecteur recule d’une dizaine de secondes, puis lit l’enregistrement public du même direct. La chaîne doit en avoir un.
-- **Le 1440p gardé pendant une pub.** Si tu es connecté, le script demande aussi un secours dans la qualité du lecteur. Vérifié le 29 décembre 2026 sur deux vraies coupures d’une même chaîne.
+- **Le 1440p gardé pendant une pub.** Si tu es connecté, le script demande aussi un secours dans la qualité du lecteur. Vérifié sur trois vraies coupures de deux chaînes, la dernière le 2 janvier 2027.
 - **Moins de pubs au lancement.** Le script demande le direct à Twitch d’une façon qui évite souvent la pub d’ouverture. Si Twitch refuse, il reprend la demande habituelle.
-- **Départ plus rapide après un clic.** La vidéo passe avant les panneaux et le chat de la page, et l’image ne reste plus fixe au démarrage. Le titre n’attend pas.
+- **Départ plus rapide après un clic.** La vidéo passe avant les panneaux et le chat de la page, et l’image risque moins de rester fixe au démarrage. Le titre n’attend pas.
 - **Départ plus rapide sur Edge.** Le lecteur de Twitch peut recevoir la vidéo sans attendre la page, souvent occupée juste après le clic. Chrome utilise déjà ce mode.
 - **Console plus claire.** Elle indique le type de pub (pré-roll ou mid-roll), si la pub a été bloquée et si l’image a pu attendre.
 - **Écran noir au démarrage.** Le script peut retirer l’affiche « hors ligne » restée devant le direct et relancer une image figée après une pub.

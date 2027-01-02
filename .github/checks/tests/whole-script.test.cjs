@@ -176,6 +176,19 @@ test('the engine knows at each start if a quality is saved, then which one Twitc
     }
 });
 
+test('the engine gave a complete segment first: the page skips to the start of the next one', async () => {
+    const v = await visit();
+    await v.run(3000);
+    Object.assign(v.player, { time: 0.1, end: 4 });
+    v.video.clientWidth = 900;
+    v.moves = [];
+    v.core.worker.dispatchEvent(Object.assign(new Event('message'), { data: { key: 'WholeStart', length: 2 } }));
+    v.page.document.dispatchEvent(Object.defineProperty(new Event('playing'), 'target', { value: v.video }));
+    await v.run(400);
+    assert.equal(v.moves.length, 1);
+    assert.ok(Math.abs(v.moves[0] - 1.9) < 0.15, String(v.moves));
+});
+
 test('each switch reaches the worker, and changes nothing else', async () => {
     const options = ['RemoveClientAdSlotMarkers', 'KeepBackupSessions', 'WholeStart', 'UntrackedReload', 'StripVodAds', 'NativeAdEnd', 'BackupAsOwnViewer', 'AccountBackup',
         'OpeningArchive', 'BreakArchive', 'MobileManager', 'FullQualityFirst', 'PreferLowQualityBackup', 'WarmBackupTypes', 'BackupPlayerTypes', 'ForceAccessTokenPlayerType'];

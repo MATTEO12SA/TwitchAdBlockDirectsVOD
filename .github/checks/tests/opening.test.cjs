@@ -372,7 +372,7 @@ function starting({ list = liveList(), ready = 0.4, whole = true, master, probe,
     const scope = vm.createContext({ Response, Request, Headers, URL, AbortController, ReadableStream, Blob, Uint8Array, atob, Date, Promise, Number, Error, clearTimeout,
         setTimeout: (run, ms) => { if (ms === 3000) timers.push(run); else { const timer = setTimeout(run, ms); return ms > 9999 ? timer.unref() : timer; } },
         WholeStart: whole, StripVodAds: false, MobileManager: false, AdSegmentCache: new Map(), StreamInfos: {}, serveLiveTable: {}, vaftLog() {},
-        postMessage: m => messages.push(m.key), hasAdTags: text => text.includes('stitched'), removeClientAdSlotMarkers: text => text, processPlaylist: async (url, text) => served ?? text,
+        postMessage: m => messages.push(m.key + ' ' + m.length), hasAdTags: text => text.includes('stitched'), removeClientAdSlotMarkers: text => text, processPlaylist: async (url, text) => served ?? text,
         fetch: async (url, options) => {
             asked.push(url);
             if (url === listUrl) return new Response(list);
@@ -398,7 +398,7 @@ function starting({ list = liveList(), ready = 0.4, whole = true, master, probe,
 test('a live opened just after a segment began: the last complete segment is given first, once', async () => {
     const p = starting({ ready: 0.4 });
     assert.equal(await p.text(), liveList().replace(/#EXT-X-PROGRAM-DATE-TIME:[^\n]*\n#EXTINF:[^\n]*\n(\S*\/12\.ts)\n(#EXT-X-TWITCH-PREFETCH:\S*\/13\.ts\n)#EXT.*\n$/, '#EXT-X-TWITCH-PREFETCH:$1\n$2'));
-    assert.deepEqual(p.messages, ['WholeStart']);
+    assert.deepEqual(p.messages, ['WholeStart 2']);
     assert.equal(p.signal().aborted, true, 'the short segment is not received twice');
     assert.equal(await (await p.ask(segment(13))).text(), 'network');
     assert.equal(await p.text(), liveList(), 'the next playlists are Twitch\'s');
@@ -461,7 +461,7 @@ test('a saved quality: the playlist Twitch asks for first and drops is not studi
         assert.equal(await (await p.ask(smallUrl)).text(), smallList);
         assert.deepEqual([p.asked, p.messages], [[smallUrl], []], 'no wait for it');
         assert.notEqual(await p.text(), liveList());
-        assert.deepEqual([p.asked, p.messages], [[smallUrl, listUrl, segment(13)], ['WholeStart']]);
+        assert.deepEqual([p.asked, p.messages], [[smallUrl, listUrl, segment(13)], ['WholeStart 2']]);
     }
     const other = starting({ quality: true });
     other.scope.StreamInfosByUrl[listUrl] = { ...other.scope.StreamInfosByUrl[listUrl] };
@@ -504,50 +504,60 @@ test('the segment being encoded refused, lost or silent: Twitch\'s playlist, aft
     }
 });
 
-// The page's half: once, as the picture starts to move, skip to the usual distance from live inside the video already received.
-function skipping({ end = 2, worker = 'w', paused = false, width = 900, low } = {}) {
-    const timers = [], listeners = new Set(), video = { clientWidth: width, isConnected: true, paused, ended: false, seeking: false, currentTime: 0.01, buffered: { length: 1, start: () => 0, end: () => video.last }, last: end };
+// The page's half: once, skip to the start of the next segment when one second of it is there.
+function skipping({ end = 2, length = 2, worker = 'w', paused = false, width = 900, low } = {}) {
+    const timers = [], listeners = new Set(), video = { clientWidth: width, isConnected: true, paused, ended: false, seeking: false, currentTime: 0.05, buffered: { length: 1, start: () => 0.05, end: () => video.last }, last: end };
     const scope = vm.createContext({ setTimeout: (run, ms) => timers.push({ run, ms }), clearTimeout: id => { if (id) timers[id - 1] = null; }, document: { addEventListener: (type, run) => listeners.add(run), removeEventListener: (type, run) => listeners.delete(run) },
         getPlayerAndState: () => ({ player: { core: { worker }, getHTMLVideoElement: () => video, isLiveLowLatency: () => low } }) });
-    vm.runInContext(grab('skipToLiveStart') + '\nskipToLiveStart("w");', scope);
-    return { video, listeners, scope, play: () => { for (const run of [...listeners]) run({ target: video }); }, step: () => { const i = timers.findIndex(t => t?.ms === 40); if (i < 0) return false; const { run } = timers[i]; timers[i] = null; run(); return true; }, late: () => timers.find(t => t?.ms === 8000)?.run() };
+    vm.runInContext(grab('skipToLiveStart') + '\nskipToLiveStart("w", ' + length + ');', scope);
+    return { video, listeners, scope, play: () => { for (const run of [...listeners]) run({ target: video }); },
+        step: () => { const i = timers.findIndex(t => t && t.ms < 8000); if (i < 0) return 0; const { run, ms } = timers[i]; timers[i] = null; run(); return ms; }, late: () => timers.find(t => t?.ms === 8000)?.run() };
 }
 
-test('a complete segment given first: one skip to 1.1 s from the end of the video received, as the picture starts', () => {
-    const p = skipping({ end: 1.4 });
+test('a complete segment given first: one skip to the first pictures of the next one, with one second ahead', () => {
+    const p = skipping({ end: 3.5 });
     p.play();
-    assert.equal(p.video.currentTime, 0.01, 'not before the segment is there');
-    Object.assign(p.video, { currentTime: 0.05, last: 2.02 });
-    p.step();
-    assert.equal(p.video.currentTime.toFixed(2), '0.92');
-    assert.equal(p.step(), false);
+    assert.equal(p.video.currentTime, 0.05, 'the player is still starting');
+    p.video.last = 3.1;
+    assert.equal(p.step(), 150);
+    assert.equal(p.video.currentTime, 0.05, 'less than one second of the next segment');
+    Object.assign(p.video, { currentTime: 0.3, last: 3.2 });
+    assert.equal(p.step(), 40);
+    assert.equal(p.video.currentTime.toFixed(2), '2.13');
+    assert.equal(p.step(), 0);
     p.video.last = 9;
     p.play();
-    assert.equal(p.video.currentTime.toFixed(2), '0.92', 'once');
+    assert.equal(p.video.currentTime.toFixed(2), '2.13', 'once');
+    const short = skipping({ end: 4, length: 1.5 });
+    short.play();
+    short.step();
+    assert.equal(short.video.currentTime.toFixed(2), '1.63', 'a shorter segment');
     const twice = skipping();
-    vm.runInContext('skipToLiveStart("w")', twice.scope);
+    vm.runInContext('skipToLiveStart("w", 2)', twice.scope);
     assert.equal(twice.listeners.size, 1, 'asked twice before the picture: one skip');
 });
 
 test('no skip for a pause, another player, a preview, a viewer who moved, or a segment that never comes', () => {
     for (const [name, setup] of [['a pause', { paused: true }], ['another player', { worker: 'other' }], ['a preview', { width: 120 }], ['low latency switched off', { low: false }]]) {
-        const p = skipping({ end: 3, ...setup });
+        const p = skipping({ end: 5, ...setup });
         p.play();
         while (p.step());
-        assert.equal(p.video.currentTime, 0.01, name);
+        assert.equal(p.video.currentTime, 0.05, name);
     }
-    const moved = skipping({ end: 1.4 });
-    moved.play();
-    Object.assign(moved.video, { currentTime: 1.2, last: 5 });
-    moved.step();
-    assert.equal(moved.video.currentTime, 1.2);
-    const never = skipping({ end: 1.4 });
+    for (const at of [1.7, 0]) {
+        const moved = skipping({ end: 2 });
+        moved.play();
+        Object.assign(moved.video, { currentTime: at, last: 5 });
+        moved.step();
+        assert.equal(moved.video.currentTime, at);
+    }
+    const never = skipping({ end: 2 });
     never.play();
     let tries = 0;
     while (never.step()) tries++;
-    assert.equal(tries, 14);
-    assert.equal(never.video.currentTime, 0.01);
-    const late = skipping({ end: 3 });
+    assert.equal(tries, 30);
+    assert.equal(never.video.currentTime, 0.05);
+    const late = skipping({ end: 5 });
     late.late();
     assert.equal(late.listeners.size, 0);
 });

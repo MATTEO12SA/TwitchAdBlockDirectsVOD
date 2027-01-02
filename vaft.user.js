@@ -600,7 +600,7 @@
                     } else if (e.data.key === 'OpeningVideoReady') {
                         observeOpeningVideo(this, e.data);
                     } else if (e.data.key === 'WholeStart') {
-                        skipToLiveStart(this);
+                        skipToLiveStart(this, e.data.length);
                     } else if (e.data.key === 'ArchiveRewind') {
                         rewindForArchive(this, e.data);
                     } else if (e.data.key === 'ArchiveReturn') {
@@ -909,7 +909,7 @@
                 if (dry && bytes < enough) {
                     controller.abort();
                     pending?.catch(() => {});
-                    postMessage({ key: 'WholeStart' });
+                    postMessage({ key: 'WholeStart', length: +end[2] });
                     return text.slice(0, text.length - end[1].length) + '\n#EXT-X-TWITCH-PREFETCH:' + end[3] + '\n#EXT-X-TWITCH-PREFETCH:' + end[4] + '\n';
                 }
                 const body = new ReadableStream({
@@ -4671,8 +4671,10 @@
         } catch {}
     }
     // MATTEO12SA 40.1.0: the engine gave a complete segment first (wholeStart), so the picture starts a second or so further from
-    // live than usual. Once, as it starts to move, skip forward inside the video already received: 1.1 s stays ahead, as usual.
-    function skipToLiveStart(worker) {
+    // live than usual. Once, skip to the next segment, `length` seconds later, as soon as one second of it is there: that is when
+    // and where Twitch's player would have started. A segment opens with a complete picture, so the video does not pause; a skip
+    // to any other place stopped it for 0.2 s (measured 2 January 2027). Not in the first 0.15 s: the player is still starting.
+    function skipToLiveStart(worker, length) {
         const stop = () => {
             clearTimeout(timer);
             document.removeEventListener('playing', started, true);
@@ -4687,15 +4689,15 @@
             stop();
             if (player.isLiveLowLatency?.() === false) return;// it keeps more video ahead
             const from = video.currentTime;
-            let tries = 15;
+            let tries = 30;
             const skip = () => {
                 const now = video.currentTime, ranges = video.buffered;
-                if (!video.isConnected || video.paused || video.ended || ranges?.length !== 1 || now < from || now > from + 0.8) return;
-                const end = ranges.end(0);
-                if (!video.seeking && end - now >= 1.9) video.currentTime = end - 1.1;
+                if (!video.isConnected || video.paused || video.ended || ranges?.length !== 1 || now < from || now > from + 1.5) return;
+                const next = ranges.start(0) + length + 0.08;// inside its first pictures: no older one to decode
+                if (!video.seeking && ranges.end(0) - next >= 1) video.currentTime = next;
                 else if (--tries > 0) setTimeout(skip, 40);
             };
-            skip();
+            setTimeout(skip, 150);
         };
         const timer = setTimeout(stop, 8000);
         document.addEventListener('playing', started, true);
