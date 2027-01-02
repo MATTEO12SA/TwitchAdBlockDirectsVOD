@@ -6,18 +6,22 @@
 
 Quand on clique sur une chaîne, Twitch remplit sa page (panneaux, boutons, chat) pendant que la vidéo démarre. La page est alors occupée et lance la vidéo en retard. Le script fait maintenant patienter ces informations jusqu’à la première image, puis les rend une par une. Le titre et les avertissements de Twitch sur le contenu n’attendent jamais. Sans image après 0,9 seconde, tout est rendu d’un coup. Si on quitte la page, la suivante n’attend pas. Aucune demande n’est retardée, changée ou supprimée.
 
-L’image pouvait aussi s’afficher, puis rester fixe de 0,5 à 1 seconde. Le lecteur de Twitch commence par le morceau de vidéo encore en cours de fabrication, et il n’y a parfois presque rien dedans. Le script regarde ce que Twitch a déjà reçu. S’il y a moins d’une seconde de vidéo, il donne d’abord le dernier morceau complet, puis avance une seule fois pour revenir à la distance habituelle du direct. Cela peut ajouter deux secondes de vidéo à télécharger. Si la faible latence est coupée dans le lecteur, le script ne change pas ce morceau.
+L’image pouvait aussi s’afficher, puis rester fixe de 0,5 à 1 seconde. Le lecteur de Twitch commence par le morceau de vidéo encore en cours de fabrication, et il n’y a parfois presque rien dedans. Le script regarde ce que Twitch a déjà reçu. S’il y a nettement moins d’une seconde de vidéo, il donne d’abord le dernier morceau complet, puis avance une seule fois pour revenir à la distance habituelle du direct. Cela peut ajouter deux secondes de vidéo à télécharger. Si la faible latence est coupée dans le lecteur, le script ne change pas ce morceau.
 
-Mesuré le 2 janvier 2027 dans un Edge à part, sans compte, avec et sans ces deux réglages, sur vingt et une chaînes ouvertes deux fois :
+Quand une qualité est enregistrée dans Twitch, son lecteur demande d’abord une petite image, puis la qualité choisie. Le script ne s’occupe que de la qualité choisie.
 
-| | Sans | Avec |
-| --- | --- | --- |
-| La vidéo bouge, au milieu des mesures | 1,36 seconde | 1,07 seconde |
-| Le titre s’affiche, au milieu des mesures | 1 seconde | 0,75 seconde |
-| Image fixe au départ | 3 fois sur 21 | 0 fois sur 21 |
-| Arrêts dans les cinq secondes suivantes | 0 | 0 |
+Mesuré le 2 janvier 2027 dans un Edge à part, sans compte, avec et sans ces deux réglages. Dix-neuf chaînes avec une qualité 1080p enregistrée, dix en qualité automatique :
 
-La vidéo est partie plus tôt 19 fois sur 21, et plus tard d’au moins un dixième de seconde 2 fois. Le retard sur le direct reste le même. Le gain change selon la chaîne et l’ordinateur, et cette version du départ n’a pas encore été mesurée avec un compte.
+| | 1080p, sans | 1080p, avec | Automatique, sans | Automatique, avec |
+| --- | --- | --- | --- | --- |
+| La vidéo bouge, au milieu des mesures | 1,20 seconde | 1,03 seconde | 1,12 seconde | 0,98 seconde |
+| La vidéo bouge, au pire | 1,93 seconde | 1,25 seconde | 1,53 seconde | 1,42 seconde |
+| Le titre s’affiche, au milieu des mesures | 0,83 seconde | 0,69 seconde | 1 seconde | 0,72 seconde |
+| Image fixe au départ | 5 fois | 0 fois | 1 fois | 0 fois |
+| Arrêts dans les deux secondes suivantes | 0 | 0 | 0 | 0 |
+| Retard sur le direct, au milieu des mesures | 1,7 seconde | 1,9 seconde | 2,2 secondes | 2 secondes |
+
+La vidéo est partie plus tôt 22 fois sur 29, et plus tard d’au moins un dixième de seconde 3 fois. Le gain change selon la chaîne et l’ordinateur, et cette version du départ n’a pas encore été mesurée avec un compte.
 
 Pour revenir à l’ancien comportement, mettre `matteo12sa_videoFirst` et `matteo12sa_wholeStart` à `false`, puis recharger Twitch. Le premier concerne les informations de la page, le second le morceau complet.
 

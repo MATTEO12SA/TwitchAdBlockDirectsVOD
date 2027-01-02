@@ -164,6 +164,18 @@ test('Twitch turns on another player: its two switches stay off, and nothing els
     assert.deepEqual(untouched, config('treatment'), 'the setting switched off');
 });
 
+test('the engine knows at each start if a quality is saved, then which one Twitch asks for', async () => {
+    for (const [saved, expected] of [[null, false], ['{"default":"auto"}', false], ['{"default":"1440p60"}', true], ['{', true]]) {
+        const v = await visit({ storage: saved ? { 'video-quality': saved } : {} });
+        v.core.worker.postMessage({ funcName: 'load' });
+        await v.run(50);
+        assert.equal(v.option('hookWorkerFetch.quality'), expected, saved);
+        v.core.worker.postMessage({ funcName: 'setQuality', args: [{ name: '720p60', bitrate: 3322199 }, false] });
+        await v.run(50);
+        assert.equal(v.option('hookWorkerFetch.quality'), 3322199);
+    }
+});
+
 test('each switch reaches the worker, and changes nothing else', async () => {
     const options = ['RemoveClientAdSlotMarkers', 'KeepBackupSessions', 'WholeStart', 'UntrackedReload', 'StripVodAds', 'NativeAdEnd', 'BackupAsOwnViewer', 'AccountBackup',
         'OpeningArchive', 'BreakArchive', 'MobileManager', 'FullQualityFirst', 'PreferLowQualityBackup', 'WarmBackupTypes', 'BackupPlayerTypes', 'ForceAccessTokenPlayerType'];

@@ -486,7 +486,11 @@
                     ClientVersion = ${ClientVersion ? JSON.stringify(ClientVersion) : null};
                     ClientSession = ${ClientSession ? JSON.stringify(ClientSession) : null};// MATTEO12SA: JSON.stringify, so a quote, backslash or line break in a value cannot break the worker code (rrro0orrr 68.5.48)
                     self.addEventListener('message', function(e) {
-                        if (e.data.key == 'UpdateClientVersion') {
+                        if (e.data.key == 'SavedQuality') {// MATTEO12SA 40.1.0: see wholeStart
+                            hookWorkerFetch.quality = e.data.value;
+                        } else if (e.data.funcName === 'setQuality') {
+                            hookWorkerFetch.quality = e.data.args?.[0]?.bitrate;
+                        } else if (e.data.key == 'UpdateClientVersion') {
                             ClientVersion = e.data.value;
                         } else if (e.data.key == 'UpdateClientSession') {
                             ClientSession = e.data.value;
@@ -770,7 +774,10 @@
             // estimate still matters. Forward every argument, including transfers.
             postMessage(message) {
                 if (hookedTwitchWorkers.has(this)) {
-                    if (message?.funcName === 'load') primeLiveQuality(0, this);
+                    if (message?.funcName === 'load') {
+                        primeLiveQuality(0, this);
+                        super.postMessage({ key: 'SavedQuality', value: hasSavedQuality() });
+                    }
                     const allowed = allowWorkerVideo(message);// MATTEO12SA 40.0.24
                     if (allowed) {
                         outsidePageWorkers.add(this);
@@ -867,26 +874,28 @@
         // still. On the first playlist, the engine receives the beginning of that segment. Enough video: the player gets this
         // same answer. Too little: the last complete segment is announced before it, the picture moves at once, and the page
         // skips to the usual distance from live (skipToLiveStart). Any doubt, or video still arriving after 0.7 s (a slow
-        // connection): Twitch's playlist, untouched.
-        let begun = null;
+        // connection): Twitch's playlist, untouched. With a saved quality, the player first asks for the playlist of a small
+        // picture, then for the chosen one before any video: the chosen one counts, the other is not worth a wait.
+        let begun = null, opening = null;
         const within = (promise, ms) => {
             let timer;
             return Promise.race([promise, new Promise(resolve => { timer = setTimeout(resolve, ms); })]).finally(() => clearTimeout(timer));
         };
-        const wholeStart = async (text, stream, url) => {
+        const wholeStart = async (text, stream, url, again) => {
             // Nothing but a segment may come before the last one: no break, no other tag.
             const end = text.match(/\n#EXTINF:[^\n]*\nhttps:\S+(\n#EXT-X-PROGRAM-DATE-TIME:[^\n]*\n#EXTINF:(\d+(?:\.\d+)?),[^\n]*\n(https:\S+)\n#EXT-X-TWITCH-PREFETCH:(https:\S+)\n#EXT-X-TWITCH-PREFETCH:https:\S+\n?)$/);
             const [before, found] = (stream.EncodingsM3U8 || '').split('\n' + url);
             const rate = found !== undefined && before.match(/^#EXT-X-STREAM-INF:.*$/gm)?.at(-1).match(/[:,]BANDWIDTH=(\d+)/)?.[1] / 8;
-            if (!end || !(end[2] >= 1 && end[2] <= 2.1) || !(rate > 0)) return text;
-            const controller = new AbortController(), parts = [];
+            const quality = hookWorkerFetch.quality;// true: one is saved, its bitrate is not known yet
+            if (!end || !(end[2] >= 1 && end[2] <= 2.1) || !(rate > 0) || (!again && quality && quality / 8 !== rate)) return text;
+            const controller = new AbortController(), parts = [], enough = 0.85 * rate;// the rest of the second arrives before it is missed
             let pending = null, bytes = 0, done = false, dry = false;
             try {
                 const answer = await within(realFetch(end[4], { signal: controller.signal }), 300);
                 if (answer?.status !== 200 || !answer.body) throw new Error('no segment');
                 const reader = answer.body.getReader();
                 // What Twitch already has comes in one go, then one short part at a time.
-                for (let wait = 250, until = Date.now() + 400; !done && bytes < 1.05 * rate && Date.now() < until; wait = 30) {
+                for (let wait = 250, until = Date.now() + 400; !done && bytes < enough && Date.now() < until; wait = 30) {
                     pending ??= reader.read();
                     const part = await within(pending, wait);
                     if (!part) { dry = true; break; }
@@ -897,7 +906,7 @@
                         bytes += part.value.byteLength;
                     }
                 }
-                if (dry && bytes < rate) {
+                if (dry && bytes < enough) {
                     controller.abort();
                     pending?.catch(() => {});
                     postMessage({ key: 'WholeStart' });
@@ -939,10 +948,11 @@
                 // rendition. Never accelerate a switch on that evidence again.
                 if (serveLiveTable.unreadAvc && (!path.endsWith('.m3u8') || path.includes('/channel/hls/')))
                     serveLiveTable.unreadAvc = null;
+                if (opening?.list.includes(url)) opening = null;// the player asks for the video of this playlist
                 if (begun?.url === url) {
                     const held = begun, signal = options?.signal ?? (request ? input.signal : null);
                     begun = null;
-                    if (!signal?.aborted && !(options?.headers || request) && (options?.method || 'GET') === 'GET') {
+                    if (!signal?.aborted && !request && ![...new Headers(options?.headers).keys()].length && (options?.method || 'GET') === 'GET') {// the player always sends an empty headers object
                         signal?.addEventListener('abort', () => held.controller.abort(signal.reason), { once: true });
                         return held.response;
                     }
@@ -977,11 +987,13 @@
                                     }
                                 }
                                 const served = await processPlaylist(url, raw, realFetch);
-                                const stream = StreamInfosByUrl[url], first = stream && !stream.FirstListServed;
+                                const stream = StreamInfosByUrl[url], again = stream && opening?.stream === stream && opening.url !== url;
+                                const first = stream && (!stream.FirstListServed || again);
                                 if (stream) stream.FirstListServed = true;
                                 const list = removeClientAdSlotMarkers(served, stream);
+                                if (first) opening = { url, list, stream };
                                 // Not awaited: the rest of the start (prepareFirstMobile) must know at once that this list has no ad.
-                                if (first && WholeStart && served === raw && !hasAdTags(raw)) resolve(wholeStart(list, stream, url).then(text => new Response(text)));
+                                if (first && WholeStart && served === raw && !hasAdTags(raw)) resolve(wholeStart(list, stream, url, again).then(text => new Response(text)));
                                 else resolve(new Response(list));
                             } else {
                                 resolve(response);
@@ -4665,6 +4677,8 @@
             clearTimeout(timer);
             document.removeEventListener('playing', started, true);
         };
+        skipToLiveStart.stop?.();// one skip for one start
+        skipToLiveStart.stop = stop;
         const started = e => {
             const video = e.target;
             if (!(video?.clientWidth >= 240) || video.dataset?.tasAdHidden) return;
@@ -4939,6 +4953,13 @@
     // MATTEO12SA 40.0.0: give Auto an initial estimate before it chooses its first variant. No quality
     // is pinned, and the player keeps its complete ladder for manual selection and bandwidth adaptation.
     const primedLivePlayers = new WeakSet();
+    function hasSavedQuality() {
+        try {
+            return (JSON.parse(localStorage.getItem('video-quality'))?.default || 'auto') !== 'auto';
+        } catch {
+            return true;
+        }
+    }
     function primeLiveQuality(attempt = 0, worker) {
         try {
             if (navigator.connection?.saveData || /^(slow-)?2g$/.test(navigator.connection?.effectiveType)) return;
@@ -4956,9 +4977,7 @@
             }
             if (type !== 'live' || primedLivePlayers.has(player) || player.isAutoQualityMode?.() !== true ||
                 typeof player.setAutoInitialBitrate !== 'function' || player.getQuality?.()?.group) return;
-            const saved = localStorage.getItem('video-quality');
-            const group = saved && JSON.parse(saved)?.default;
-            if (group && group !== 'auto') return;
+            if (hasSavedQuality()) return;
             primedLivePlayers.add(player);
             player.setAutoInitialBitrate(bitrate);
             vaftLog('[AD DEBUG] Auto initial bitrate ' + bitrate + ' set for live playback');
