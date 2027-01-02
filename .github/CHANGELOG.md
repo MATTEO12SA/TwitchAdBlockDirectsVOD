@@ -4,16 +4,22 @@
 
 ### Démarrage plus rapide
 
-Quand on clique sur une chaîne, Twitch remplit sa page (titre, panneaux, chat) pendant que la vidéo démarre. La page est alors occupée et lance la vidéo en retard. Le script fait maintenant patienter ces informations jusqu’à la première image, puis les rend une par une, le titre en premier. Sans image après 0,9 seconde, tout est rendu d’un coup. Si on quitte la page, la suivante n’attend pas. Aucune demande n’est retardée, changée ou supprimée.
+Quand on clique sur une chaîne, Twitch remplit sa page (panneaux, boutons, chat) pendant que la vidéo démarre. La page est alors occupée et lance la vidéo en retard. Le script fait maintenant patienter ces informations jusqu’à la première image, puis les rend une par une. Le titre et les avertissements de Twitch sur le contenu n’attendent jamais. Sans image après 0,9 seconde, tout est rendu d’un coup. Si on quitte la page, la suivante n’attend pas. Aucune demande n’est retardée, changée ou supprimée.
 
-Mesuré le 29 décembre 2026 dans un Edge à part, sans compte, avec et sans ce réglage, sur trente paires de visites et vingt et une chaînes :
+L’image pouvait aussi s’afficher, puis rester fixe de 0,5 à 1 seconde. Le lecteur de Twitch commence par le morceau de vidéo encore en cours de fabrication, et il n’y a parfois presque rien dedans. Le script regarde ce que Twitch a déjà reçu. S’il y a moins d’une seconde de vidéo, il donne d’abord le dernier morceau complet, puis avance une seule fois pour revenir à la distance habituelle du direct. Cela peut ajouter deux secondes de vidéo à télécharger. Si la faible latence est coupée dans le lecteur, le script ne change pas ce morceau.
 
-| Au milieu des mesures | Sans | Avec |
+Mesuré le 2 janvier 2027 dans un Edge à part, sans compte, avec et sans ces deux réglages, sur vingt et une chaînes ouvertes deux fois :
+
+| | Sans | Avec |
 | --- | --- | --- |
-| La vidéo bouge | 1,22 seconde | 0,91 seconde |
-| Le titre s’affiche | 0,86 seconde | 0,97 seconde |
+| La vidéo bouge, au milieu des mesures | 1,36 seconde | 1,07 seconde |
+| Le titre s’affiche, au milieu des mesures | 1 seconde | 0,75 seconde |
+| Image fixe au départ | 3 fois sur 21 | 0 fois sur 21 |
+| Arrêts dans les cinq secondes suivantes | 0 | 0 |
 
-La vidéo est partie plus tôt 24 fois sur 30, et plus tard d’au moins un dixième de seconde 4 fois. Aucun arrêt dans les deux secondes suivantes, avec ou sans. Le gain change selon la chaîne et l’ordinateur, et n’a pas encore été mesuré avec un compte. Pour revenir à l’ancien comportement, mettre `matteo12sa_videoFirst` à `false`, puis recharger Twitch.
+La vidéo est partie plus tôt 19 fois sur 21, et plus tard d’au moins un dixième de seconde 2 fois. Le retard sur le direct reste le même. Le gain change selon la chaîne et l’ordinateur, et cette version du départ n’a pas encore été mesurée avec un compte.
+
+Pour revenir à l’ancien comportement, mettre `matteo12sa_videoFirst` et `matteo12sa_wholeStart` à `false`, puis recharger Twitch. Le premier concerne les informations de la page, le second le morceau complet.
 
 ### Pubs incrustées dans une rediffusion complète
 

@@ -6376,8 +6376,8 @@
         };
         // MATTEO12SA 40.1.0: after a click on a live channel, Twitch fills its page (title, panels, chat) while the video starts, and
         // the busy page is late to start the player. Its answers received after the video's token wait until the picture
-        // moves, then go to the page one by one. The one with the title never waits. No picture after 900 ms (an offline
-        // channel): all of them at once. A page opened meanwhile never waits. No request is delayed, changed or dropped.
+        // moves, then go to the page one by one. The title and Twitch's content warnings never wait. No picture after
+        // 900 ms (an offline channel): all of them at once. A page opened meanwhile never waits. No request is delayed, changed or dropped.
         const answers = {hold:false, path:'', waiting:[], timer:0};
         const onHeldPage = () => location.pathname.toLowerCase() === answers.path;
         const giveAnswers = atOnce => {
@@ -6448,8 +6448,10 @@
                     }
                     if (body !== init.body) return usual();
                     if (playerBufferState.openingClick && !init.body.includes('PlaybackAccessToken') && !init.body.includes('"StreamMetadata"')) {
-                        return realFetch.apply(this, arguments).then(answer => answers.hold && onHeldPage() ?
-                            new Promise(resolve => { answers.waiting.push(() => resolve(answer)); }) : answer);
+                        const held = answer => answers.hold && onHeldPage() ? new Promise(resolve => { answers.waiting.push(() => resolve(answer)); }) : answer;
+                        const warning = init.body.includes('"ContentClassificationContext"');
+                        return realFetch.apply(this, arguments).then(answer => !warning || !answers.hold ? held(answer) :
+                            answer.clone().text().then(text => /"contentClassificationLabels":\[[^\]]/.test(text) ? answer : held(answer), () => answer));
                     }
                 } else if (request && init?.body == null && url.body && !url.bodyUsed && (init?.method || url.method).toUpperCase() === 'POST') {
                     let copy;

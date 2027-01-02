@@ -456,6 +456,8 @@ const MUTANTS = [
     ['depart-saut-vide', 'le saut du départ vide la réserve du lecteur', [['video.currentTime = end - 1.1;', 'video.currentTime = end;']], ['tests/opening.test.cjs']],
     ['depart-saut-pause', 'le saut du départ se fait pendant une pause', [['!video.isConnected || video.paused || video.ended || ranges', '!video.isConnected || video.ended || ranges']], ['tests/opening.test.cjs']],
     ['depart-saut-autre', 'le saut du départ touche un autre lecteur', [['if (player?.core?.worker !== worker || player.getHTMLVideoElement?.() !== video) return;\n            stop();', 'stop();']], ['tests/opening.test.cjs']],
+    ['depart-calme-avertissement', 'l\'avertissement de Twitch sur le contenu attend l\'image', [['/"contentClassificationLabels":\\[[^\\]]/.test(text) ? answer : held(answer)', 'held(answer)']], ['tests/opening.test.cjs']],
+    ['depart-calme-sans-avertissement', 'une page sans avertissement n\'attend plus l\'image', [['/"contentClassificationLabels":\\[[^\\]]/.test(text) ? answer : held(answer)', 'answer']], ['tests/opening.test.cjs']],
     ['depart-calme-reglage', 'le réglage qui coupe le départ au calme ne sert plus', [['if (!VideoFirst || !click', 'if (!click']], ['tests/opening.test.cjs']],
     ['lecteur-nouveau', 'Twitch peut allumer un lecteur qui montre les pubs', [['if (UsualPlayer) keepUsualPlayer();', '']], ['tests/whole-script.test.cjs']],
     ['lecteur-adresse', 'Twitch peut allumer une adresse vidéo que le moteur ne connaît pas', [["['hlsjs_playback_adapter', 'web-ivs-playback']", "['hlsjs_playback_adapter']"]], ['tests/whole-script.test.cjs']],

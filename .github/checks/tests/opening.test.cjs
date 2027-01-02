@@ -277,6 +277,38 @@ test('the picture moves with many answers waiting: they go without a pause until
     for (const ms of [0, 0, 0, 75, 75]) { assert.deepEqual(p.left(), [ms]); p.run(ms); }
 });
 
+test('a content warning never waits, a channel without one does', async () => {
+    for (const [name, labels, waits] of [['a warning', [{ id: 'MatureGame' }], false], ['none', [], true]]) {
+        const p = clicked({ answer: row => row.types[0] ? json(token()) : json({ data: { name: JSON.parse(row.body).operationName, contentClassificationLabels: labels } }) });
+        await p.ask(live());
+        await noted();
+        for (const op of ['chat', 'ContentClassificationContext']) p.other(op);
+        await noted();
+        await noted();
+        assert.deepEqual(p.got, waits ? [] : ['ContentClassificationContext ContentClassificationContext'], name);
+        p.playing();
+        await noted();
+        while (p.left().length) { p.run(p.left()[0]); await noted(); }
+        assert.equal(p.got.length, 2, name + ': nothing is lost');
+    }
+});
+
+test('an answer still being read when the picture moves is not kept', async () => {
+    let give;
+    const slow = { clone: () => ({ text: () => new Promise(resolve => { give = resolve; }) }), json: async () => ({ data: { name: 'late' } }) };
+    const p = clicked({ answer: row => row.types[0] ? json(token()) : slow });
+    await p.ask(live());
+    await noted();
+    p.other('ContentClassificationContext');
+    await noted();
+    p.playing();
+    await noted();
+    while (p.left().length) { p.run(p.left()[0]); await noted(); }
+    give('"contentClassificationLabels":[]');
+    await noted();
+    assert.deepEqual(p.got, ['ContentClassificationContext late']);
+});
+
 test('the answer with the title never waits, even while the others do', async () => {
     const p = clicked({ answer: named });
     await p.ask(live());
