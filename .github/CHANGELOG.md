@@ -1,6 +1,6 @@
 # Journal des versions
 
-## 40.1.0 — en préparation
+## 40.1.0 — 2 janvier 2027
 
 ### Démarrage plus rapide
 
@@ -20,7 +20,9 @@ Mesuré le 2 janvier 2027 dans un Edge à part, sans compte, avec et sans ces de
 | Image arrêtée plus de 0,15 seconde au départ | 7 fois | 1 fois | 3 fois | 0 fois |
 | Retard sur le direct, en moyenne | 1,65 seconde | 1,73 seconde | 1,88 seconde | 2,14 secondes |
 
-La vidéo est partie plus tôt 24 fois sur 27, et jamais plus tard d’un dixième de seconde ou plus. Le gain change selon la chaîne et l’ordinateur, et cette version du départ n’a pas encore été mesurée avec un compte.
+Sans compte, la vidéo est partie plus tôt 24 fois sur 27, et jamais plus tard d’un dixième de seconde ou plus. Dans un autre essai sur 14 chaînes, face à la 40.0.27 publiée, la vidéo a commencé à bouger après 1,01 s en médiane avec la 40.1.0, contre 1,22 s avec la 40.0.27.
+
+Avec un compte dans Edge, nous avons comparé 22 ouvertures sur 9 chaînes avec la même 40.1.0, 11 avec les deux réglages activés et 11 avec les deux désactivés. Avec les réglages activés, la vidéo a commencé à bouger après 1,40 s en médiane contre 1,60 s. Aucun arrêt de plus de 0,15 s au démarrage, contre 3 auparavant. Le démarrage a été plus lent sur 3 chaînes sur 9 et le retard moyen sur le direct est passé de 1,7 à 1,9 s. Twitch n’a envoyé aucune pub pendant cette comparaison.
 
 Pour revenir à l’ancien comportement, mettre `matteo12sa_videoFirst` et `matteo12sa_wholeStart` à `false`, puis recharger Twitch. Le premier concerne les informations de la page, le second le morceau complet.
 
