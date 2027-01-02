@@ -1,5 +1,57 @@
 # Journal des versions
 
+## 40.1.0 — 2 janvier 2027
+
+### Démarrage plus rapide
+
+Quand on clique sur une chaîne, Twitch remplit sa page (panneaux, boutons, chat) pendant que la vidéo démarre. La page est alors occupée et lance la vidéo en retard. Le script fait maintenant patienter ces informations jusqu’à la première image, puis les rend une par une. Le titre et les avertissements de Twitch sur le contenu n’attendent jamais. Sans image après 0,9 seconde, tout est rendu d’un coup. Si on quitte la page, la suivante n’attend pas. Aucune demande n’est retardée, changée ou supprimée.
+
+L’image pouvait aussi s’afficher, puis rester fixe de 0,5 à 1 seconde. Le lecteur de Twitch commence par le morceau de vidéo encore en cours de fabrication, et il n’y a parfois presque rien dedans. Le script regarde ce que Twitch a déjà reçu. S’il y a nettement moins d’une seconde de vidéo, il donne d’abord le dernier morceau complet. L’image bouge tout de suite. Dès qu’une seconde du morceau suivant est arrivée, la vidéo passe au début de ce morceau, sans s’arrêter : elle se retrouve là où Twitch aurait démarré. Cela peut ajouter deux secondes de vidéo à télécharger. Si la faible latence est coupée dans le lecteur, le script ne change pas ce morceau.
+
+Quand une qualité est enregistrée dans Twitch, son lecteur demande d’abord une petite image, puis la qualité choisie. Le script ne s’occupe que de la qualité choisie.
+
+Mesuré le 2 janvier 2027 dans un Edge à part, sans compte, avec et sans ces deux réglages. Dix-neuf chaînes avec une qualité 1080p enregistrée, huit en qualité automatique :
+
+| | 1080p, sans | 1080p, avec | Automatique, sans | Automatique, avec |
+| --- | --- | --- | --- | --- |
+| La vidéo bouge, au milieu des mesures | 1,38 seconde | 0,98 seconde | 1,51 seconde | 0,95 seconde |
+| La vidéo bouge, au pire | 2,34 secondes | 1,20 seconde | 1,77 seconde | 1,40 seconde |
+| Le titre s’affiche, au milieu des mesures | 1,09 seconde | 0,73 seconde | 1,22 seconde | 0,72 seconde |
+| Image arrêtée plus de 0,15 seconde au départ | 7 fois | 1 fois | 3 fois | 0 fois |
+| Retard sur le direct, en moyenne | 1,65 seconde | 1,73 seconde | 1,88 seconde | 2,14 secondes |
+
+Sans compte, la vidéo est partie plus tôt 24 fois sur 27, et jamais plus tard d’un dixième de seconde ou plus. Dans un autre essai sur 14 chaînes, face à la 40.0.27 publiée, la vidéo a commencé à bouger après 1,01 s en médiane avec la 40.1.0, contre 1,22 s avec la 40.0.27.
+
+Avec un compte dans Edge, nous avons comparé 22 ouvertures sur 9 chaînes avec la même 40.1.0, 11 avec les deux réglages activés et 11 avec les deux désactivés. Avec les réglages activés, la vidéo a commencé à bouger après 1,40 s en médiane contre 1,60 s. Aucun arrêt de plus de 0,15 s au démarrage, contre 3 auparavant. Le démarrage a été plus lent sur 3 chaînes sur 9 et le retard moyen sur le direct est passé de 1,7 à 1,9 s. Twitch n’a envoyé aucune pub pendant cette comparaison.
+
+Pour revenir à l’ancien comportement, mettre `matteo12sa_videoFirst` et `matteo12sa_wholeStart` à `false`, puis recharger Twitch. Le premier concerne les informations de la page, le second le morceau complet.
+
+### Pubs incrustées dans une rediffusion complète
+
+Twitch prépare des pubs incrustées dans la vidéo des rediffusions, une toutes les huit minutes d’après le nom de son réglage. Le 29 décembre 2026, son fichier public ne les donnait encore à personne.
+
+Le script savait les retirer quand Twitch envoie la rediffusion petit à petit, comme un direct. Si la liste contient toute la vidéo d’un coup, il ne gardait que la partie après la dernière pub. Dans un essai d’une heure avec huit pubs, il restait 24 morceaux de vidéo sur 360. Maintenant, toutes les pubs sont retirées et toute la vidéo est gardée.
+
+### Garder le lecteur de Twitch où les pubs sont bloquées
+
+Twitch a un deuxième lecteur vidéo, qu’il garde éteint. Le 29 décembre 2026, nous l’avons allumé dans un navigateur à part, sans compte, avec une pub imitée :
+
+| | 40.0.27 | 40.1.0 |
+| --- | --- | --- |
+| Lecteur utilisé | le nouveau | l’habituel |
+| Pub | elle passe | bloquée |
+| Plus long arrêt de l’image | 17,8 secondes | aucun |
+
+Twitch a aussi un interrupteur pour une autre adresse vidéo, éteint lui aussi. Allumé à la main, il ne donnait aucune image, même sans le script. La 40.1.0 garde l’adresse habituelle et l’image arrive.
+
+Le script laisse ces deux interrupteurs éteints dans la page, sans rien enregistrer. Rien ne change tant que Twitch ne les allume pas. Pour laisser Twitch choisir, mettre `matteo12sa_usualPlayer` à `false`, puis recharger Twitch.
+
+### Fausse alerte dans le mini-lecteur
+
+Dans le mini-lecteur, le lecteur détaché et la vue modérateur, la console pouvait écrire « Une pub semble passer sans être bloquée » alors que la pub était bloquée. L’alerte compare maintenant la chaîne à celle que le lecteur joue, plus à l’adresse de la page.
+
+Six lignes qui ne servaient plus à rien sont retirées du moteur.
+
 ## 40.0.27 — 29 décembre 2026
 
 ### Rediffusion d’un direct encore en cours

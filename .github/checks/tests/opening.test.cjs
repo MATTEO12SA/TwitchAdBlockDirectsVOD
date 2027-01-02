@@ -8,6 +8,7 @@ const { legacySource } = require('./helpers.cjs');
 
 const source = [...legacySource.matchAll(/^    (?:async )?function \w+\([^\n]*\) \{\n[\s\S]*?^    \}$/gm)]
     .map(m => m[0]).join('\n');
+const grab = name => source.match(new RegExp('^    (?:async )?function ' + name + '\\([\\s\\S]*?^    \\}$', 'm'))[0];
 const script = new vm.Script(source + '\ndeclareOptions(globalThis);');
 const gql = 'https://gql.twitch.tv/gql';
 const headers = { 'X-Device-Id': 'device', 'Device-ID': 'device', Authorization: 'OAuth fixture', 'Client-Integrity': 'integrity' };
@@ -19,7 +20,7 @@ const json = (value, status = 200) => new Response(JSON.stringify(value), { stat
 
 function page({ answer = () => json(token()), origin = 'https://www.twitch.tv', nested = false, options = {} } = {}) {
     const sent = [], lines = [], worker = [], timers = [];
-    const scope = vm.createContext({ Response, Request, Headers, URL, location: { href: origin + '/test', origin }, _isNested: nested,
+    const scope = vm.createContext({ Response, Request, Headers, URL, location: { href: origin + '/test', origin }, _isNested: nested, playerBufferState: {},
         GQLDeviceID: null, ClientVersion: null, ClientSession: null, ClientIntegrityHeader: null, AuthorizationHeader: undefined,
         setTimeout: (run, ms) => { timers.push({ run, ms }); return timers.length; },
         clearTimeout: id => { if (id) timers[id - 1] = null; } });
@@ -202,4 +203,361 @@ test('switched off, with another chosen player type, embedded or on another host
         await p.ask(live());
         assert.deepEqual(p.asked(), [expected + '+device'], name);
     }
+});
+
+// 40.1.0: Twitch fills its page while the video starts. Its answers wait for the picture, so that the page can start the player.
+function clicked({ age = 0, path = '/test', hidden = false, options = {}, answer } = {}) {
+    const listeners = new Set(), state = { openingClick: { path, at: Date.now() - age } };
+    const p = page({ answer, options: { playerBufferState: state, isPageHidden: () => hidden, ...options,
+        document: { addEventListener: (type, run, capture) => { if (type === 'playing' && capture) listeners.add(run); }, removeEventListener: (type, run) => listeners.delete(run) } } });
+    p.scope.location.pathname = '/Test';
+    const got = [], other = name => p.ask({ operationName: name, variables: {} }).then(async response => { got.push(name + ' ' + (await response.json()).data.name); }, error => got.push(name + ' ' + error.message));
+    return { ...p, state, got, other, listeners, playing: (clientWidth = 900) => { for (const run of [...listeners]) run({ target: { clientWidth } }); },
+        // The timers left, by delay. run: the first one of that delay.
+        left: () => p.timers.filter(Boolean).map(timer => timer.ms), run: ms => { const i = p.timers.findIndex(timer => timer?.ms === ms); const { run } = p.timers[i]; p.timers[i] = null; run(); } };
+}
+const named = row => row.types[0] ? json(token()) : json({ data: { name: JSON.parse(row.body).operationName } });
+
+test('after a click on a live channel, the other answers wait for the picture, then go to the page one by one', async () => {
+    const p = clicked({ answer: named });
+    p.other('before');
+    await p.ask(live());
+    await noted();
+    assert.deepEqual(p.got, ['before before'], 'an answer received before the token is not held');
+    for (const name of ['title', 'chat', 'panels']) p.other(name);
+    await noted();
+    assert.deepEqual(p.got, ['before before']);
+    assert.equal(p.sent.length, 5, 'every request leaves at once');
+    p.playing(120);
+    await noted();
+    assert.equal(p.got.length, 1, 'a small preview is not the live');
+    p.playing();
+    p.playing();
+    await noted();
+    assert.deepEqual(p.got.slice(1), ['title title']);
+    assert.deepEqual(p.left(), [75]);
+    p.other('late');
+    p.run(75);
+    await noted();
+    assert.deepEqual(p.got.slice(1), ['title title', 'chat chat']);
+    for (const name of ['panels panels', 'late late']) { p.run(75); await noted(); assert.equal(p.got.at(-1), name); }
+    p.run(75);
+    assert.deepEqual(p.left(), []);
+    // The same click never holds twice: a new token in the visit (a reload, another quality) leaves the page alone.
+    await p.ask(live());
+    p.other('after');
+    await noted();
+    assert.equal(p.got.at(-1), 'after after');
+    assert.equal(p.listeners.size, 0);
+});
+
+test('no picture: all the answers go 900 ms later, and a failed one is told right away', async () => {
+    const p = clicked({ answer: row => { if (row.body.includes('broken')) throw Error('fixture'); return named(row); } });
+    await p.ask(live());
+    await noted();
+    const names = ['title', 'chat', 'panels'];
+    for (const name of [...names, 'broken']) p.other(name);
+    await noted();
+    assert.deepEqual(p.got, ['broken fixture']);
+    assert.deepEqual(p.left(), [900]);
+    p.run(900);
+    for (const _ of names) { assert.deepEqual(p.left(), [0]); p.run(0); }
+    await noted();
+    assert.deepEqual(p.left(), []);
+    assert.deepEqual(p.got.slice(1), names.map(name => name + ' ' + name));
+});
+
+test('the picture moves with many answers waiting: they go without a pause until eight are left', async () => {
+    const p = clicked({ answer: named });
+    await p.ask(live());
+    await noted();
+    for (let i = 0; i < 12; i++) p.other('n' + i);
+    await noted();
+    p.playing();
+    for (const ms of [0, 0, 0, 75, 75]) { assert.deepEqual(p.left(), [ms]); p.run(ms); }
+});
+
+test('a content warning never waits, a channel without one does', async () => {
+    for (const [name, labels, waits] of [['a warning', [{ id: 'MatureGame' }], false], ['none', [], true]]) {
+        const p = clicked({ answer: row => row.types[0] ? json(token()) : json({ data: { name: JSON.parse(row.body).operationName, contentClassificationLabels: labels } }) });
+        await p.ask(live());
+        await noted();
+        for (const op of ['chat', 'ContentClassificationContext']) p.other(op);
+        await noted();
+        await noted();
+        assert.deepEqual(p.got, waits ? [] : ['ContentClassificationContext ContentClassificationContext'], name);
+        p.playing();
+        await noted();
+        while (p.left().length) { p.run(p.left()[0]); await noted(); }
+        assert.equal(p.got.length, 2, name + ': nothing is lost');
+    }
+});
+
+test('an answer still being read when the picture moves is not kept', async () => {
+    let give;
+    const slow = { clone: () => ({ text: () => new Promise(resolve => { give = resolve; }) }), json: async () => ({ data: { name: 'late' } }) };
+    const p = clicked({ answer: row => row.types[0] ? json(token()) : slow });
+    await p.ask(live());
+    await noted();
+    p.other('ContentClassificationContext');
+    await noted();
+    p.playing();
+    await noted();
+    while (p.left().length) { p.run(p.left()[0]); await noted(); }
+    give('"contentClassificationLabels":[]');
+    await noted();
+    assert.deepEqual(p.got, ['ContentClassificationContext late']);
+});
+
+test('the answer with the title never waits, even while the others do', async () => {
+    const p = clicked({ answer: named });
+    await p.ask(live());
+    await noted();
+    for (const name of ['chat', 'panels', 'StreamMetadata', 'badges']) p.other(name);
+    await noted();
+    assert.deepEqual(p.got, ['StreamMetadata StreamMetadata'], 'before the picture');
+    p.playing();
+    await noted();
+    assert.equal(p.got.at(-1), 'chat chat', 'then the order they came in');
+});
+
+test('the page left during the start: the next page never waits, and what was held goes at once', async () => {
+    for (const moving of [false, true]) {
+        const p = clicked({ answer: named });
+        await p.ask(live());
+        await noted();
+        for (const name of ['title', 'chat', 'panels']) p.other(name);
+        await noted();
+        if (moving) p.playing();
+        p.scope.location.pathname = '/directory';
+        p.other('cards');
+        await noted();
+        assert.equal(p.got.at(-1), 'cards cards');
+        p.run(moving ? 75 : 900);
+        while (p.left().length) { assert.deepEqual(p.left(), [0]); p.run(0); }
+        await noted();
+        assert.equal(p.got.length, 4);
+    }
+});
+
+test('answers are held only for a recent click on that live channel, in a visible tab', async () => {
+    const vod = { operationName: 'PlaybackAccessToken', variables: { isLive: false, login: '', isVod: true, vodID: '42', playerType: 'site', platform: 'web' } };
+    for (const [name, setup, asked, held] of [['the click', {}, live(), true], ['an old click', { age: 5000 }, live(), false], ['a token fetched ahead', { path: '/other' }, live(), false],
+        ['a hidden tab', { hidden: true }, live(), false], ['a recording', {}, vod, false], ['the setting switched off', { options: { VideoFirst: false } }, live(), false]]) {
+        const p = clicked({ answer: named, ...setup });
+        await p.ask(asked);
+        await noted();
+        p.other('title');
+        await noted();
+        assert.deepEqual(p.got, held ? [] : ['title title'], name);
+        assert.equal(!!p.state.openingClick.videoFirst, held, name + ': the click is used only when the page is held');
+    }
+    const none = clicked({ answer: named });
+    none.state.openingClick = null;
+    await none.ask(live());
+    await none.other('title');
+    assert.deepEqual(none.got, ['title title']);
+});
+
+// 40.1.0: Twitch's player starts on the segment still being encoded. Too little video in it, and the first picture stays still.
+const listUrl = 'https://fixture.invalid/live.m3u8', segment = n => 'https://fixture.invalid/' + n + '.ts', RATE = 1000;
+const liveList = ({ seconds = '2.000', ahead = [13, 14], first = 11 } = {}) => '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:' + first + '\n' +
+    [first, first + 1].map(n => '#EXT-X-PROGRAM-DATE-TIME:2026-12-30T00:00:' + n + '.000Z\n#EXTINF:' + seconds + ',live\n' + segment(n) + '\n').join('') +
+    ahead.map(n => '#EXT-X-TWITCH-PREFETCH:' + segment(n) + '\n').join('');
+// ready: the seconds of video Twitch already has in the segment being encoded.
+const smallUrl = 'https://fixture.invalid/small.m3u8', smallList = liveList().replaceAll('.ts', '-small.ts');
+function starting({ list = liveList(), ready = 0.4, whole = true, master, probe, served, quality } = {}) {
+    const asked = [], messages = [], timers = [];
+    let signal, more;
+    const scope = vm.createContext({ Response, Request, Headers, URL, AbortController, ReadableStream, Blob, Uint8Array, atob, Date, Promise, Number, Error, clearTimeout,
+        setTimeout: (run, ms) => { if (ms === 3000) timers.push(run); else { const timer = setTimeout(run, ms); return ms > 9999 ? timer.unref() : timer; } },
+        WholeStart: whole, StripVodAds: false, MobileManager: false, AdSegmentCache: new Map(), StreamInfos: {}, serveLiveTable: {}, vaftLog() {},
+        postMessage: m => messages.push(m.key + ' ' + m.length), hasAdTags: text => text.includes('stitched'), removeClientAdSlotMarkers: text => text, processPlaylist: async (url, text) => served ?? text,
+        fetch: async (url, options) => {
+            asked.push(url);
+            if (url === listUrl) return new Response(list);
+            if (url === smallUrl) return new Response(smallList);
+            if (url !== segment(13) || signal) return new Response('network');
+            signal = options.signal;
+            if (probe) return probe(signal);
+            return new Response(new ReadableStream({ start(sink) {
+                more = (byte, count) => { if (!signal.aborted) sink.enqueue(new Uint8Array(count).fill(byte)); };
+                more(1, ready * RATE / 2);
+                more(2, ready * RATE / 2);
+                starting.end = () => sink.close();
+                signal.addEventListener('abort', () => sink.error(signal.reason));
+            } }));
+        } });
+    const stream = { EncodingsM3U8: master ?? '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=' + RATE * 8 + ',RESOLUTION=1x1\n' + listUrl + '\n#EXT-X-STREAM-INF:BANDWIDTH=80,RESOLUTION=1x1\n' + smallUrl + '\n' };
+    scope.StreamInfosByUrl = { [listUrl]: stream, [smallUrl]: stream };
+    vm.runInContext(grab('hookWorkerFetch') + '\nhookWorkerFetch();', scope);
+    scope.hookWorkerFetch.quality = quality;
+    return { asked, messages, timers, list, scope, ask: async (url = listUrl, options) => (await scope.fetch(url, options)), text: async () => (await scope.fetch(listUrl)).text(), signal: () => signal, more: (...a) => more(...a), end: () => starting.end() };
+}
+
+test('a live opened just after a segment began: the last complete segment is given first, once', async () => {
+    const p = starting({ ready: 0.4 });
+    assert.equal(await p.text(), liveList().replace(/#EXT-X-PROGRAM-DATE-TIME:[^\n]*\n#EXTINF:[^\n]*\n(\S*\/12\.ts)\n(#EXT-X-TWITCH-PREFETCH:\S*\/13\.ts\n)#EXT.*\n$/, '#EXT-X-TWITCH-PREFETCH:$1\n$2'));
+    assert.deepEqual(p.messages, ['WholeStart 2']);
+    assert.equal(p.signal().aborted, true, 'the short segment is not received twice');
+    assert.equal(await (await p.ask(segment(13))).text(), 'network');
+    assert.equal(await p.text(), liveList(), 'the next playlists are Twitch\'s');
+    assert.deepEqual(p.asked, [listUrl, segment(13), segment(13), listUrl]);
+});
+
+test('enough video in the segment being encoded: same playlist, and the player gets the answer already begun', async () => {
+    const p = starting({ ready: 1.2 });
+    assert.equal(await p.text(), liveList());
+    assert.deepEqual(p.messages, []);
+    const answer = await p.ask(segment(13), { method: 'GET', headers: {}, signal: new AbortController().signal });// as Twitch's player asks
+    p.more(3, 5);
+    p.end();
+    const bytes = new Uint8Array(await answer.arrayBuffer());
+    assert.deepEqual([bytes.length, bytes[0], bytes[600], bytes.at(-1)], [1205, 1, 2, 3]);
+    assert.deepEqual(p.asked, [listUrl, segment(13)], 'one request in all');
+    assert.equal(await (await p.ask(segment(13))).text(), 'network', 'given once');
+});
+
+test('the answer already begun stops with the player\'s request, and when nobody asks for it', async () => {
+    const p = starting({ ready: 1.2 }), quit = new AbortController();
+    await p.text();
+    const answer = await p.ask(segment(13), { signal: quit.signal });
+    quit.abort();
+    await assert.rejects(Promise.race([answer.arrayBuffer(), new Promise(resolve => setTimeout(resolve, 300))]), { name: 'AbortError' });
+    assert.equal(p.signal().aborted, true);
+    const unused = starting({ ready: 1.2 });
+    await unused.text();
+    assert.equal(unused.signal().aborted, false);
+    unused.timers[0]();
+    assert.equal(unused.signal().aborted, true);
+    assert.equal(await (await unused.ask(segment(13))).text(), 'network');
+    const headers = starting({ ready: 1.2 });
+    await headers.text();
+    await headers.ask(segment(13), { headers: { Range: 'bytes=0-1' } });
+    assert.deepEqual(headers.asked, [listUrl, segment(13), segment(13)], 'a part of the segment is asked from Twitch');
+});
+
+test('a first playlist with an ad, changed by the engine or of another shape is never touched, and asks for nothing', async () => {
+    for (const [name, setup] of [['switched off', { whole: false }], ['an ad', { list: liveList().replace(':6\n', ':6\n#stitched\n') }], ['a break before the last segment', { list: liveList().replace('/11.ts\n', '/11.ts\n#EXT-X-DISCONTINUITY\n') }], ['long segments', { list: liveList({ seconds: '6.000' }) }],
+        ['one segment ahead', { list: liveList({ ahead: [13] }) }], ['none ahead', { list: liveList({ ahead: [] }) }], ['unknown bitrate', { master: '#EXTM3U\n' }]]) {
+        const p = starting(setup);
+        assert.equal(await p.text(), p.list, name);
+        assert.deepEqual([p.asked, p.messages], [[listUrl], []], name);
+    }
+    const engine = liveList({ first: 21, ahead: [23, 24] }), changed = starting({ served: engine });
+    assert.equal(await changed.text(), engine);
+    assert.deepEqual(changed.asked, [listUrl]);
+});
+
+test('almost a second of video is enough: the rest arrives before it is missed', async () => {
+    const p = starting({ ready: 0.9 });
+    assert.equal(await p.text(), liveList());
+    assert.deepEqual(p.messages, []);
+});
+
+test('a saved quality: the playlist Twitch asks for first and drops is not studied, the chosen one is', async () => {
+    for (const quality of [true, RATE * 8]) {
+        const p = starting({ quality });
+        assert.equal(await (await p.ask(smallUrl)).text(), smallList);
+        assert.deepEqual([p.asked, p.messages], [[smallUrl], []], 'no wait for it');
+        assert.notEqual(await p.text(), liveList());
+        assert.deepEqual([p.asked, p.messages], [[smallUrl, listUrl, segment(13)], ['WholeStart 2']]);
+    }
+    const other = starting({ quality: true });
+    other.scope.StreamInfosByUrl[listUrl] = { ...other.scope.StreamInfosByUrl[listUrl] };
+    await other.ask(smallUrl);
+    assert.equal(await other.text(), liveList(), 'another channel: its first playlist is the one Twitch drops');
+    const unknown = starting();
+    unknown.scope.StreamInfosByUrl = {};
+    assert.equal(await unknown.text(), liveList(), 'a playlist the engine does not follow');
+    const known = starting({ quality: RATE * 8 });
+    assert.notEqual(await known.text(), liveList(), 'the chosen one comes first');
+});
+
+test('another quality chosen while the video plays: Twitch\'s playlist, untouched', async () => {
+    const p = starting({ quality: true });
+    await p.ask(smallUrl);
+    await p.ask(segment('13-small'));
+    assert.equal(await p.text(), liveList());
+    assert.deepEqual([p.asked, p.messages], [[smallUrl, segment('13-small'), listUrl], []]);
+});
+
+test('a slow connection: the video still arriving is kept, never thrown away for another segment', async () => {
+    const p = starting({ ready: 0.02 }), answer = p.text();
+    let left = 60;
+    const steady = setInterval(() => { if (left-- && p.more) p.more(7, 5); else clearInterval(steady); }, 10);
+    assert.equal(await answer, liveList());
+    assert.deepEqual(p.messages, []);
+    clearInterval(steady);
+    const video = await p.ask(segment(13));
+    p.end();
+    assert.ok((await video.arrayBuffer()).byteLength < RATE);
+    assert.deepEqual(p.asked, [listUrl, segment(13)]);
+});
+
+test('the segment being encoded refused, lost or silent: Twitch\'s playlist, after 0.3 s at most', async () => {
+    for (const probe of [async () => new Response('', { status: 404 }), async () => { throw new TypeError('fixture'); }, () => new Promise(() => {})]) {
+        const p = starting({ probe });
+        assert.equal(await Promise.race([p.text(), new Promise(resolve => setTimeout(resolve, 2000, 'late'))]), liveList());
+        assert.deepEqual(p.messages, []);
+        assert.equal(p.signal().aborted, true);
+    }
+});
+
+// The page's half: once, skip to the start of the next segment when one second of it is there.
+function skipping({ end = 2, length = 2, worker = 'w', paused = false, width = 900, low } = {}) {
+    const timers = [], listeners = new Set(), video = { clientWidth: width, isConnected: true, paused, ended: false, seeking: false, currentTime: 0.05, buffered: { length: 1, start: () => 0.05, end: () => video.last }, last: end };
+    const scope = vm.createContext({ setTimeout: (run, ms) => timers.push({ run, ms }), clearTimeout: id => { if (id) timers[id - 1] = null; }, document: { addEventListener: (type, run) => listeners.add(run), removeEventListener: (type, run) => listeners.delete(run) },
+        getPlayerAndState: () => ({ player: { core: { worker }, getHTMLVideoElement: () => video, isLiveLowLatency: () => low } }) });
+    vm.runInContext(grab('skipToLiveStart') + '\nskipToLiveStart("w", ' + length + ');', scope);
+    return { video, listeners, scope, play: () => { for (const run of [...listeners]) run({ target: video }); },
+        step: () => { const i = timers.findIndex(t => t && t.ms < 8000); if (i < 0) return 0; const { run, ms } = timers[i]; timers[i] = null; run(); return ms; }, late: () => timers.find(t => t?.ms === 8000)?.run() };
+}
+
+test('a complete segment given first: one skip to the first pictures of the next one, with one second ahead', () => {
+    const p = skipping({ end: 3.5 });
+    p.play();
+    assert.equal(p.video.currentTime, 0.05, 'the player is still starting');
+    p.video.last = 3.1;
+    assert.equal(p.step(), 150);
+    assert.equal(p.video.currentTime, 0.05, 'less than one second of the next segment');
+    Object.assign(p.video, { currentTime: 0.3, last: 3.2 });
+    assert.equal(p.step(), 40);
+    assert.equal(p.video.currentTime.toFixed(2), '2.13');
+    assert.equal(p.step(), 0);
+    p.video.last = 9;
+    p.play();
+    assert.equal(p.video.currentTime.toFixed(2), '2.13', 'once');
+    const short = skipping({ end: 4, length: 1.5 });
+    short.play();
+    short.step();
+    assert.equal(short.video.currentTime.toFixed(2), '1.63', 'a shorter segment');
+    const twice = skipping();
+    vm.runInContext('skipToLiveStart("w", 2)', twice.scope);
+    assert.equal(twice.listeners.size, 1, 'asked twice before the picture: one skip');
+});
+
+test('no skip for a pause, another player, a preview, a viewer who moved, or a segment that never comes', () => {
+    for (const [name, setup] of [['a pause', { paused: true }], ['another player', { worker: 'other' }], ['a preview', { width: 120 }], ['low latency switched off', { low: false }]]) {
+        const p = skipping({ end: 5, ...setup });
+        p.play();
+        while (p.step());
+        assert.equal(p.video.currentTime, 0.05, name);
+    }
+    for (const at of [1.7, 0]) {
+        const moved = skipping({ end: 2 });
+        moved.play();
+        Object.assign(moved.video, { currentTime: at, last: 5 });
+        moved.step();
+        assert.equal(moved.video.currentTime, at);
+    }
+    const never = skipping({ end: 2 });
+    never.play();
+    let tries = 0;
+    while (never.step()) tries++;
+    assert.equal(tries, 30);
+    assert.equal(never.video.currentTime, 0.05);
+    const late = skipping({ end: 5 });
+    late.late();
+    assert.equal(late.listeners.size, 0);
 });
